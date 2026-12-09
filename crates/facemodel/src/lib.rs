@@ -17,6 +17,7 @@ pub(crate) mod model;
 pub(crate) mod nfm;
 pub(crate) mod params;
 pub mod synthetic;
+pub mod topology;
 
 pub use error::FaceModelError;
 pub use lbs::rodrigues;
