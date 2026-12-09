@@ -1,1 +1,21 @@
-//! Mesh veri yapıları: alt bölümleme, normaller, dikişler, Laplacian.
+//! Mesh veri yapıları: üçgen mesh, normaller, kenarlar ve Laplacian operatörleri.
+//!
+//! Birim metredir. Köşe sırası kutsaldır: bu crate'teki hiçbir fonksiyon köşeleri
+//! yeniden sıralamaz, birleştirmez veya silmez. Tüm public API bu dosyadan
+//! yeniden dışa aktarılır.
+
+pub(crate) mod error;
+pub(crate) mod laplacian;
+pub(crate) mod mesh;
+pub(crate) mod sparse;
+
+/// Üç boyutlu nokta/vektör; bileşenler metre cinsindendir.
+pub type Vec3 = [f64; 3];
+
+/// İki boyutlu doku koordinatı.
+pub type Vec2 = [f64; 2];
+
+pub use error::MeshError;
+pub use laplacian::{apply_laplacian, cotangent_laplacian, uniform_laplacian};
+pub use mesh::TriMesh;
+pub use sparse::SparseMatrix;

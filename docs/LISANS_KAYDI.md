@@ -6,6 +6,7 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | Bileşen | Sürüm / commit | Kaynak URL | Kod lisansı | Ağırlık lisansı | Eğitim verisi ve lisansı | Ticari kullanım | Atıf yükümlülüğü | Kontrol eden | Tarih |
 |---|---|---|---|---|---|---|---|---|---|
 | FLAME 2023 Open (`FLAME2023Open.zip`, `flame2023_Open.pkl`) | indirilecek (paket içeriği doğrulanacak) | https://flame.is.tue.mpg.de/modellicense.html | — | Open Model License (CC-BY-4.0 tabanlı) + ek koşullar: pornografik ve sahte/yanıltıcı/karalayıcı içerik yasak, sonuç raporlarken FLAME makalesine atıf | — (veri setleri kullanılmıyor; D3DFACS NC → **ret**) | **Evet** (lisans metni: "including commercial use"). Model dosyası ürün şifrelemesiyle kilitlenmez (bkz. not) | Evet: kaynak + lisans linki + değişiklik notu, ürün içi "Lisanslar / Atıflar" sayfası | Serhat (site okundu) | 2026-12-10 |
+| thiserror (Rust crate) | 2.x | https://crates.io/crates/thiserror | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
 
 ## Notlar
 
