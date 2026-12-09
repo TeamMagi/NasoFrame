@@ -34,4 +34,8 @@ pub enum RenderError {
     /// Kamera alanlarında NaN veya sonsuz değer var.
     #[error("kamera alanlarında NaN veya sonsuz değer var")]
     NonFiniteCamera,
+
+    /// GPU arka ucu başlatılamadı veya çalıştırılamadı.
+    #[error("GPU hatası: {0}")]
+    Gpu(String),
 }

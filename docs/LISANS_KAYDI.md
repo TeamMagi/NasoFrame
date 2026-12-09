@@ -9,6 +9,9 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | thiserror (Rust crate) | 2.x | https://crates.io/crates/thiserror | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
 | serde (Rust crate) | 1.x | https://crates.io/crates/serde | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
 | serde_json (Rust crate) | 1.x | https://crates.io/crates/serde_json | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| wgpu (Rust crate, `render` gpu özelliği) | 31.x | https://crates.io/crates/wgpu | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| pollster (Rust crate) | 0.x | https://crates.io/crates/pollster | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| bytemuck (Rust crate) | 1.x | https://crates.io/crates/bytemuck | MIT OR Apache-2.0 OR Zlib | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
 
 ## Notlar
 
