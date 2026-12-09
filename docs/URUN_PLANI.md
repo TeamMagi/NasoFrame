@@ -183,6 +183,8 @@ MPI'nin resmî FLAME sitesinde (flame.is.tue.mpg.de, 9 Aralık 2026'da okundu) *
 - **Yalnız Open model:** standart FLAME 2017/2019/2020/2023 ve **FLAME doku uzayı (CC-BY-NC-SA)** ticari kullanıma kapalı kalıyor. Doku tamamen kişinin kendi fotoğraflarından ya da kendi albedo modelimizden üretilecek.
 - **İfade tabanı farklı:** sitede standart 2023 ile Open arasında ifade parametreleri için dönüşüm betiği var, yani ifade parametreleri birbirinin yerine geçmiyor.
 
+**Ek bulgu (2026-12-10 site okuması):** Lisans, CC-BY-4.0'ın "teknik önlemle kısıtlama yapılamaz" maddesini içeriyor. Bu yüzden FLAME 2023 Open verisi model paketi şifrelemesine (SAM-18) sokulmaz, EULA'daki tersine mühendislik yasağı FLAME verisini kapsamaz; şifreleme yalnız kendi modellerimize uygulanır. Ayrıntı: `docs/LISANS_KAYDI.md` notları.
+
 **Henüz doğrulanmayanlar (Faz 0'da ilk iş):**
 - [ ] İndirme sayfası giriş istiyor. Zip içeriğini indirip kontrol edin: köşe sayısı (5023 mü?), topoloji, şekil/ifade/poz bileşenleri, maskeler, landmark embedding, UV var mı?
 - [ ] UV ve bölge maskeleri Open pakette yoksa bunları **kendimiz üretiriz** (standart FLAME paketinden ya da MICA'dan alınmaz).
@@ -484,7 +486,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 | SAM-15 | `license` + kullanıcılar: yerel kullanıcılar, roller, 2FA; lisans etkinleştirme, çevrimdışı tolerans; lisans sunucusu | Rol ve lisans testleri | 13–15 | SAM-4 |
 | SAM-16 | Hasta/seans API, denetim kaydı, kliniğin KVKK işlemleri (veri silme/dışa verme) | API + testler | 15–16 | SAM-15 |
 | SAM-17 | İmzalı otomatik güncelleme (uygulama + model paketleri), beta/kararlı kanal, güncelleme sunucusu; yerel log + onaylı çökme raporu | Güncelleme ve geri alma testi | 17–19 | SAM-9 |
-| SAM-18 | Model paketi koruması: şifreli paket, lisansa bağlı anahtar, yalnız bellekte çözme | Paket diskte düz okunamaz | 19–20 | SAM-15, SAM-7 |
+| SAM-18 | Model paketi koruması: şifreli paket, lisansa bağlı anahtar, yalnız bellekte çözme (yalnız kendi modellerimiz; FLAME 2023 Open verisi şifrelenmez, §4.3) | Paket diskte düz okunamaz | 19–20 | SAM-15, SAM-7 |
 | SAM-19 | Çok koltuklu klinik: bir makine işlem sunucusu, diğerleri LAN'dan TLS + eşleştirmeyle bağlanır | İki makineli kabul testi | 21–26 | SAM-15 |
 | SAM-20 | Abonelik yönetimi, ödeme, kullanım sayacı senkronu | Abonelik/kullanım akışı | 27–30 | SAM-15 |
 | SAM-21 | Sızma testi hazırlığı (masaüstü, çekim uygulaması, bulut servisleri), klinik KVKK uyum kılavuzu | Kılavuz, test raporu | 31–34 | SAM-17 |

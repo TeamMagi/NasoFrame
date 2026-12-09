@@ -5,4 +5,14 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 
 | Bileşen | Sürüm / commit | Kaynak URL | Kod lisansı | Ağırlık lisansı | Eğitim verisi ve lisansı | Ticari kullanım | Atıf yükümlülüğü | Kontrol eden | Tarih |
 |---|---|---|---|---|---|---|---|---|---|
-| FLAME 2023 Open | | https://flame.is.tue.mpg.de | — | CC-BY-4.0 (doğrulanacak) | | şartlı (doğrulanacak) | Evet | | |
+| FLAME 2023 Open (`FLAME2023Open.zip`, `flame2023_Open.pkl`) | indirilecek (paket içeriği doğrulanacak) | https://flame.is.tue.mpg.de/modellicense.html | — | Open Model License (CC-BY-4.0 tabanlı) + ek koşullar: pornografik ve sahte/yanıltıcı/karalayıcı içerik yasak, sonuç raporlarken FLAME makalesine atıf | — (veri setleri kullanılmıyor; D3DFACS NC → **ret**) | **Evet** (lisans metni: "including commercial use"). Model dosyası ürün şifrelemesiyle kilitlenmez (bkz. not) | Evet: kaynak + lisans linki + değişiklik notu, ürün içi "Lisanslar / Atıflar" sayfası | Serhat (site okundu) | 2026-12-10 |
+
+## Notlar
+
+### FLAME 2023 Open (site okuması 2026-12-10)
+
+- Lisans sayfasında iki lisans var: **Academic Model License** (FLAME 2017/2019/2020/2023, Blender eklentisi: ticari kullanım yasak) ve **Open Model License** (yalnız FLAME 2023 Open: ticari kullanım dahil). Yalnız `flame2023_Open.pkl` kullanılır; standart `flame2023.pkl` ve ondan dönüştürülmüş hiçbir dosya repoya/ürüne girmez.
+- **Teknik koruma maddesi:** "You may not apply legal terms or technological measures that legally restrict others from doing anything the license permits." Bu yüzden FLAME 2023 Open model verisi (ve ondan doğrudan türetilen şablon/topoloji) **SAM-18 model paketi şifrelemesine sokulmaz** ve EULA'daki tersine mühendislik yasağı FLAME verisini kapsamaz. Şifreleme yalnız kendi eğittiğimiz modellere uygulanır.
+- Kayıt sayfasındaki onay kutusu, ticari olmayan metni de içeren lisans sayfasına bağlanıyor; hangi indirmenin hangi lisansa tabi olduğunu açıkça söylemiyor. **ps-license@tue.mpg.de** adresinden ticari klinik yazılımı senaryosu için yazılı teyit alınacak.
+- Sitede paket içeriği (köşe sayısı, UV, maskeler, landmark embedding, ifade tabanı) yazmıyor; indirme sonrası doğrulanacak. Lisans metninin tarihli kopyası `lisanslar/` altına konacak.
+- Bu bir lisans okumasıdır, hukuki görüş değildir.
