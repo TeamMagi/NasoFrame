@@ -1,0 +1,12 @@
+[package]
+name = "naso-contracts"
+description = "Paylaşılan, sürümlü veri sözleşmeleri (serde tipleri, Stage arayüzü, eksen/birim kuralı)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

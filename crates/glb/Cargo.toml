@@ -1,0 +1,12 @@
+[package]
+name = "naso-glb"
+description = "GLB okuma/yazma; köşe sırası korunur."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

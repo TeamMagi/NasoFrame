@@ -1,0 +1,12 @@
+[package]
+name = "naso-perceive"
+description = "ONNX Runtime (ort) ile model çalıştırma: yüz bulma, landmark, segmentasyon, yoğun öncüller."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

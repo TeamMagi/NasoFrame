@@ -1,0 +1,12 @@
+[package]
+name = "naso-mesh"
+description = "Mesh veri yapıları: alt bölümleme, normaller, dikişler, Laplacian."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

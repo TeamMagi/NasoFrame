@@ -1,0 +1,12 @@
+[package]
+name = "naso-refine"
+description = "İnce ayarlar: burun, saç hacmi, derinlik tabanlı detay. Köşe sırasını korur."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "naso-worker"
+description = "Aşama (Stage) orkestrasyonu: ingest, perceive, fit, refine, texture, package."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

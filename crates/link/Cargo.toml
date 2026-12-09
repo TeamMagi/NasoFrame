@@ -1,0 +1,12 @@
+[package]
+name = "naso-link"
+description = "Telefon eşleştirme ve klinik Wi-Fi üzerinden foto/video alımı."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

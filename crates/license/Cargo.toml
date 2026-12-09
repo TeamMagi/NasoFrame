@@ -1,0 +1,12 @@
+[package]
+name = "naso-license"
+description = "Lisans etkinleştirme, model paketi imza doğrulama ve şifre çözme."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

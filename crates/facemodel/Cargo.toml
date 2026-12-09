@@ -1,0 +1,12 @@
+[package]
+name = "naso-facemodel"
+description = "Şekil modeli (FLAME 2023 Open) yükleme, değerlendirme, topoloji, bölgeler."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

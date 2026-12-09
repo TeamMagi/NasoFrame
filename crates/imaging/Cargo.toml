@@ -1,0 +1,12 @@
+[package]
+name = "naso-imaging"
+description = "Görüntü işleme: decode, EXIF, kalite kontrolleri, doku atlası."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

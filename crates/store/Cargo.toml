@@ -1,0 +1,12 @@
+[package]
+name = "naso-store"
+description = "Yerel şifreli depolama: SQLite + dosya deposu, imha, yedekleme/geri yükleme."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

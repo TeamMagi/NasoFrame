@@ -1,0 +1,12 @@
+[package]
+name = "naso-api"
+description = "Yerel HTTP sunucusu (axum): masaüstü arayüzü ve LAN'daki diğer koltuklar."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "naso-render"
+description = "wgpu rasterizer: görünürlük, derinlik, silüet, normal/UV haritaları; CPU yedek."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

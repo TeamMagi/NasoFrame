@@ -1,0 +1,35 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Web
+node_modules/
+web/dist/
+
+# Python (ml/)
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+mlruns/
+
+# Model ve veri dosyaları Git dışında (sürümlü depoda) tutulur
+*.onnx
+*.npy
+*.npz
+*.pkl
+/models/**/
+!/models/README.md
+/data/
+
+# Gizli bilgiler
+.env
+.env.*
+!.env.example
+.secrets/
+
+# Editör / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
