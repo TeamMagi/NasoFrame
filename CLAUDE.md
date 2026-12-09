@@ -65,3 +65,4 @@ Biri kırmızıysa commit yapılmaz. Test olmadan özellik "bitti" sayılmaz; he
 
 Crate'ler: `facemodel`, `render`, `fit`, `refine`, `mesh`, `glb`. Sıra bağımlılığa göre: ORT-3 → SER-1 → SER-2 / SER-3 → SER-4 / SER-5 → SER-6 → SER-7 → SER-8 / SER-9 → SER-10 … SER-17.
 FLAME 2023 Open dosyaları kayıtla indirilir ve **repoya girmez** (`models/` Git dışı). Dosyalar yoksa yükleyici aynı formatta küçük bir sentetik modelle geliştirilip test edilir.
+**Açık iş:** gerçek FLAME 2023 Open dosyaları henüz eklenmedi; eklenince yapılacaklar `models/README.md` → "YAPILACAK" bölümünde.
