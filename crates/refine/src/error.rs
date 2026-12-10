@@ -41,6 +41,21 @@ pub enum RefineError {
     #[error("saçlı deri bölgesi yok veya tamamı yüz bölgesinde: {0}")]
     NoScalp(&'static str),
 
+    /// Normal haritasının uzunluğu kamera boyutuyla uyuşmuyor.
+    #[error("görüntü {view}: normal haritası uzunluğu {got}, beklenen {expected}")]
+    NormalMapSize {
+        /// Hatalı görüntünün sırası.
+        view: usize,
+        /// Beklenen uzunluk (`width·height`).
+        expected: usize,
+        /// Bulunan uzunluk.
+        got: usize,
+    },
+
+    /// `nose` bölgesi yok veya boş.
+    #[error("burun bölgesi yok veya boş: {0}")]
+    NoNose(&'static str),
+
     /// Geçersiz yapılandırma.
     #[error("geçersiz yapılandırma: {0}")]
     InvalidConfig(&'static str),
