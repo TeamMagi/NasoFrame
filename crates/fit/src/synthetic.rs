@@ -30,6 +30,14 @@ pub struct SyntheticConfig {
     pub shape_sigma: f64,
     /// İfade katsayılarının standart sapması.
     pub expr_sigma: f64,
+    /// Rastgele kimlikte sıfırdan farklı şekil bileşeni sayısı; `None` = tümü.
+    ///
+    /// Fit yalnız ilk `n_shape` bileşeni kullanıyorsa, gerçek kimliğin de aynı
+    /// alt uzayda üretilmesi için kullanılır. Rastgele çekiliş sırası değişmez;
+    /// sınırın ötesindeki katsayılar sıfırlanır.
+    pub shape_components: Option<usize>,
+    /// Rastgele ifadede sıfırdan farklı ifade bileşeni sayısı; `None` = tümü.
+    pub expr_components: Option<usize>,
     /// Landmark piksel gürültüsünün standart sapması.
     pub pixel_noise: f64,
     /// Yüzün yaw açısı, derece (model y ekseni).
@@ -51,6 +59,8 @@ impl Default for SyntheticConfig {
             landmark_count: 68,
             shape_sigma: 1.0,
             expr_sigma: 0.5,
+            shape_components: None,
+            expr_components: None,
             pixel_noise: 0.0,
             yaw_deg: 0.0,
             pitch_deg: 0.0,
@@ -80,6 +90,15 @@ pub struct SyntheticCase {
     pub true_vertices: Vec<[f64; 3]>,
 }
 
+/// Sınır verilmişse, sınırın ötesindeki katsayıları sıfırlar.
+fn limit_components(values: &mut [f64], limit: Option<usize>) {
+    if let Some(limit) = limit {
+        for value in values.iter_mut().skip(limit) {
+            *value = 0.0;
+        }
+    }
+}
+
 fn axis_rotation(axis: usize, degrees: f64) -> Matrix3<f64> {
     let mut vector = [0.0; 3];
     vector[axis] = degrees.to_radians();
@@ -106,6 +125,8 @@ pub fn make_case(model: &FaceModel, cfg: &SyntheticConfig) -> SyntheticCase {
     for value in &mut truth.expression {
         *value = rng.normal_scaled(cfg.expr_sigma);
     }
+    limit_components(&mut truth.shape, cfg.shape_components);
+    limit_components(&mut truth.expression, cfg.expr_components);
     let output = model
         .evaluate(&truth)
         .expect("sentetik parametreler geçerli olmalı");
@@ -240,6 +261,7 @@ pub fn make_multiview_case(
     for value in &mut truth_shape {
         *value = rng.normal_scaled(cfg.shape_sigma);
     }
+    limit_components(&mut truth_shape, cfg.shape_components);
     let embedding = LandmarkEmbedding::random(
         model,
         cfg.landmark_count,
@@ -254,6 +276,7 @@ pub fn make_multiview_case(
             for value in &mut params.expression {
                 *value = rng.normal_scaled(0.5 * cfg.expr_sigma);
             }
+            limit_components(&mut params.expression, cfg.expr_components);
             let true_vertices = model
                 .evaluate(&params)
                 .expect("sentetik parametreler geçerli olmalı")

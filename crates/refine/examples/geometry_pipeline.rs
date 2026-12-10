@@ -1,8 +1,15 @@
-//! Uçtan uca geometri hattı (sentetik veri): `worker` entegrasyonu için başvuru.
+//! Uçtan uca geometri hattı: `worker` entegrasyonu için başvuru.
 //!
 //! ```text
-//! cargo run --release -p naso-refine --example geometry_pipeline -- <out_dir>
+//! cargo run --release -p naso-refine --example geometry_pipeline -- [--model <nfm>] [--out <dizin>]
 //! ```
+//!
+//! `--model` verilmezse sentetik `tiny_model(42)` ve bugünkü sentetik yol
+//! (iris ölçeği, `build_synthetic` rig, 2 seviye yoğunlaştırma) aynen kullanılır.
+//! `--model` verilirse gerçek model yüklenir; anatomik topoloji/rig
+//! (`detect_anatomy`, `RegionSpec::from_anatomy`, `Rig::build_from_anatomy`) ve
+//! iris + IPD önseli kullanılır; fit bileşenleri ve yoğunlaştırma gerçek modelin
+//! boyutuna göre sınırlanır.
 //!
 //! Aşamalar: model + topoloji + rig → çok görüntülü sentetik vaka (3 görüntü,
 //! yaw 0/±40°, 1 px landmark gürültüsü, silüet, mükemmel yoğun UV/normal öncülü)
@@ -38,7 +45,8 @@ use naso_facemodel::densify::{DensifiedModel, densify_nose};
 use naso_facemodel::rig::{Measurements, Rig};
 use naso_facemodel::synthetic::tiny_model;
 use naso_facemodel::topology::{
-    ReferenceVertices, RegionSpec, TopologyFile, cylindrical_uv_split, regions_from_geometry,
+    ReferenceVertices, RegionSpec, TopologyFile, cylindrical_uv_split, detect_anatomy,
+    regions_from_geometry,
 };
 use naso_facemodel::{FaceModel, FaceParams};
 use naso_fit::{
@@ -55,6 +63,15 @@ type Res<T> = Result<T, Box<dyn Error>>;
 
 /// Görünür iris çapı önseli (mm); `ScalePriors::default()` ile aynı.
 const IRIS_MM: f64 = 11.7;
+
+/// Gerçek modelde fit edilen şekil bileşeni sayısı (model 300 taşır).
+const REAL_SHAPES: usize = 100;
+/// Gerçek modelde fit edilen ifade bileşeni sayısı (model 100 taşır).
+const REAL_EXPRS: usize = 50;
+/// Gerçek modelde yoğun öncül ızgara adımı, piksel.
+const REAL_DENSE_STRIDE: u32 = 8;
+/// Gerçek modelde burun yoğunlaştırma seviyesi; 2 seviye çözücüyü dakikalara çıkarır.
+const REAL_DENSE_LEVELS: u32 = 1;
 
 fn centroid(vertices: &[[f64; 3]], set: &[u32]) -> [f64; 3] {
     let mut c = [0.0; 3];
@@ -158,34 +175,70 @@ fn split_dense(
 }
 
 fn main() -> Res<()> {
-    let out_dir = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("naso_geometry_pipeline"));
+    // Argümanlar: isteğe bağlı `--model <nfm>` ve çıktı dizini (`--out <dizin>`
+    // ya da konumsal). `--model` yoksa sentetik `tiny_model` kullanılır.
+    let mut model_path: Option<PathBuf> = None;
+    let mut out_dir: Option<PathBuf> = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str().unwrap_or("") {
+            "--model" => {
+                model_path = Some(PathBuf::from(
+                    args.next().ok_or("--model için dosya verilmedi")?,
+                ));
+            }
+            "--out" => {
+                out_dir = Some(PathBuf::from(
+                    args.next().ok_or("--out için dizin verilmedi")?,
+                ));
+            }
+            other => out_dir = Some(PathBuf::from(other)),
+        }
+    }
+    let out_dir = out_dir.unwrap_or_else(|| std::env::temp_dir().join("naso_geometry_pipeline"));
     std::fs::create_dir_all(&out_dir)?;
 
     let mut stages: Vec<(&str, f64, f64)> = Vec::new(); // (ad, ms, hata mm)
     let clock = Instant::now();
     let lap = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
 
-    // 1. Model + topoloji + rig.
+    // 1. Model + topoloji + rig. Gerçek modelde anatomik yol kullanılır.
     let t = Instant::now();
-    let model: FaceModel = tiny_model(42);
+    let (model, topo, rig): (FaceModel, TopologyFile, Rig) = match &model_path {
+        Some(path) => {
+            let model = FaceModel::load(path)?;
+            let base = model.template_mesh();
+            let anatomy = detect_anatomy(&base)?;
+            let regions = regions_from_geometry(&base, &RegionSpec::from_anatomy(&base, &anatomy));
+            let refs = ReferenceVertices::from_anatomy(&anatomy);
+            let topo = TopologyFile::build(&model, regions, refs)?;
+            let rig = Rig::build_from_anatomy(&model, &topo, &anatomy)?;
+            (model, topo, rig)
+        }
+        None => {
+            let model: FaceModel = tiny_model(42);
+            let base = model.template_mesh();
+            let regions = regions_from_geometry(&base, &RegionSpec::synthetic_default(&base));
+            let refs = ReferenceVertices::from_geometry(&base)?;
+            let topo = TopologyFile::build(&model, regions, refs)?;
+            let rig = Rig::build_synthetic(&model, &topo)?;
+            (model, topo, rig)
+        }
+    };
     let base = model.template_mesh();
-    let regions = regions_from_geometry(&base, &RegionSpec::synthetic_default(&base));
-    let refs = ReferenceVertices::from_geometry(&base)?;
-    let topo = TopologyFile::build(&model, regions, refs)?;
-    let rig = Rig::build_synthetic(&model, &topo)?;
     let split = cylindrical_uv_split(&base);
     if split.mesh.faces != topo.uv.faces || split.source_vertex != topo.uv.source_vertex {
         return Err("topoloji UV bölmesi cylindrical_uv_split ile tutarsız".into());
     }
     let setup_ms = lap(t);
 
-    // 2. Sentetik çok görüntülü vaka + mükemmel yoğun öncüller.
+    // 2. Sentetik çok görüntülü vaka + mükemmel yoğun öncüller. Gerçek modelde
+    // kimlik/ifade, fitin kullanacağı bileşen alt uzayında üretilir.
     let t = Instant::now();
     let cfg = SyntheticConfig {
         pixel_noise: 1.0,
+        shape_components: model_path.is_some().then_some(REAL_SHAPES),
+        expr_components: model_path.is_some().then_some(REAL_EXPRS),
         ..SyntheticConfig::default()
     };
     let yaws = [0.0, 40.0, -40.0];
@@ -227,7 +280,18 @@ fn main() -> Res<()> {
 
     // 3. Çok görüntülü fit (High).
     let t = Instant::now();
-    let mv_cfg = MultiViewConfig::preset(QualityPreset::High, &model);
+    let mut mv_cfg = MultiViewConfig::preset(QualityPreset::High, &model);
+    if model_path.is_some() {
+        // Gerçek modelde 300/100 bileşen ve 4 px yoğun öncül pratik değil;
+        // fit hatası ölçümü için 100/50 ve 8 px yeterli ve hızlı.
+        mv_cfg.n_shape = REAL_SHAPES.min(model.shape_count());
+        mv_cfg.n_expr = REAL_EXPRS.min(model.expr_count());
+        mv_cfg.outer_iters = 3;
+        mv_cfg.max_iters = 60;
+        if let Some(dense_cfg) = &mut mv_cfg.dense {
+            dense_cfg.stride = REAL_DENSE_STRIDE;
+        }
+    }
     let fit = fit_multiview(&model, &case.embedding, &inputs, &mv_cfg)?;
     let mut params = FaceParams::zeros(&model);
     params.shape[..fit.shape.len()].copy_from_slice(&fit.shape);
@@ -237,7 +301,16 @@ fn main() -> Res<()> {
 
     // Yoğun uzay kurulumu (hata ölçümü için gerekli; süre 5. aşamaya yazılır).
     let t = Instant::now();
-    let dense = densify_nose(&model, &topo, &rig, 2)?;
+    let dense = densify_nose(
+        &model,
+        &topo,
+        &rig,
+        if model_path.is_some() {
+            REAL_DENSE_LEVELS
+        } else {
+            2
+        },
+    )?;
     let densify_ms = lap(t);
     let truth_dense = dense.dense_vertices(truth_base);
     let mean_face = dense.dense_vertices(model.template());
@@ -278,15 +351,18 @@ fn main() -> Res<()> {
     };
     // Sentetik tiny_model insan ölçeğinde DEĞİL (göz merkezleri arası ~117 mm);
     // 63 mm IPD nüfus önseli ölçeği yanlış yöne çeker. Bu yüzden sentetik hatta
-    // ölçek yalnız iris ile uygulanır. Gerçek FLAME'de varsayılan (iris + IPD)
-    // kullanılmalıdır. Karşılaştırma için varsayılan sonuç da raporlanır.
-    let est: ScaleEstimate = estimate_scale(
-        &scale_in,
-        &ScalePriors {
+    // ölçek yalnız iris ile uygulanır. Gerçek FLAME'de göz merkezleri arası
+    // ~63 mm olduğundan varsayılan (iris + IPD) önseli kullanılır.
+    // Karşılaştırma için varsayılan sonuç da raporlanır.
+    let scale_priors = if model_path.is_some() {
+        ScalePriors::default()
+    } else {
+        ScalePriors {
             combine_ipd_prior: false,
             ..ScalePriors::default()
-        },
-    )?;
+        }
+    };
+    let est: ScaleEstimate = estimate_scale(&scale_in, &scale_priors)?;
     let with_ipd_prior = estimate_scale(&scale_in, &ScalePriors::default())?;
     let ipd_fit_mm = 1000.0
         * (0..3)
@@ -453,10 +529,17 @@ fn main() -> Res<()> {
         "scale {:.5} sigma_rel {:.4} source {source} estimated {}",
         est.scale, est.sigma_rel, est.estimated
     );
-    println!(
-        "iris+IPD prior scale {:.5} (fit IPD {ipd_fit_mm:.1} mm; synthetic model not human-sized; true scale is 1)",
-        with_ipd_prior.scale
-    );
+    if model_path.is_some() {
+        println!(
+            "iris+IPD prior scale {:.5} (fit IPD {ipd_fit_mm:.1} mm; real model, true scale is 1)",
+            with_ipd_prior.scale
+        );
+    } else {
+        println!(
+            "iris+IPD prior scale {:.5} (fit IPD {ipd_fit_mm:.1} mm; synthetic model not human-sized; true scale is 1)",
+            with_ipd_prior.scale
+        );
+    }
     println!(
         "nose sil rms {:.3} -> {:.3} px; hair sil rms {:.3} -> {:.3} px; hair face disp {} m",
         nose.silhouette_rms_before_px,
