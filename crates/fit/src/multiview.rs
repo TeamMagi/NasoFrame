@@ -10,7 +10,10 @@
 //! 1. landmark: v1'deki gibi, görüntü başına ağırlık/maske ve isteğe bağlı Huber;
 //! 2. silüet: kontur köşelerinin silüet maskesinin uzaklık dönüşümündeki değeri
 //!    `w_sil·DT(proj(X_v))` (DT işaretsizdir; bkz. [`crate::silhouette`]);
-//! 3. düzenleyiciler: `sqrt(λ_β)·β`, `sqrt(λ_ψ)·ψ_k` ve isteğe bağlı ifade
+//! 3. yoğun öncül (SER-10, isteğe bağlı, bkz. [`crate::dense`]): piksel başına
+//!    UV yazışması `w_uv·sqrt(conf)·(proj(R X_s + t) − piksel)` ve üçgen normali
+//!    `w_n·sqrt(conf)·(R n_f(X) − n_tahmin)`;
+//! 4. düzenleyiciler: `sqrt(λ_β)·β`, `sqrt(λ_ψ)·ψ_k` ve isteğe bağlı ifade
 //!    tutarlılığı `sqrt(λ_c)·(ψ_k − ψ̄)`.
 //!
 //! Kontur köşeleri her dış yinelemede mevcut tahmine göre yeniden belirlenir ve
@@ -22,10 +25,12 @@
 use std::collections::BTreeMap;
 
 use nalgebra::{DMatrix, DVector, Matrix3, Vector3};
+use naso_facemodel::topology::cylindrical_uv_split;
 use naso_facemodel::{FaceModel, rodrigues};
 use naso_mesh::TriMesh;
 use naso_render::{Camera, CpuRenderer, RenderOptions, RenderOutput, Renderer};
 
+use crate::dense::{DenseConfig, DensePrior, DenseSample, UvAtlas, build_samples, face_normal};
 use crate::embedding::LandmarkEmbedding;
 use crate::error::FitError;
 use crate::landmark_fit::{LandmarkFitConfig, fit_landmarks};
@@ -65,6 +70,9 @@ pub struct ViewInput<'a> {
     pub landmark_weights: Option<&'a [f64]>,
     /// İkili silüet maskesi (`width·height`, 0 = dışarısı).
     pub silhouette: Option<&'a [u8]>,
+    /// Yoğun öncül (piksel başına UV/normal); `MultiViewConfig::dense` açıksa
+    /// kullanılır.
+    pub dense: Option<DensePrior<'a>>,
 }
 
 /// Çok görüntülü fit yapılandırması.
@@ -90,6 +98,8 @@ pub struct MultiViewConfig {
     pub max_iters: usize,
     /// Göreli maliyet düşüşü eşiği.
     pub tol: f64,
+    /// Yoğun öncül terimleri; `None` ise yok.
+    pub dense: Option<DenseConfig>,
 }
 
 impl MultiViewConfig {
@@ -114,6 +124,7 @@ impl MultiViewConfig {
                 outer_iters: 1,
                 max_iters: 30,
                 tol: 1e-8,
+                dense: None,
             },
             QualityPreset::Balanced => Self {
                 n_shape,
@@ -126,6 +137,13 @@ impl MultiViewConfig {
                 outer_iters: 3,
                 max_iters: 50,
                 tol: 1e-10,
+                dense: Some(DenseConfig {
+                    uv_weight: 0.5,
+                    normal_weight: 0.0,
+                    stride: 8,
+                    huber_px: Some(3.0),
+                    min_confidence: 0.1,
+                }),
             },
             QualityPreset::High => Self {
                 n_shape,
@@ -138,6 +156,13 @@ impl MultiViewConfig {
                 outer_iters: 5,
                 max_iters: 100,
                 tol: 1e-12,
+                dense: Some(DenseConfig {
+                    uv_weight: 0.5,
+                    normal_weight: 20.0,
+                    stride: 4,
+                    huber_px: Some(3.0),
+                    min_confidence: 0.1,
+                }),
             },
         }
     }
@@ -156,6 +181,10 @@ pub struct ViewResult {
     pub landmark_rms_px: f64,
     /// Kontur köşelerinin sınıra uzaklık RMS'i; silüet kullanılmadıysa `None`.
     pub silhouette_rms_px: Option<f64>,
+    /// Yoğun UV örneklerinin piksel RMS hatası; yoğun terim yoksa `None`.
+    pub dense_uv_rms_px: Option<f64>,
+    /// Yoğun normal örneklerinin açı RMS'i (derece); normal terimi yoksa `None`.
+    pub dense_normal_rms_deg: Option<f64>,
 }
 
 /// Çok görüntülü fit sonucu.
@@ -211,6 +240,12 @@ impl PointRef {
     }
 }
 
+/// Bir görüntünün yoğun örnekleri ve satır sayısı.
+struct DenseView {
+    samples: Vec<DenseSample>,
+    rows: usize,
+}
+
 /// Bir değerlendirmenin çıktısı.
 struct Evaluation {
     residuals: Vec<f64>,
@@ -226,6 +261,7 @@ pub struct MultiViewProblem<'a> {
     cfg: MultiViewConfig,
     weights: Vec<Vec<f64>>,
     fields: Vec<Option<DistanceField>>,
+    dense: Vec<Option<DenseView>>,
     interior_edges: Vec<([u32; 2], [usize; 2])>,
     boundary_vertices: Vec<u32>,
 }
@@ -296,6 +332,42 @@ impl<'a> MultiViewProblem<'a> {
                 });
             }
         }
+
+        if let Some(dense) = &cfg.dense {
+            dense.validate()?;
+        }
+        for view in views {
+            if let Some(prior) = &view.dense {
+                prior.validate(view.width, view.height)?;
+            }
+        }
+        let atlas = match &cfg.dense {
+            Some(dense)
+                if (dense.uv_weight > 0.0 || dense.normal_weight > 0.0)
+                    && views.iter().any(|view| view.dense.is_some()) =>
+            {
+                let split = cylindrical_uv_split(&model.template_mesh());
+                Some(UvAtlas::new(&split)?)
+            }
+            _ => None,
+        };
+        let dense: Vec<Option<DenseView>> = views
+            .iter()
+            .map(|view| match (&cfg.dense, &view.dense, &atlas) {
+                (Some(dense_cfg), Some(prior), Some(atlas)) => {
+                    let samples = build_samples(prior, dense_cfg, atlas);
+                    let rows = samples
+                        .iter()
+                        .map(|sample| {
+                            usize::from(dense_cfg.uv_weight > 0.0) * 2
+                                + if sample.normal.is_some() { 3 } else { 0 }
+                        })
+                        .sum();
+                    Some(DenseView { samples, rows })
+                }
+                _ => None,
+            })
+            .collect();
 
         let mut weights = Vec::with_capacity(views.len());
         let mut fields = Vec::with_capacity(views.len());
@@ -380,6 +452,7 @@ impl<'a> MultiViewProblem<'a> {
             cfg: cfg.clone(),
             weights,
             fields,
+            dense,
             interior_edges,
             boundary_vertices,
         })
@@ -398,6 +471,13 @@ impl<'a> MultiViewProblem<'a> {
     /// Görüntü `view` için silüet terimi etkin mi.
     pub fn silhouette_active(&self, view: usize) -> bool {
         self.fields[view].is_some()
+    }
+
+    /// Görüntü `view` için yoğun örnek sayısı (terim kapalıysa 0).
+    pub fn dense_sample_count(&self, view: usize) -> usize {
+        self.dense[view]
+            .as_ref()
+            .map_or(0, |dense| dense.samples.len())
     }
 
     /// Köşe konumu `template + shapedirs·β + exprdirs·ψ` (eksik katsayılar 0).
@@ -653,6 +733,198 @@ impl<'a> MultiViewProblem<'a> {
         }
     }
 
+    /// Görüntü `k` için yoğun UV ve normal artıklarını (ve Jacobian'ını) yazar.
+    fn evaluate_dense(
+        &self,
+        k: usize,
+        state: &MultiViewState,
+        residuals: &mut [f64],
+        jacobian: &mut Option<DMatrix<f64>>,
+        row: &mut usize,
+        cost: &mut f64,
+    ) -> Option<()> {
+        let (Some(dense), Some(dense_cfg)) = (&self.dense[k], &self.cfg.dense) else {
+            return Some(());
+        };
+        let view = &self.views[k];
+        let vs = &state.views[k];
+        let rotation = mat3_from_array(&vs.rotation);
+        let translation = Vector3::from_row_slice(&vs.translation);
+        let col0 = self.cfg.n_shape + k * (6 + self.cfg.n_expr);
+        let (fx, fy, cx, cy) = view.intrinsics;
+        let uv_on = dense_cfg.uv_weight > 0.0;
+        let s_count = self.cfg.n_shape;
+        let e_count = self.cfg.n_expr;
+        let s_model = self.model.shape_count();
+        let e_model = self.model.expr_count();
+        let shapedirs = self.model.shapedirs();
+        let exprdirs = self.model.exprdirs();
+
+        for sample in &dense.samples {
+            let weighted = dense_cfg.uv_weight * sample.conf_sqrt;
+            if uv_on {
+                let point = PointRef {
+                    corners: [
+                        (sample.corners[0], sample.bary[0]),
+                        (sample.corners[1], sample.bary[1]),
+                        (sample.corners[2], sample.bary[2]),
+                    ],
+                    count: 3,
+                };
+                let position = self.point_position(&point, &state.shape, &vs.expression);
+                let rotated = rotation * position;
+                let camera = rotated + translation;
+                let z = camera[2];
+                if !z.is_finite() || z <= 1e-9 {
+                    return None;
+                }
+                let error = [
+                    fx * camera[0] / z + cx - sample.target[0],
+                    fy * camera[1] / z + cy - sample.target[1],
+                ];
+                let magnitude = (error[0] * error[0] + error[1] * error[1]).sqrt();
+                let robust = match dense_cfg.huber_px {
+                    Some(delta) if magnitude > delta => (delta / magnitude).sqrt(),
+                    _ => 1.0,
+                };
+                let effective = weighted * robust;
+                residuals[*row] = effective * error[0];
+                residuals[*row + 1] = effective * error[1];
+                *cost += weighted
+                    * weighted
+                    * match dense_cfg.huber_px {
+                        Some(delta) if magnitude > delta => 2.0 * delta * magnitude - delta * delta,
+                        _ => magnitude * magnitude,
+                    };
+                if let Some(jacobian) = jacobian.as_mut() {
+                    let a = [
+                        [
+                            effective * fx / z,
+                            0.0,
+                            -effective * fx * camera[0] / (z * z),
+                        ],
+                        [
+                            0.0,
+                            effective * fy / z,
+                            -effective * fy * camera[1] / (z * z),
+                        ],
+                    ];
+                    self.write_jacobian_rows(
+                        jacobian,
+                        *row,
+                        col0,
+                        &a,
+                        (&rotated, &rotation),
+                        &point,
+                    );
+                }
+                *row += 2;
+            }
+
+            let Some(target) = sample.normal else {
+                continue;
+            };
+            let weighted = dense_cfg.normal_weight * sample.conf_sqrt;
+            let positions = sample.corners.map(|vertex| {
+                Vector3::from(self.vertex_position(vertex, &state.shape, &vs.expression))
+            });
+            let this_row = *row;
+            *row += 3;
+            let Some((normal, derivatives)) =
+                face_normal(&positions[0], &positions[1], &positions[2])
+            else {
+                // Dejenere üçgen: artık sıfır kalır (bilgi yok).
+                continue;
+            };
+            let camera_normal = rotation * normal;
+            let difference = camera_normal - Vector3::from(target);
+            for axis in 0..3 {
+                residuals[this_row + axis] = weighted * difference[axis];
+            }
+            *cost += weighted * weighted * difference.norm_squared();
+            if let Some(jacobian) = jacobian.as_mut() {
+                // ∂(R n)/∂δ = −[R n]× (soldan R ← exp([δ]×)·R).
+                let spin = -skew(&camera_normal);
+                for r in 0..3 {
+                    for j in 0..3 {
+                        jacobian[(this_row + r, col0 + j)] = weighted * spin[(r, j)];
+                    }
+                }
+                for (corner, derivative) in sample.corners.iter().zip(&derivatives) {
+                    let block = weighted * (rotation * derivative);
+                    for r in 0..3 {
+                        for axis in 0..3 {
+                            let factor = block[(r, axis)];
+                            let shape_row = (corner * 3 + axis) * s_model;
+                            for component in 0..s_count {
+                                jacobian[(this_row + r, component)] +=
+                                    factor * shapedirs[shape_row + component];
+                            }
+                            let expr_row = (corner * 3 + axis) * e_model;
+                            for component in 0..e_count {
+                                jacobian[(this_row + r, col0 + 6 + component)] +=
+                                    factor * exprdirs[expr_row + component];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// Yoğun UV piksel RMS'i ve normal açı RMS'i (derece).
+    fn dense_metrics(&self, state: &MultiViewState, k: usize) -> (Option<f64>, Option<f64>) {
+        let (Some(dense), Some(dense_cfg)) = (&self.dense[k], &self.cfg.dense) else {
+            return (None, None);
+        };
+        let view = &self.views[k];
+        let vs = &state.views[k];
+        let rotation = mat3_from_array(&vs.rotation);
+        let translation = Vector3::from_row_slice(&vs.translation);
+        let (fx, fy, cx, cy) = view.intrinsics;
+        let (mut uv_sum, mut uv_count) = (0.0, 0_usize);
+        let (mut n_sum, mut n_count) = (0.0, 0_usize);
+        for sample in &dense.samples {
+            if dense_cfg.uv_weight > 0.0 {
+                let point = PointRef {
+                    corners: [
+                        (sample.corners[0], sample.bary[0]),
+                        (sample.corners[1], sample.bary[1]),
+                        (sample.corners[2], sample.bary[2]),
+                    ],
+                    count: 3,
+                };
+                let camera = rotation * self.point_position(&point, &state.shape, &vs.expression)
+                    + translation;
+                if camera[2] > 1e-9 {
+                    let du = fx * camera[0] / camera[2] + cx - sample.target[0];
+                    let dv = fy * camera[1] / camera[2] + cy - sample.target[1];
+                    uv_sum += du * du + dv * dv;
+                    uv_count += 1;
+                }
+            }
+            if let Some(target) = sample.normal {
+                let positions = sample.corners.map(|vertex| {
+                    Vector3::from(self.vertex_position(vertex, &state.shape, &vs.expression))
+                });
+                if let Some((normal, _)) = face_normal(&positions[0], &positions[1], &positions[2])
+                {
+                    let cosine = (rotation * normal)
+                        .dot(&Vector3::from(target))
+                        .clamp(-1.0, 1.0);
+                    let angle = cosine.acos().to_degrees();
+                    n_sum += angle * angle;
+                    n_count += 1;
+                }
+            }
+        }
+        (
+            (uv_count > 0).then(|| (uv_sum / uv_count as f64).sqrt()),
+            (n_count > 0).then(|| (n_sum / n_count as f64).sqrt()),
+        )
+    }
+
     fn evaluate(
         &self,
         state: &MultiViewState,
@@ -665,8 +937,10 @@ impl<'a> MultiViewProblem<'a> {
         let lmk_count = self.emb.len();
         let consistency = self.cfg.expr_consistency.filter(|_| k_count > 1);
         let silhouette_rows: usize = contours.iter().map(Vec::len).sum();
+        let dense_rows: usize = self.dense.iter().flatten().map(|dense| dense.rows).sum();
         let total = 2 * lmk_count * k_count
             + silhouette_rows
+            + dense_rows
             + s_count
             + k_count * e_count
             + consistency.map_or(0, |_| k_count * e_count);
@@ -795,6 +1069,10 @@ impl<'a> MultiViewProblem<'a> {
                         &point,
                     );
                 }
+            }
+
+            if self.dense[k].is_some() {
+                self.evaluate_dense(k, state, &mut residuals, &mut jacobian, &mut row, &mut cost)?;
             }
         }
 
@@ -1016,11 +1294,48 @@ pub fn fit_multiview(
             expression: result.params.expression,
         });
     }
-    let mut state = MultiViewState {
+    let state = MultiViewState {
         shape,
         views: view_states,
     };
+    refine_with_problem(&problem, &cfg, state)
+}
 
+/// Verilen başlangıç durumundan (landmark başlangıcı yapmadan) LM ile iyileştirir.
+///
+/// [`fit_multiview`]'in başlangıç adımını atlar; ör. landmark'sız yalnız yoğun
+/// öncül fit'i veya önceki bir sonucu sürdürmek için. `init` boyutları
+/// kırpılmış `n_shape/n_expr` ile uyuşmalıdır.
+pub fn refine_multiview(
+    model: &FaceModel,
+    emb: &LandmarkEmbedding,
+    views: &[ViewInput],
+    cfg: &MultiViewConfig,
+    init: MultiViewState,
+) -> Result<MultiViewResult, FitError> {
+    let mut cfg = cfg.clone();
+    cfg.n_shape = cfg.n_shape.min(model.shape_count());
+    cfg.n_expr = cfg.n_expr.min(model.expr_count());
+    let problem = MultiViewProblem::new(model, emb, views, &cfg)?;
+    if init.shape.len() != cfg.n_shape
+        || init.views.len() != views.len()
+        || init
+            .views
+            .iter()
+            .any(|view| view.expression.len() != cfg.n_expr)
+    {
+        return Err(FitError::Incompatible {
+            reason: "başlangıç durumu boyutları problemle uyuşmuyor".to_owned(),
+        });
+    }
+    refine_with_problem(&problem, &cfg, init)
+}
+
+fn refine_with_problem(
+    problem: &MultiViewProblem,
+    cfg: &MultiViewConfig,
+    mut state: MultiViewState,
+) -> Result<MultiViewResult, FitError> {
     let parameter_count = problem.parameter_count();
     let mut iterations = 0;
     let mut converged = false;
@@ -1104,12 +1419,15 @@ pub fn fit_multiview(
         .map(|(k, view)| {
             let (landmark_rms_px, silhouette_rms_px) =
                 problem.view_metrics(&state, &final_contours, k);
+            let (dense_uv_rms_px, dense_normal_rms_deg) = problem.dense_metrics(&state, k);
             ViewResult {
                 rotation: view.rotation,
                 translation: view.translation,
                 expression: view.expression.clone(),
                 landmark_rms_px,
                 silhouette_rms_px,
+                dense_uv_rms_px,
+                dense_normal_rms_deg,
             }
         })
         .collect();

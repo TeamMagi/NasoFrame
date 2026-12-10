@@ -6,6 +6,7 @@
 //! çıktıyı verir.
 
 use nalgebra::Matrix3;
+use naso_facemodel::topology::SeamSplit;
 use naso_facemodel::{FaceModel, FaceParams, rodrigues};
 use naso_render::{Camera, CpuRenderer, RenderOptions, Renderer};
 
@@ -335,5 +336,98 @@ pub fn make_multiview_case(
         truth_shape,
         embedding,
         views,
+    }
+}
+
+/// Bir görüntü için "mükemmel" yoğun öncül haritaları (UV ve kamera normali).
+///
+/// Gerçek köşeler, bölünmüş mesh'in topolojisine `source_vertex` ile taşınır;
+/// UV'ler bölünmüş mesh'ten gelir ve CPU render'ından üretilir. Normal terimi
+/// üçgen normaline dayandığından normal haritası düz (flat) gölgelemelidir:
+/// her pikselde görünen yüzün gerçek normali kamera uzayında verilir. Mesh
+/// olmayan pikseller `uv = NaN`, `normal = 0`.
+///
+/// # Panics
+///
+/// `split` modelin şablonuna ait değilse, UV'si yoksa veya render başarısız
+/// olursa.
+pub fn make_dense_prior(
+    model: &FaceModel,
+    case_view: &SyntheticView,
+    split: &SeamSplit,
+) -> (Vec<[f32; 2]>, Vec<[f32; 3]>) {
+    let truth = naso_mesh::TriMesh::new(case_view.true_vertices.clone(), model.faces().to_vec())
+        .expect("model köşeleri geçerli mesh olmalı");
+    let face_normals = truth.face_normals();
+    let mut mesh = split.mesh.clone();
+    mesh.positions = split
+        .source_vertex
+        .iter()
+        .map(|&source| case_view.true_vertices[source as usize])
+        .collect();
+    assert!(mesh.uvs.is_some(), "bölünmüş mesh'te uv olmalı");
+    let render = CpuRenderer
+        .render(
+            &mesh,
+            &case_view.camera,
+            &RenderOptions {
+                want_normals: false,
+                want_uv: true,
+                ..RenderOptions::default()
+            },
+        )
+        .expect("sentetik render başarısız");
+    let mut uv = render.uv.expect("uv haritası istendi");
+    let rotation = &case_view.camera.rotation;
+    let mut normal = vec![[0.0_f32; 3]; uv.len()];
+    for (index, value) in uv.iter_mut().enumerate() {
+        if render.silhouette[index] == 0 {
+            *value = [f32::NAN; 2];
+            continue;
+        }
+        let world = face_normals[render.face_id[index] as usize];
+        for (axis, slot) in normal[index].iter_mut().enumerate() {
+            let row = rotation[axis];
+            *slot = (row[0] * world[0] + row[1] * world[1] + row[2] * world[2]) as f32;
+        }
+    }
+    (uv, normal)
+}
+
+/// Yoğun haritalara deterministik gürültü ekler.
+///
+/// Geçerli piksellerde UV'ye `N(0, σ_uv²)`, normale küçük açısal gürültü
+/// (`σ_normal_deg` derece, yeniden normalize) eklenir; piksellerin
+/// `outlier_fraction` oranında UV rastgele `[0,1]²` ile değiştirilir.
+pub fn perturb_dense_prior(
+    uv: &mut [[f32; 2]],
+    normal: &mut [[f32; 3]],
+    sigma_uv: f64,
+    sigma_normal_deg: f64,
+    outlier_fraction: f64,
+    seed: u64,
+) {
+    let mut rng = SplitMix64::new(seed);
+    let sigma_normal = sigma_normal_deg.to_radians();
+    for (uv_pixel, normal_pixel) in uv.iter_mut().zip(normal.iter_mut()) {
+        if !uv_pixel[0].is_finite() {
+            continue;
+        }
+        if rng.uniform() < outlier_fraction {
+            *uv_pixel = [rng.uniform() as f32, rng.uniform() as f32];
+        } else {
+            uv_pixel[0] += rng.normal_scaled(sigma_uv) as f32;
+            uv_pixel[1] += rng.normal_scaled(sigma_uv) as f32;
+        }
+        if sigma_normal > 0.0 {
+            let mut vector = normal_pixel.map(f64::from);
+            for value in &mut vector {
+                *value += rng.normal_scaled(sigma_normal);
+            }
+            let norm = vector.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if norm > 1e-12 {
+                *normal_pixel = vector.map(|v| (v / norm) as f32);
+            }
+        }
     }
 }

@@ -175,6 +175,7 @@ impl Fixture {
                 landmarks_2d: &view.landmarks_2d,
                 landmark_weights: Some(weights),
                 silhouette: silhouette.then_some(view.silhouette.as_slice()),
+                dense: None,
             })
             .collect()
     }
@@ -348,6 +349,7 @@ fn jacobian_matches_central_differences_with_silhouette() {
         outer_iters: 1,
         max_iters: 1,
         tol: 1e-10,
+        dense: None,
     };
     let problem = MultiViewProblem::new(&m, &fix.case.embedding, &inputs, &cfg).unwrap();
 
