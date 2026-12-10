@@ -7,6 +7,7 @@
 pub(crate) mod error;
 pub(crate) mod laplacian;
 pub(crate) mod mesh;
+pub mod registration;
 pub(crate) mod sparse;
 
 /// Üç boyutlu nokta/vektör; bileşenler metre cinsindendir.
@@ -18,4 +19,8 @@ pub type Vec2 = [f64; 2];
 pub use error::MeshError;
 pub use laplacian::{apply_laplacian, cotangent_laplacian, uniform_laplacian};
 pub use mesh::TriMesh;
+pub use registration::{
+    CgReport, ClosestHit, ClosestPointIndex, Csr, NicpConfig, NicpLandmark, NicpResult,
+    RegistrationError, nicp, rigid_align, solve_least_squares, solve_spd,
+};
 pub use sparse::SparseMatrix;
