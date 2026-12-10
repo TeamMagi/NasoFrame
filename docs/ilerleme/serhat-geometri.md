@@ -23,7 +23,7 @@ Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.
 | SER-12 | Saç hacmi | tamam | `refine::hair` | silüet rms −%64, yüz yer değiştirmesi 0 |
 | SER-13 | NICP tarama kaydı | çekirdek tamam | `mesh::registration` | farklı topoloji: 4.85 → 0.038 mm |
 | SER-14 | Bazal foto hizalama | tamam | `fit::baseline` | %25 aykırı: fx hatası %1.15; gerekçeli atlama |
-| SER-15 | Videodan rekonstrüksiyon | ADR + P1 çekirdeği sürüyor | ADR 0004, `refine::recon` | — |
+| SER-15 | Videodan rekonstrüksiyon | ADR + P1 çekirdeği (TSDF + MC + NICP) tamam; fotometrik stereo (wgpu) yapılacak | ADR 0004, `refine::recon` | füzyon+kayıt: 0.881 → 0.236 mm |
 | SER-16 | Burun yoğunlaştırma + rig | tamam | `mesh::subdivide`, `facemodel::densify` | landmark konumu korunur (1e-12) |
 | SER-17 | Derinlik tabanlı detay (ops.) | tamam (geometri kısmı) | `refine::depth` | derinlik rms −%93 |
 
@@ -32,10 +32,11 @@ Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.
 1. **Gerçek FLAME 2023 Open:** indirme, `.nfm`'e çevirme, parite testi, paket içeriği (UV/maskeler var mı) — sonra topoloji/rig dosyalarının gerçek modelle üretilmesi.
 2. **Lisans teyidi:** ps-license@tue.mpg.de'den yazılı ticari kullanım teyidi (ADR 0003).
 3. **Derinlik ağı (SER-17) ve SER-15 B yolu:** Depth Anything ağırlıklarının eğitim verisi lisansı doğrulanana kadar ürüne girmez (ADR 0004).
-4. **Silüet terimi yanlılığı:** işaretsiz uzaklık dönüşümü gürültüsüz durumda ~0.1 mm yanlılık ekliyor; işaretli DT iyileştirmesi yapılacak.
-5. **Sentetik model kaba:** ölçümler (özellikle rig ve burun) gerçek modelde yeniden ayarlanmalı.
+4. **Silüet terimi yanlılığı:** gürültüsüz durumda ~0.1 mm. İşaretli DT denendi, yanlılığı azaltmadı (olası neden: rasterizasyonun dışbükey kontur uçlarını kırpması); seçenek olarak duruyor, varsayılan işaretsiz. Alt-piksel kontur modeli ileride.
+5. **Sentetik model:** dışa sargılı hale getirildi (2026-12-10, FLAME ile tutarlı). Kaba olduğu için ölçümler (özellikle rig ve burun) gerçek modelde yeniden ayarlanmalı.
 6. **Entegrasyon:** `worker` (Samet) Stage arayüzüne bağlama; `perceive` (M1, Görkem) çıktısının `fit::DensePrior`'a verilmesi; UV sözleşmesi M1 ile ortak (silindirik dikiş v0).
-7. **Ortam:** bu makinede bozuk MinGW `dlltool` (bkz. `CLAUDE.md`).
+7. **NICP hızı:** debug'da 3.5k köşe ~2 dk; release optimizasyonu sürüyor (hedef 5k şablon / 40k hedef < 5 s).
+8. **Ortam:** bu makinede bozuk MinGW `dlltool` (bkz. `CLAUDE.md`).
 
 ## Kalite kapısı
 
