@@ -1,9 +1,11 @@
 //! Non-rigid ICP (Amberg, Romdhani, Vetter 2007) ve Umeyama/Horn rigid hizalama.
 
+use std::time::Instant;
+
 use thiserror::Error;
 
 use super::bvh::{ClosestHit, ClosestPointIndex};
-use super::solver::{Csr, solve_least_squares};
+use super::solver::CgReport;
 use crate::Vec3;
 use crate::error::MeshError;
 use crate::mesh::{EPS, TriMesh, dot, norm};
@@ -106,6 +108,23 @@ pub struct NicpResult {
     pub inlier_ratio: f64,
     /// Her şablon köşesinin hedef yüzeye uzaklığı (metre), reddedilenler dahil.
     pub per_vertex_distance: Vec<f64>,
+}
+
+/// NICP aşama süreleri ve çözücü sayaçları (ölçüm/profilleme için).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct NicpStats {
+    /// En yakın nokta araması + reddetme süresi (saniye).
+    pub correspondence_secs: f64,
+    /// Sistem kurma (matris/sağ taraf) süresi (saniye).
+    pub assembly_secs: f64,
+    /// CG çözüm süresi (saniye).
+    pub solve_secs: f64,
+    /// Toplam eşleştir-çöz yineleme sayısı.
+    pub outer_iterations: usize,
+    /// Tüm CG çözümlerindeki toplam yineleme sayısı.
+    pub cg_iterations: usize,
+    /// CG çözümü sayısı (yineleme × 3 bileşen).
+    pub cg_solves: usize,
 }
 
 type Mat3 = [[f64; 3]; 3];
@@ -263,6 +282,196 @@ pub fn rigid_align(source: &[Vec3], target: &[Vec3], with_scale: bool) -> (Mat3,
     (r, t, s)
 }
 
+/// Köşe komşuluk grafı (CSR); sertlik Laplacian'ını matris kurmadan uygulamak için.
+struct Graph {
+    ptr: Vec<usize>,
+    adj: Vec<u32>,
+}
+
+impl Graph {
+    fn new(n: usize, edges: &[[u32; 2]]) -> Self {
+        let mut ptr = vec![0_usize; n + 1];
+        for e in edges {
+            ptr[e[0] as usize + 1] += 1;
+            ptr[e[1] as usize + 1] += 1;
+        }
+        for i in 0..n {
+            ptr[i + 1] += ptr[i];
+        }
+        let mut fill = ptr.clone();
+        let mut adj = vec![0_u32; ptr[n]];
+        for e in edges {
+            adj[fill[e[0] as usize]] = e[1];
+            fill[e[0] as usize] += 1;
+            adj[fill[e[1] as usize]] = e[0];
+            fill[e[1] as usize] += 1;
+        }
+        Self { ptr, adj }
+    }
+
+    fn degree(&self, i: usize) -> usize {
+        self.ptr[i + 1] - self.ptr[i]
+    }
+}
+
+type Block = [f64; 16];
+
+/// Simetrik pozitif tanımlı 4×4 bloğun tersi (Cholesky); olmazsa köşegen tersi.
+fn invert_block(a: &Block) -> Block {
+    let mut l = [0.0_f64; 16];
+    let mut ok = true;
+    'chol: for i in 0..4 {
+        for j in 0..=i {
+            let mut sum = a[4 * i + j];
+            for k in 0..j {
+                sum -= l[4 * i + k] * l[4 * j + k];
+            }
+            if i == j {
+                if sum <= 1e-300 || !sum.is_finite() {
+                    ok = false;
+                    break 'chol;
+                }
+                l[4 * i + i] = sum.sqrt();
+            } else {
+                l[4 * i + j] = sum / l[4 * j + j];
+            }
+        }
+    }
+    let mut inv = [0.0_f64; 16];
+    if !ok {
+        for i in 0..4 {
+            let d = a[5 * i];
+            inv[5 * i] = if d.abs() > 1e-300 { 1.0 / d } else { 1.0 };
+        }
+        return inv;
+    }
+    for c in 0..4 {
+        // L y = e_c, Lᵀ x = y
+        let mut y = [0.0_f64; 4];
+        for i in 0..4 {
+            let mut sum = if i == c { 1.0 } else { 0.0 };
+            for k in 0..i {
+                sum -= l[4 * i + k] * y[k];
+            }
+            y[i] = sum / l[4 * i + i];
+        }
+        for i in (0..4).rev() {
+            let mut sum = y[i];
+            for k in i + 1..4 {
+                sum -= l[4 * k + i] * inv[4 * k + c];
+            }
+            inv[4 * i + c] = sum / l[4 * i + i];
+        }
+    }
+    inv
+}
+
+fn mul_block(b: &Block, x: &[f64]) -> [f64; 4] {
+    let mut o = [0.0; 4];
+    for (r, out) in o.iter_mut().enumerate() {
+        *out = b[4 * r] * x[0] + b[4 * r + 1] * x[1] + b[4 * r + 2] * x[2] + b[4 * r + 3] * x[3];
+    }
+    o
+}
+
+/// Normal denklem sistemi `(S + B) x = rhs`; `S = diag(s) ⊗ L` (kenar-düğüm
+/// Laplacian'ı, `s_k = α² g_k²`), `B` köşe başına 4×4 blok köşegen (veri ve landmark
+/// terimleri). Üç koordinat bileşeni aynı matrisi paylaşır.
+struct BlockSystem<'a> {
+    graph: &'a Graph,
+    s: [f64; 4],
+    blocks: &'a [Block],
+    inv_blocks: &'a [Block],
+}
+
+impl BlockSystem<'_> {
+    fn apply(&self, x: &[f64], y: &mut [f64]) {
+        let g = self.graph;
+        for i in 0..self.blocks.len() {
+            let xi = &x[4 * i..4 * i + 4];
+            let mut sum = [0.0_f64; 4];
+            for &j in &g.adj[g.ptr[i]..g.ptr[i + 1]] {
+                let xj = &x[4 * j as usize..4 * j as usize + 4];
+                for k in 0..4 {
+                    sum[k] += xj[k];
+                }
+            }
+            let deg = g.degree(i) as f64;
+            let bx = mul_block(&self.blocks[i], xi);
+            for k in 0..4 {
+                y[4 * i + k] = self.s[k] * (deg * xi[k] - sum[k]) + bx[k];
+            }
+        }
+    }
+
+    /// Blok-Jacobi önkoşullu CG; `x` ısıl başlangıçtır.
+    fn solve(&self, rhs: &[f64], x: &mut [f64], tol: f64, max_iter: usize) -> CgReport {
+        let n4 = rhs.len();
+        let dotp = |a: &[f64], b: &[f64]| -> f64 { a.iter().zip(b).map(|(p, q)| p * q).sum() };
+        let precond = |r: &[f64], z: &mut [f64]| {
+            for (i, inv) in self.inv_blocks.iter().enumerate() {
+                let zi = mul_block(inv, &r[4 * i..4 * i + 4]);
+                z[4 * i..4 * i + 4].copy_from_slice(&zi);
+            }
+        };
+        let bnorm = dotp(rhs, rhs).sqrt();
+        let scale = if bnorm > 0.0 { bnorm } else { 1.0 };
+        let mut sp = vec![0.0; n4];
+        self.apply(x, &mut sp);
+        let mut r: Vec<f64> = rhs.iter().zip(&sp).map(|(b, s)| b - s).collect();
+        let mut rel = dotp(&r, &r).sqrt() / scale;
+        if rel < tol {
+            return CgReport {
+                iterations: 0,
+                relative_residual: rel,
+                converged: true,
+            };
+        }
+        let mut z = vec![0.0; n4];
+        precond(&r, &mut z);
+        let mut p = z.clone();
+        let mut rz = dotp(&r, &z);
+        for it in 1..=max_iter {
+            self.apply(&p, &mut sp);
+            let psp = dotp(&p, &sp);
+            if psp <= 0.0 || !psp.is_finite() {
+                return CgReport {
+                    iterations: it - 1,
+                    relative_residual: rel,
+                    converged: false,
+                };
+            }
+            let alpha = rz / psp;
+            let mut rr = 0.0;
+            for i in 0..n4 {
+                x[i] += alpha * p[i];
+                r[i] -= alpha * sp[i];
+                rr += r[i] * r[i];
+            }
+            rel = rr.sqrt() / scale;
+            if rel < tol {
+                return CgReport {
+                    iterations: it,
+                    relative_residual: rel,
+                    converged: true,
+                };
+            }
+            precond(&r, &mut z);
+            let rz_new = dotp(&r, &z);
+            let beta = rz_new / rz;
+            rz = rz_new;
+            for i in 0..n4 {
+                p[i] = z[i] + beta * p[i];
+            }
+        }
+        CgReport {
+            iterations: max_iter,
+            relative_residual: rel,
+            converged: false,
+        }
+    }
+}
+
 /// Hedef mesh için eşleşme reddi bilgileri.
 struct Rejector {
     boundary_face_edges: Vec<[bool; 3]>,
@@ -336,6 +545,36 @@ impl Rejector {
     }
 }
 
+/// Her köşe için kabul edilen en yakın hedef noktası; iş parçacıkları arasında bölünür.
+fn find_correspondences(
+    index: &ClosestPointIndex,
+    rejector: &Rejector,
+    points: &[Vec3],
+    normals: &[Vec3],
+) -> Vec<Option<ClosestHit>> {
+    let n = points.len();
+    let mut hits: Vec<Option<ClosestHit>> = vec![None; n];
+    let threads = std::thread::available_parallelism()
+        .map(|t| t.get())
+        .unwrap_or(1)
+        .min(n.div_ceil(256).max(1));
+    let chunk = n.div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        for (ci, out) in hits.chunks_mut(chunk).enumerate() {
+            let start = ci * chunk;
+            scope.spawn(move || {
+                for (k, slot) in out.iter_mut().enumerate() {
+                    let i = start + k;
+                    *slot = index
+                        .closest(points[i])
+                        .filter(|hit| rejector.accepts(hit, normals[i]));
+                }
+            });
+        }
+    });
+    hits
+}
+
 fn validate(
     template: &TriMesh,
     target: &TriMesh,
@@ -403,6 +642,17 @@ pub fn nicp(
     landmarks: &[NicpLandmark],
     cfg: &NicpConfig,
 ) -> Result<NicpResult, RegistrationError> {
+    nicp_with_stats(template, target, landmarks, cfg).map(|(res, _)| res)
+}
+
+/// [`nicp`] ile aynı; ek olarak aşama süreleri ve CG sayaçlarını döndürür.
+pub fn nicp_with_stats(
+    template: &TriMesh,
+    target: &TriMesh,
+    landmarks: &[NicpLandmark],
+    cfg: &NicpConfig,
+) -> Result<(NicpResult, NicpStats), RegistrationError> {
+    let mut stats = NicpStats::default();
     validate(template, target, landmarks, cfg)?;
     let n = template.vertex_count();
 
@@ -449,8 +699,9 @@ pub fn nicp(
         .map(|l| (l.template_vertex, to_n(l.target)))
         .collect();
 
-    // 3. Kenar-düğüm sertlik satırları (α'sız; ağırlık satıra uygulanır).
+    // 3. Sertlik: (M⊗G)ᵀ(M⊗G) = L ⊗ G²; matris kurulmaz, Laplacian uygulanır.
     let edges = template.edges();
+    let graph = Graph::new(n, &edges);
     let g = [1.0, 1.0, 1.0, cfg.gamma];
 
     let ncols = 4 * n;
@@ -468,66 +719,108 @@ pub fn nicp(
         normals: None,
     };
 
-    for &alpha in &cfg.stiffness {
-        let mut stiff: Vec<(u32, u32, f64)> = Vec::with_capacity(edges.len() * 8);
-        for (e, edge) in edges.iter().enumerate() {
-            for (k, &gk) in g.iter().enumerate() {
-                let row = (4 * e + k) as u32;
-                stiff.push((row, 4 * edge[0] + k as u32, alpha * gk));
-                stiff.push((row, 4 * edge[1] + k as u32, -alpha * gk));
+    // Landmark terimi sabit: blok köşegene bir kez eklenir.
+    let mut lm_blocks: Vec<Block> = vec![[0.0; 16]; n];
+    let mut lm_rhs: [Vec<f64>; 3] = [vec![0.0; ncols], vec![0.0; ncols], vec![0.0; ncols]];
+    if cfg.landmark_weight > 0.0 {
+        let w = cfg.landmark_weight * cfg.landmark_weight;
+        for &(vi, tp) in &lm_n {
+            let i = vi as usize;
+            let p = v0n[i];
+            let p4 = [p[0], p[1], p[2], 1.0];
+            for r in 0..4 {
+                for c in 0..4 {
+                    lm_blocks[i][4 * r + c] += w * p4[r] * p4[c];
+                }
+                for (comp, col) in lm_rhs.iter_mut().enumerate() {
+                    col[4 * i + r] += w * p4[r] * tp[comp];
+                }
             }
         }
-        let stiff_rows = 4 * edges.len();
+    }
+
+    for &alpha in &cfg.stiffness {
+        let s = [
+            alpha * alpha * g[0] * g[0],
+            alpha * alpha * g[1] * g[1],
+            alpha * alpha * g[2] * g[2],
+            alpha * alpha * g[3] * g[3],
+        ];
         for _ in 0..cfg.iters_per_stiffness {
+            stats.outer_iterations += 1;
+            let t0 = Instant::now();
             work.positions.clone_from(&cur);
             let normals = work.compute_vertex_normals();
-            let mut trip = stiff.clone();
-            let mut rhs: [Vec<f64>; 3] = [
-                vec![0.0; stiff_rows],
-                vec![0.0; stiff_rows],
-                vec![0.0; stiff_rows],
-            ];
-            let mut row = stiff_rows as u32;
-            for i in 0..n {
-                let Some(hit) = index.closest(cur[i]) else {
+            let hits = find_correspondences(&index, &rejector, &cur, &normals);
+            stats.correspondence_secs += t0.elapsed().as_secs_f64();
+
+            let t1 = Instant::now();
+            let mut blocks = lm_blocks.clone();
+            let mut rhs = lm_rhs.clone();
+            for (i, hit) in hits.iter().enumerate() {
+                let Some(hit) = hit else {
                     continue;
                 };
-                if !rejector.accepts(&hit, normals[i]) {
-                    continue;
-                }
                 let p = v0n[i];
-                for (k, &val) in [p[0], p[1], p[2], 1.0].iter().enumerate() {
-                    trip.push((row, 4 * i as u32 + k as u32, val));
-                }
-                for (comp, col) in rhs.iter_mut().enumerate() {
-                    col.push(hit.point[comp]);
-                }
-                row += 1;
-            }
-            if cfg.landmark_weight > 0.0 {
-                for &(vi, tp) in &lm_n {
-                    let p = v0n[vi as usize];
-                    for (k, &val) in [p[0], p[1], p[2], 1.0].iter().enumerate() {
-                        trip.push((row, 4 * vi + k as u32, cfg.landmark_weight * val));
+                let p4 = [p[0], p[1], p[2], 1.0];
+                for r in 0..4 {
+                    for c in 0..4 {
+                        blocks[i][4 * r + c] += p4[r] * p4[c];
                     }
                     for (comp, col) in rhs.iter_mut().enumerate() {
-                        col.push(cfg.landmark_weight * tp[comp]);
+                        col[4 * i + r] += p4[r] * hit.point[comp];
                     }
-                    row += 1;
                 }
             }
-            let a = Csr::from_triplets(row as usize, ncols, &trip);
-            for comp in 0..3 {
-                solve_least_squares(&a, &rhs[comp], &mut xs[comp], cfg.cg_tol, cfg.cg_max_iter);
+            let inv_blocks: Vec<Block> = blocks
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    let mut pb = *b;
+                    let deg = graph.degree(i) as f64;
+                    for k in 0..4 {
+                        pb[5 * k] += s[k] * deg;
+                    }
+                    invert_block(&pb)
+                })
+                .collect();
+            let system = BlockSystem {
+                graph: &graph,
+                s,
+                blocks: &blocks,
+                inv_blocks: &inv_blocks,
+            };
+            stats.assembly_secs += t1.elapsed().as_secs_f64();
+
+            let t2 = Instant::now();
+            // Üç koordinat bileşeni bağımsız sistemlerdir; ayrı iş parçacıklarında çözülür.
+            let reports: Vec<CgReport> = std::thread::scope(|scope| {
+                let system = &system;
+                let handles: Vec<_> = xs
+                    .iter_mut()
+                    .zip(&rhs)
+                    .map(|(x, b)| {
+                        scope.spawn(move || system.solve(b, x, cfg.cg_tol, cfg.cg_max_iter))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("CG iş parçacığı çöktü"))
+                    .collect()
+            });
+            for rep in reports {
+                stats.cg_iterations += rep.iterations;
+                stats.cg_solves += 1;
             }
+            stats.solve_secs += t2.elapsed().as_secs_f64();
             for i in 0..n {
                 let p = [v0n[i][0], v0n[i][1], v0n[i][2], 1.0];
                 for comp in 0..3 {
-                    let mut s = 0.0;
+                    let mut sum = 0.0;
                     for (k, &pk) in p.iter().enumerate() {
-                        s += pk * xs[comp][4 * i + k];
+                        sum += pk * xs[comp][4 * i + k];
                     }
-                    cur[i][comp] = s;
+                    cur[i][comp] = sum;
                 }
             }
         }
@@ -552,7 +845,7 @@ pub fn nicp(
             None => per_vertex_distance.push(f64::INFINITY),
         }
     }
-    Ok(NicpResult {
+    let result = NicpResult {
         vertices: cur.iter().map(|&p| from_n(p)).collect(),
         residual_rms: if inliers > 0 {
             (sum_sq / inliers as f64).sqrt()
@@ -561,5 +854,6 @@ pub fn nicp(
         },
         inlier_ratio: inliers as f64 / n as f64,
         per_vertex_distance,
-    })
+    };
+    Ok((result, stats))
 }

@@ -9,5 +9,8 @@ mod nicp;
 mod solver;
 
 pub use bvh::{ClosestHit, ClosestPointIndex};
-pub use nicp::{NicpConfig, NicpLandmark, NicpResult, RegistrationError, nicp, rigid_align};
+pub use nicp::{
+    NicpConfig, NicpLandmark, NicpResult, NicpStats, RegistrationError, nicp, nicp_with_stats,
+    rigid_align,
+};
 pub use solver::{CgReport, Csr, solve_least_squares, solve_spd};
