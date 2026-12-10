@@ -6,7 +6,16 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
 [dependencies]
+naso-mesh = { path = "../mesh" }
+thiserror = "2"
+wgpu = { version = "31", optional = true }
+pollster = { version = "1", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
 
 [lints]
 workspace = true

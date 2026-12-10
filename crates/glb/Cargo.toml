@@ -1,12 +1,16 @@
 [package]
 name = "naso-glb"
-description = "GLB okuma/yazma; köşe sırası korunur."
+description = "GLB (glTF 2.0 binary) okuma/yazma; gömülü doku, köşe sırası korunur."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [dependencies]
+naso-mesh = { path = "../mesh" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
 
 [lints]
 workspace = true

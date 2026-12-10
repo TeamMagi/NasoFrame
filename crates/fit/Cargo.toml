@@ -7,6 +7,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
+nalgebra = "0.33"
+naso-facemodel = { path = "../facemodel" }
+naso-mesh = { path = "../mesh" }
+naso-render = { path = "../render" }
+thiserror = "2"
 
 [lints]
 workspace = true

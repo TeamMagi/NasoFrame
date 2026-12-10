@@ -5,4 +5,25 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 
 | Bileşen | Sürüm / commit | Kaynak URL | Kod lisansı | Ağırlık lisansı | Eğitim verisi ve lisansı | Ticari kullanım | Atıf yükümlülüğü | Kontrol eden | Tarih |
 |---|---|---|---|---|---|---|---|---|---|
-| FLAME 2023 Open | | https://flame.is.tue.mpg.de | — | CC-BY-4.0 (doğrulanacak) | | şartlı (doğrulanacak) | Evet | | |
+| FLAME 2023 Open (`FLAME2023Open.zip`, `flame2023_Open.pkl`) | indirildi 2026-12-10 (içerik doğrulandı, aşağıda) | https://flame.is.tue.mpg.de/modellicense.html | — | Open Model License (CC-BY-4.0 tabanlı) + ek koşullar: pornografik ve sahte/yanıltıcı/karalayıcı içerik yasak, sonuç raporlarken FLAME makalesine atıf | — (veri setleri kullanılmıyor; D3DFACS NC → **ret**) | **Evet** (lisans metni: "including commercial use"). Model dosyası ürün şifrelemesiyle kilitlenmez (bkz. not) | Evet: kaynak + lisans linki + değişiklik notu, ürün içi "Lisanslar / Atıflar" sayfası | Serhat (site okundu) | 2026-12-10 |
+| thiserror (Rust crate) | 2.x | https://crates.io/crates/thiserror | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| serde (Rust crate) | 1.x | https://crates.io/crates/serde | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| serde_json (Rust crate) | 1.x | https://crates.io/crates/serde_json | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| wgpu (Rust crate, `render` gpu özelliği) | 31.x | https://crates.io/crates/wgpu | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| pollster (Rust crate) | 0.x | https://crates.io/crates/pollster | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| bytemuck (Rust crate) | 1.x | https://crates.io/crates/bytemuck | MIT OR Apache-2.0 OR Zlib | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| nalgebra (Rust crate, `fit`) | 0.33.x | https://crates.io/crates/nalgebra | Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+
+## Notlar
+
+### FLAME 2023 Open (site okuması 2026-12-10)
+
+- Lisans sayfasında iki lisans var: **Academic Model License** (FLAME 2017/2019/2020/2023, Blender eklentisi: ticari kullanım yasak) ve **Open Model License** (yalnız FLAME 2023 Open: ticari kullanım dahil). Yalnız `flame2023_Open.pkl` kullanılır; standart `flame2023.pkl` ve ondan dönüştürülmüş hiçbir dosya repoya/ürüne girmez.
+- **Teknik koruma maddesi:** "You may not apply legal terms or technological measures that legally restrict others from doing anything the license permits." Bu yüzden FLAME 2023 Open model verisi (ve ondan doğrudan türetilen şablon/topoloji) **SAM-18 model paketi şifrelemesine sokulmaz** ve EULA'daki tersine mühendislik yasağı FLAME verisini kapsamaz. Şifreleme yalnız kendi eğittiğimiz modellere uygulanır.
+- Kayıt sayfasındaki onay kutusu, ticari olmayan metni de içeren lisans sayfasına bağlanıyor; hangi indirmenin hangi lisansa tabi olduğunu açıkça söylemiyor. **ps-license@tue.mpg.de** adresinden ticari klinik yazılımı senaryosu için yazılı teyit alınacak.
+- **Paket içeriği (indirildi 2026-12-10):** `FLAME2023Open.zip` → `flame2023_Open.pkl` (53 MB) + `FLAME2023_Open Readme.pdf`. Readme: "FLAME2023_Open is available under a Creative Commons Attribution 4.0 International License"; bilimsel yayında FLAME makalesine (Li, Bolkart, Black, Li, Romero, SIGGRAPH Asia 2017) atıf istenir; soru adresi flame@tuebingen.mpg.de.
+- pkl içinde: `v_template` 5023 köşe, `f` 9976 yüz, 5 eklem (`kintree_table`, `J_regressor` CSC seyrek, `weights`, `posedirs` 36), `shapedirs` 400 = 300 şekil + 100 ifade (`supr_expression_metadata`: ifade kaynağı SUPR_head, son 100 bileşen). **UV, bölge maskesi, landmark embedding ve doku/albedo yok** → UV, maskeler ve landmark'lar kendi geometrik analizimizle üretilir (clean room). Mesh: kafa 3931 köşe + iki ayrı göz küresi (546'şar), boyun altı açık, sargı dışa.
+- pkl yalnız numpy dizileri ve `scipy.sparse.csc_matrix` içerir; `ml/facemodel/flame_to_nfm.py` izin listeli okuyucuyla (scipy/chumpy gerekmeden) yükler. Rust ↔ Python LBS paritesi gerçek modelde < 1e-9 m (`crates/facemodel/tests/parity.rs`, dosya yoksa atlanır).
+- Lisans metninin tarihli kopyası `lisanslar/` altına konacak.
+- **Doku lisansı (texturelicense.html):** FLAME doku modeli/doku uzayı (FFHQ'dan üretilmiş) **CC BY-NC-SA 4.0** → ticari kullanım yok, **ret**. FLAME 2023 Open indirmesinde doku/albedo dosyası çıkarsa kullanılmaz, repoya girmez. UV düzeni hakkında iki sayfada da bir şey yazmıyor: Open pakette UV yoksa ya da kaynağı belirsizse UV'yi **kendimiz üretiriz** (SER-2).
+- Bu bir lisans okumasıdır, hukuki görüş değildir.
