@@ -1,0 +1,1123 @@
+//! Çok görüntülü ortak kimlik fit'i (SER-8).
+//!
+//! K görüntü tek bir şekil `β`'yı paylaşır; her görüntünün kendi ifadesi `ψ_k`,
+//! kamera dönüşü `R_k` (soldan `R ← exp([δ]×)·R`) ve ötelemesi `t_k` vardır.
+//! Köşe `X_v = template_v + shapedirs_v·β + exprdirs_v·ψ_k` (eklem pozları 0),
+//! kamera `p = R_k X + t_k` (OpenCV pinhole). Parametre vektörü
+//! `[β(S), (δ_k(3), t_k(3), ψ_k(E)) × K]`.
+//!
+//! Artıklar:
+//! 1. landmark: v1'deki gibi, görüntü başına ağırlık/maske ve isteğe bağlı Huber;
+//! 2. silüet: kontur köşelerinin silüet maskesinin uzaklık dönüşümündeki değeri
+//!    `w_sil·DT(proj(X_v))` (DT işaretsizdir; bkz. [`crate::silhouette`]);
+//! 3. düzenleyiciler: `sqrt(λ_β)·β`, `sqrt(λ_ψ)·ψ_k` ve isteğe bağlı ifade
+//!    tutarlılığı `sqrt(λ_c)·(ψ_k − ψ̄)`.
+//!
+//! Kontur köşeleri her dış yinelemede mevcut tahmine göre yeniden belirlenir ve
+//! iç LM adımlarında sabit kalır: ön/arka yüz geçişindeki kenarların köşeleri
+//! ile mesh sınır kenarı köşeleri aday olur, CPU render derinlik haritasında
+//! görünenler seçilir; ayrıca köşe, mevcut tahminin render silüetinin dış hattına
+//! en çok 1 piksel uzakta olmalıdır (iç kıvrımlar elenir).
+
+use std::collections::BTreeMap;
+
+use nalgebra::{DMatrix, DVector, Matrix3, Vector3};
+use naso_facemodel::{FaceModel, rodrigues};
+use naso_mesh::TriMesh;
+use naso_render::{Camera, CpuRenderer, RenderOptions, RenderOutput, Renderer};
+
+use crate::embedding::LandmarkEmbedding;
+use crate::error::FitError;
+use crate::landmark_fit::{LandmarkFitConfig, fit_landmarks};
+use crate::problem::{check_intrinsics, mat3_from_array, mat3_to_array, skew};
+use crate::silhouette::DistanceField;
+
+/// Kontur köşesi görünürlüğünde derinlik toleransı, metre.
+const CONTOUR_DEPTH_TOLERANCE: f64 = 4e-3;
+
+/// Kontur köşesinin render silüeti dış hattına en çok uzaklığı, piksel.
+const CONTOUR_OUTLINE_PX: f64 = 1.0;
+
+/// Kalite ön ayarı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QualityPreset {
+    /// Yalnız landmark; `n_shape ≤ 50`, `n_expr ≤ 10`, 1 dış yineleme.
+    Fast,
+    /// Landmark + silüet; `n_shape ≤ 100`, `n_expr ≤ 30`, 3 dış yineleme.
+    Balanced,
+    /// Landmark + silüet + ifade tutarlılığı; `n_shape ≤ 300`, `n_expr ≤ 100`,
+    /// 5 dış yineleme, daha sıkı tolerans.
+    High,
+}
+
+/// Tek görüntünün girdileri.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewInput<'a> {
+    /// İçsel parametreler `(fx, fy, cx, cy)`.
+    pub intrinsics: (f64, f64, f64, f64),
+    /// Görüntü genişliği.
+    pub width: u32,
+    /// Görüntü yüksekliği.
+    pub height: u32,
+    /// Hedef landmark pikselleri (gömme ile aynı sayıda).
+    pub landmarks_2d: &'a [[f64; 2]],
+    /// Landmark ağırlıkları/görünürlük maskesi (0 = kullanma).
+    pub landmark_weights: Option<&'a [f64]>,
+    /// İkili silüet maskesi (`width·height`, 0 = dışarısı).
+    pub silhouette: Option<&'a [u8]>,
+}
+
+/// Çok görüntülü fit yapılandırması.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiViewConfig {
+    /// Şekil bileşeni sayısı (modelin sayısına kırpılır).
+    pub n_shape: usize,
+    /// İfade bileşeni sayısı (modelin sayısına kırpılır).
+    pub n_expr: usize,
+    /// Şekil düzenleyicisi `λ_β` (piksel²/katsayı²).
+    pub shape_reg: f64,
+    /// İfade düzenleyicisi `λ_ψ`.
+    pub expr_reg: f64,
+    /// İfade tutarlılığı `λ_c`; `None` ise yok.
+    pub expr_consistency: Option<f64>,
+    /// Silüet ağırlığı `w_sil`; 0 ise silüet terimi kapalı.
+    pub silhouette_weight: f64,
+    /// Landmark Huber eşiği (piksel).
+    pub huber_px: Option<f64>,
+    /// Dış yineleme sayısı (kontur yeniden belirleme).
+    pub outer_iters: usize,
+    /// Dış yineleme başına en fazla LM adımı.
+    pub max_iters: usize,
+    /// Göreli maliyet düşüşü eşiği.
+    pub tol: f64,
+}
+
+impl MultiViewConfig {
+    /// Ön ayara göre yapılandırma; bileşen sayıları modele kırpılır.
+    pub fn preset(p: QualityPreset, model: &FaceModel) -> Self {
+        let (shape_cap, expr_cap) = match p {
+            QualityPreset::Fast => (50, 10),
+            QualityPreset::Balanced => (100, 30),
+            QualityPreset::High => (300, 100),
+        };
+        let n_shape = shape_cap.min(model.shape_count());
+        let n_expr = expr_cap.min(model.expr_count());
+        match p {
+            QualityPreset::Fast => Self {
+                n_shape,
+                n_expr,
+                shape_reg: 1e-2,
+                expr_reg: 1e-2,
+                expr_consistency: None,
+                silhouette_weight: 0.0,
+                huber_px: None,
+                outer_iters: 1,
+                max_iters: 30,
+                tol: 1e-8,
+            },
+            QualityPreset::Balanced => Self {
+                n_shape,
+                n_expr,
+                shape_reg: 1e-2,
+                expr_reg: 1e-2,
+                expr_consistency: None,
+                silhouette_weight: 1.0,
+                huber_px: None,
+                outer_iters: 3,
+                max_iters: 50,
+                tol: 1e-10,
+            },
+            QualityPreset::High => Self {
+                n_shape,
+                n_expr,
+                shape_reg: 1e-2,
+                expr_reg: 1e-2,
+                expr_consistency: Some(1e-2),
+                silhouette_weight: 1.0,
+                huber_px: None,
+                outer_iters: 5,
+                max_iters: 100,
+                tol: 1e-12,
+            },
+        }
+    }
+}
+
+/// Tek görüntünün fit sonucu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewResult {
+    /// Kamera rotasyonu; satırlar kamera eksenleri.
+    pub rotation: [[f64; 3]; 3],
+    /// Kamera ötelemesi `t`, metre.
+    pub translation: [f64; 3],
+    /// İfade katsayıları `ψ_k`.
+    pub expression: Vec<f64>,
+    /// Etkin landmark'lar üzerinde piksel RMS hatası.
+    pub landmark_rms_px: f64,
+    /// Kontur köşelerinin sınıra uzaklık RMS'i; silüet kullanılmadıysa `None`.
+    pub silhouette_rms_px: Option<f64>,
+}
+
+/// Çok görüntülü fit sonucu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiViewResult {
+    /// Ortak şekil katsayıları `β`.
+    pub shape: Vec<f64>,
+    /// Görüntü başına sonuçlar (girdi sırasıyla).
+    pub views: Vec<ViewResult>,
+    /// Toplam LM adımı sayısı.
+    pub iterations: usize,
+    /// Son dış yinelemenin iç döngüsü yakınsadı mı.
+    pub converged: bool,
+}
+
+/// Bir görüntünün değişken durumu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewState {
+    /// Kamera rotasyonu.
+    pub rotation: [[f64; 3]; 3],
+    /// Kamera ötelemesi.
+    pub translation: [f64; 3],
+    /// İfade katsayıları.
+    pub expression: Vec<f64>,
+}
+
+/// Çok görüntülü fit durumu: ortak `β` ve görüntü durumları.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiViewState {
+    /// Ortak şekil katsayıları.
+    pub shape: Vec<f64>,
+    /// Görüntü durumları.
+    pub views: Vec<ViewState>,
+}
+
+/// Köşe ağırlıklı nokta (landmark: 3 köşe, kontur köşesi: 1 köşe).
+#[derive(Clone, Copy)]
+struct PointRef {
+    corners: [(usize, f64); 3],
+    count: usize,
+}
+
+impl PointRef {
+    fn vertex(index: usize) -> Self {
+        Self {
+            corners: [(index, 1.0), (0, 0.0), (0, 0.0)],
+            count: 1,
+        }
+    }
+
+    fn items(&self) -> &[(usize, f64)] {
+        &self.corners[..self.count]
+    }
+}
+
+/// Bir değerlendirmenin çıktısı.
+struct Evaluation {
+    residuals: Vec<f64>,
+    jacobian: Option<DMatrix<f64>>,
+    cost: f64,
+}
+
+/// Çok görüntülü problem: tabanlar, hedefler, DT alanları ve topoloji.
+pub struct MultiViewProblem<'a> {
+    model: &'a FaceModel,
+    emb: &'a LandmarkEmbedding,
+    views: &'a [ViewInput<'a>],
+    cfg: MultiViewConfig,
+    weights: Vec<Vec<f64>>,
+    fields: Vec<Option<DistanceField>>,
+    interior_edges: Vec<([u32; 2], [usize; 2])>,
+    boundary_vertices: Vec<u32>,
+}
+
+impl<'a> MultiViewProblem<'a> {
+    /// Girdileri doğrulayıp problemi kurar. `cfg.n_shape/n_expr` modeli
+    /// aşamaz (aşarsa hata; [`fit_multiview`] önce kırpar).
+    pub fn new(
+        model: &'a FaceModel,
+        emb: &'a LandmarkEmbedding,
+        views: &'a [ViewInput<'a>],
+        cfg: &MultiViewConfig,
+    ) -> Result<Self, FitError> {
+        if views.is_empty() {
+            return Err(FitError::InvalidConfig {
+                reason: "en az bir görüntü gerekli".to_owned(),
+            });
+        }
+        if cfg.n_shape > model.shape_count() || cfg.n_expr > model.expr_count() {
+            return Err(FitError::InvalidConfig {
+                reason: format!(
+                    "istenen bileşen sayısı modeli aşıyor: n_shape={}/{} n_expr={}/{}",
+                    cfg.n_shape,
+                    model.shape_count(),
+                    cfg.n_expr,
+                    model.expr_count()
+                ),
+            });
+        }
+        let nonneg = |value: f64| value.is_finite() && value >= 0.0;
+        if !nonneg(cfg.shape_reg)
+            || !nonneg(cfg.expr_reg)
+            || !nonneg(cfg.silhouette_weight)
+            || !cfg.expr_consistency.is_none_or(nonneg)
+            || !cfg.tol.is_finite()
+        {
+            return Err(FitError::InvalidConfig {
+                reason: "düzenleyiciler/ağırlıklar negatif veya sonlu değil".to_owned(),
+            });
+        }
+        if let Some(delta) = cfg.huber_px
+            && (!delta.is_finite() || delta <= 0.0)
+        {
+            return Err(FitError::InvalidConfig {
+                reason: format!("huber_px pozitif olmalı ({delta})"),
+            });
+        }
+        if cfg.outer_iters == 0 || cfg.max_iters == 0 {
+            return Err(FitError::InvalidConfig {
+                reason: "outer_iters ve max_iters en az 1 olmalı".to_owned(),
+            });
+        }
+        if emb.faces.len() != emb.corners.len() || emb.faces.len() != emb.bary.len() {
+            return Err(FitError::Incompatible {
+                reason: "gömme alanlarının uzunlukları eşit değil".to_owned(),
+            });
+        }
+        let vertex_count = model.vertex_count();
+        for (landmark, (corners, bary)) in emb.corners.iter().zip(&emb.bary).enumerate() {
+            if !bary.iter().all(|value| value.is_finite()) {
+                return Err(FitError::NonFinite {
+                    name: "barycentric koordinat",
+                });
+            }
+            if corners.iter().any(|&index| index as usize >= vertex_count) {
+                return Err(FitError::Incompatible {
+                    reason: format!("landmark {landmark} köşe indeksi model dışında"),
+                });
+            }
+        }
+
+        let mut weights = Vec::with_capacity(views.len());
+        let mut fields = Vec::with_capacity(views.len());
+        for view in views {
+            check_intrinsics(view.intrinsics)?;
+            if view.width == 0 || view.height == 0 {
+                return Err(FitError::InvalidConfig {
+                    reason: "görüntü boyutu sıfır".to_owned(),
+                });
+            }
+            if view.landmarks_2d.len() != emb.len() {
+                return Err(FitError::LengthMismatch {
+                    name: "hedef landmark",
+                    expected: emb.len(),
+                    got: view.landmarks_2d.len(),
+                });
+            }
+            if !view.landmarks_2d.iter().flatten().all(|v| v.is_finite()) {
+                return Err(FitError::NonFinite {
+                    name: "hedef landmark",
+                });
+            }
+            let view_weights = match view.landmark_weights {
+                Some(values) => {
+                    if values.len() != emb.len() {
+                        return Err(FitError::LengthMismatch {
+                            name: "ağırlık",
+                            expected: emb.len(),
+                            got: values.len(),
+                        });
+                    }
+                    if !values.iter().all(|w| nonneg(*w)) {
+                        return Err(FitError::NonFinite { name: "ağırlık" });
+                    }
+                    values.to_vec()
+                }
+                None => vec![1.0; emb.len()],
+            };
+            weights.push(view_weights);
+            let expected = view.width as usize * view.height as usize;
+            if let Some(mask) = view.silhouette
+                && mask.len() != expected
+            {
+                return Err(FitError::LengthMismatch {
+                    name: "silüet maskesi",
+                    expected,
+                    got: mask.len(),
+                });
+            }
+            let field = match view.silhouette {
+                Some(mask) if cfg.silhouette_weight > 0.0 => {
+                    Some(DistanceField::new(mask, view.width, view.height))
+                }
+                _ => None,
+            };
+            fields.push(field);
+        }
+
+        let mut by_edge: BTreeMap<[u32; 2], Vec<usize>> = BTreeMap::new();
+        for (face_index, face) in model.faces().iter().enumerate() {
+            for (a, b) in [(face[0], face[1]), (face[1], face[2]), (face[2], face[0])] {
+                let key = if a < b { [a, b] } else { [b, a] };
+                by_edge.entry(key).or_default().push(face_index);
+            }
+        }
+        let mut interior_edges = Vec::new();
+        let mut boundary_vertices = Vec::new();
+        for (edge, faces) in by_edge {
+            match faces.as_slice() {
+                [a, b] => interior_edges.push((edge, [*a, *b])),
+                [_] => boundary_vertices.extend(edge),
+                _ => {}
+            }
+        }
+        boundary_vertices.sort_unstable();
+        boundary_vertices.dedup();
+
+        Ok(Self {
+            model,
+            emb,
+            views,
+            cfg: cfg.clone(),
+            weights,
+            fields,
+            interior_edges,
+            boundary_vertices,
+        })
+    }
+
+    /// Görüntü sayısı `K`.
+    pub fn view_count(&self) -> usize {
+        self.views.len()
+    }
+
+    /// Parametre sayısı: `S + K·(6 + E)`.
+    pub fn parameter_count(&self) -> usize {
+        self.cfg.n_shape + self.views.len() * (6 + self.cfg.n_expr)
+    }
+
+    /// Görüntü `view` için silüet terimi etkin mi.
+    pub fn silhouette_active(&self, view: usize) -> bool {
+        self.fields[view].is_some()
+    }
+
+    /// Köşe konumu `template + shapedirs·β + exprdirs·ψ` (eksik katsayılar 0).
+    fn vertex_position(&self, vertex: usize, beta: &[f64], psi: &[f64]) -> [f64; 3] {
+        let mut out = self.model.template()[vertex];
+        let s_count = self.model.shape_count();
+        let e_count = self.model.expr_count();
+        let shapedirs = self.model.shapedirs();
+        let exprdirs = self.model.exprdirs();
+        for (axis, value) in out.iter_mut().enumerate() {
+            let shape_row = (vertex * 3 + axis) * s_count;
+            for (component, &coefficient) in beta.iter().take(self.cfg.n_shape).enumerate() {
+                *value += shapedirs[shape_row + component] * coefficient;
+            }
+            let expr_row = (vertex * 3 + axis) * e_count;
+            for (component, &coefficient) in psi.iter().take(self.cfg.n_expr).enumerate() {
+                *value += exprdirs[expr_row + component] * coefficient;
+            }
+        }
+        out
+    }
+
+    fn point_position(&self, point: &PointRef, beta: &[f64], psi: &[f64]) -> Vector3<f64> {
+        let mut sum = Vector3::zeros();
+        for &(vertex, weight) in point.items() {
+            sum += weight * Vector3::from(self.vertex_position(vertex, beta, psi));
+        }
+        sum
+    }
+
+    /// Bir görüntü için tüm köşe konumları.
+    pub fn vertices(&self, state: &MultiViewState, view: usize) -> Vec<[f64; 3]> {
+        (0..self.model.vertex_count())
+            .map(|vertex| self.vertex_position(vertex, &state.shape, &state.views[view].expression))
+            .collect()
+    }
+
+    /// Mevcut tahmine göre her görüntü için kontur köşelerini belirler
+    /// (silüet kapalı görüntüler için boş liste).
+    pub fn select_contours(&self, state: &MultiViewState) -> Result<Vec<Vec<u32>>, FitError> {
+        let mut contours = Vec::with_capacity(self.views.len());
+        for (k, view) in self.views.iter().enumerate() {
+            if self.fields[k].is_none() {
+                contours.push(Vec::new());
+                continue;
+            }
+            let vs = &state.views[k];
+            let vertices = self.vertices(state, k);
+            let rotation = mat3_from_array(&vs.rotation);
+            let translation = Vector3::from_row_slice(&vs.translation);
+            let center = -(rotation.transpose() * translation);
+
+            let front: Vec<bool> = self
+                .model
+                .faces()
+                .iter()
+                .map(|face| {
+                    let [a, b, c] = face.map(|index| Vector3::from(vertices[index as usize]));
+                    let normal = (b - a).cross(&(c - a));
+                    let face_center = (a + b + c) / 3.0;
+                    normal.dot(&(center - face_center)) > 0.0
+                })
+                .collect();
+            let mut candidates: Vec<u32> = self.boundary_vertices.clone();
+            for (edge, faces) in &self.interior_edges {
+                if front[faces[0]] != front[faces[1]] {
+                    candidates.extend(edge);
+                }
+            }
+            candidates.sort_unstable();
+            candidates.dedup();
+
+            let camera = Camera {
+                fx: view.intrinsics.0,
+                fy: view.intrinsics.1,
+                cx: view.intrinsics.2,
+                cy: view.intrinsics.3,
+                width: view.width,
+                height: view.height,
+                rotation: vs.rotation,
+                translation: vs.translation,
+            };
+            let mesh =
+                TriMesh::new(vertices.clone(), self.model.faces().to_vec()).map_err(|error| {
+                    FitError::Numerical {
+                        reason: format!("kontur için mesh kurulamadı: {error}"),
+                    }
+                })?;
+            let render = CpuRenderer
+                .render(
+                    &mesh,
+                    &camera,
+                    &RenderOptions {
+                        want_normals: false,
+                        want_uv: false,
+                        ..RenderOptions::default()
+                    },
+                )
+                .map_err(|error| FitError::Numerical {
+                    reason: format!("kontur render'ı başarısız: {error}"),
+                })?;
+            // Pürüzlü/dışbükey olmayan meshlerde ön/arka geçişi iç kıvrımlarda da
+            // oluşur; yalnız render silüetinin dış hattında olanlar kontur sayılır.
+            let outline = DistanceField::new(&render.silhouette, view.width, view.height);
+            contours.push(
+                candidates
+                    .into_iter()
+                    .filter(|&vertex| {
+                        let position = vertices[vertex as usize];
+                        is_visible(&render, &camera, position, CONTOUR_DEPTH_TOLERANCE)
+                            && camera.project(position).is_some_and(|(pixel, _)| {
+                                outline
+                                    .sample(pixel[0], pixel[1])
+                                    .is_some_and(|(distance, _)| distance <= CONTOUR_OUTLINE_PX)
+                            })
+                    })
+                    .collect(),
+            );
+        }
+        Ok(contours)
+    }
+
+    /// Durumu `step` (`[δβ, (δ, δt, δψ)×K]`) ile günceller; dönüşler soldan.
+    pub fn apply_step(&self, state: &MultiViewState, step: &DVector<f64>) -> MultiViewState {
+        let s_count = self.cfg.n_shape;
+        let e_count = self.cfg.n_expr;
+        let mut next = state.clone();
+        for (component, value) in next.shape.iter_mut().enumerate() {
+            *value += step[component];
+        }
+        for (k, view) in next.views.iter_mut().enumerate() {
+            let col = s_count + k * (6 + e_count);
+            let increment = mat3_from_array(&rodrigues([step[col], step[col + 1], step[col + 2]]));
+            view.rotation = mat3_to_array(&(increment * mat3_from_array(&view.rotation)));
+            for axis in 0..3 {
+                view.translation[axis] += step[col + 3 + axis];
+            }
+            for (component, value) in view.expression.iter_mut().enumerate() {
+                *value += step[col + 6 + component];
+            }
+        }
+        next
+    }
+
+    /// Artık vektörü (kontur kümeleri sabit).
+    pub fn residuals(
+        &self,
+        state: &MultiViewState,
+        contours: &[Vec<u32>],
+    ) -> Result<Vec<f64>, FitError> {
+        self.checked_evaluate(state, contours, false)
+            .map(|evaluation| evaluation.residuals)
+    }
+
+    /// Robust maliyet (kontur kümeleri sabit).
+    pub fn cost(&self, state: &MultiViewState, contours: &[Vec<u32>]) -> Result<f64, FitError> {
+        self.checked_evaluate(state, contours, false)
+            .map(|evaluation| evaluation.cost)
+    }
+
+    /// Analitik artık vektörü ve yoğun Jacobian (kontur kümeleri sabit).
+    ///
+    /// Sütunlar `[β(S), (δ_k(3), t_k(3), ψ_k(E)) × K]`.
+    pub fn residuals_and_jacobian(
+        &self,
+        state: &MultiViewState,
+        contours: &[Vec<u32>],
+    ) -> Result<(Vec<f64>, DMatrix<f64>), FitError> {
+        let evaluation = self.checked_evaluate(state, contours, true)?;
+        let jacobian = evaluation.jacobian.ok_or_else(|| FitError::Numerical {
+            reason: "Jacobian üretilemedi".to_owned(),
+        })?;
+        Ok((evaluation.residuals, jacobian))
+    }
+
+    fn checked_evaluate(
+        &self,
+        state: &MultiViewState,
+        contours: &[Vec<u32>],
+        want_jacobian: bool,
+    ) -> Result<Evaluation, FitError> {
+        if state.shape.len() != self.cfg.n_shape
+            || state.views.len() != self.views.len()
+            || state
+                .views
+                .iter()
+                .any(|view| view.expression.len() != self.cfg.n_expr)
+        {
+            return Err(FitError::Incompatible {
+                reason: "durum boyutları problemle uyuşmuyor".to_owned(),
+            });
+        }
+        if contours.len() != self.views.len() {
+            return Err(FitError::LengthMismatch {
+                name: "kontur kümesi",
+                expected: self.views.len(),
+                got: contours.len(),
+            });
+        }
+        self.evaluate(state, contours, want_jacobian)
+            .ok_or(FitError::PointsBehindCamera)
+    }
+
+    /// Satır bloğunun Jacobian'ını yazar. `a`, bir görüntü satırının `∂r/∂p`
+    /// (kamera uzayı) katsayısıdır (satır başına 3 değer).
+    fn write_jacobian_rows(
+        &self,
+        jacobian: &mut DMatrix<f64>,
+        row: usize,
+        col0: usize,
+        a: &[[f64; 3]],
+        pose: (&Vector3<f64>, &Matrix3<f64>),
+        point: &PointRef,
+    ) {
+        let s_count = self.cfg.n_shape;
+        let e_count = self.cfg.n_expr;
+        let s_model = self.model.shape_count();
+        let e_model = self.model.expr_count();
+        let shapedirs = self.model.shapedirs();
+        let exprdirs = self.model.exprdirs();
+        let (rotated, rotation) = pose;
+        let spin = -skew(rotated);
+        for (offset, coefficient) in a.iter().enumerate() {
+            let r = row + offset;
+            for j in 0..3 {
+                let mut value = 0.0;
+                for c in 0..3 {
+                    value += coefficient[c] * spin[(c, j)];
+                }
+                jacobian[(r, col0 + j)] = value;
+                jacobian[(r, col0 + 3 + j)] = coefficient[j];
+            }
+            let mut in_world = [0.0; 3];
+            for (c, slot) in in_world.iter_mut().enumerate() {
+                for (q, &coef) in coefficient.iter().enumerate() {
+                    *slot += coef * rotation[(q, c)];
+                }
+            }
+            for &(vertex, weight) in point.items() {
+                for (axis, &factor) in in_world.iter().enumerate() {
+                    let scaled = weight * factor;
+                    let shape_row = (vertex * 3 + axis) * s_model;
+                    for component in 0..s_count {
+                        jacobian[(r, component)] += scaled * shapedirs[shape_row + component];
+                    }
+                    let expr_row = (vertex * 3 + axis) * e_model;
+                    for component in 0..e_count {
+                        jacobian[(r, col0 + 6 + component)] +=
+                            scaled * exprdirs[expr_row + component];
+                    }
+                }
+            }
+        }
+    }
+
+    fn evaluate(
+        &self,
+        state: &MultiViewState,
+        contours: &[Vec<u32>],
+        want_jacobian: bool,
+    ) -> Option<Evaluation> {
+        let k_count = self.views.len();
+        let s_count = self.cfg.n_shape;
+        let e_count = self.cfg.n_expr;
+        let lmk_count = self.emb.len();
+        let consistency = self.cfg.expr_consistency.filter(|_| k_count > 1);
+        let silhouette_rows: usize = contours.iter().map(Vec::len).sum();
+        let total = 2 * lmk_count * k_count
+            + silhouette_rows
+            + s_count
+            + k_count * e_count
+            + consistency.map_or(0, |_| k_count * e_count);
+        let n_params = self.parameter_count();
+        let mut residuals = vec![0.0; total];
+        let mut jacobian = want_jacobian.then(|| DMatrix::zeros(total, n_params));
+        let mut cost = 0.0;
+        let mut row = 0;
+
+        for (k, view) in self.views.iter().enumerate() {
+            let vs = &state.views[k];
+            let rotation = mat3_from_array(&vs.rotation);
+            let translation = Vector3::from_row_slice(&vs.translation);
+            let col0 = s_count + k * (6 + e_count);
+            let (fx, fy, cx, cy) = view.intrinsics;
+
+            for landmark in 0..lmk_count {
+                let weight = self.weights[k][landmark];
+                if weight == 0.0 {
+                    row += 2;
+                    continue;
+                }
+                let point = PointRef {
+                    corners: [
+                        (
+                            self.emb.corners[landmark][0] as usize,
+                            self.emb.bary[landmark][0],
+                        ),
+                        (
+                            self.emb.corners[landmark][1] as usize,
+                            self.emb.bary[landmark][1],
+                        ),
+                        (
+                            self.emb.corners[landmark][2] as usize,
+                            self.emb.bary[landmark][2],
+                        ),
+                    ],
+                    count: 3,
+                };
+                let position = self.point_position(&point, &state.shape, &vs.expression);
+                let rotated = rotation * position;
+                let camera = rotated + translation;
+                let z = camera[2];
+                if !z.is_finite() || z <= 1e-9 {
+                    return None;
+                }
+                let error = [
+                    fx * camera[0] / z + cx - view.landmarks_2d[landmark][0],
+                    fy * camera[1] / z + cy - view.landmarks_2d[landmark][1],
+                ];
+                let magnitude = (error[0] * error[0] + error[1] * error[1]).sqrt();
+                let robust = match self.cfg.huber_px {
+                    Some(delta) if magnitude > delta => (delta / magnitude).sqrt(),
+                    _ => 1.0,
+                };
+                let effective = weight * robust;
+                residuals[row] = effective * error[0];
+                residuals[row + 1] = effective * error[1];
+                cost += weight
+                    * weight
+                    * match self.cfg.huber_px {
+                        Some(delta) if magnitude > delta => 2.0 * delta * magnitude - delta * delta,
+                        _ => magnitude * magnitude,
+                    };
+                if let Some(jacobian) = jacobian.as_mut() {
+                    let a = [
+                        [
+                            effective * fx / z,
+                            0.0,
+                            -effective * fx * camera[0] / (z * z),
+                        ],
+                        [
+                            0.0,
+                            effective * fy / z,
+                            -effective * fy * camera[1] / (z * z),
+                        ],
+                    ];
+                    self.write_jacobian_rows(
+                        jacobian,
+                        row,
+                        col0,
+                        &a,
+                        (&rotated, &rotation),
+                        &point,
+                    );
+                }
+                row += 2;
+            }
+
+            let view_contour = &contours[k];
+            for &vertex in view_contour {
+                let this_row = row;
+                row += 1;
+                let Some(field) = &self.fields[k] else {
+                    continue;
+                };
+                let point = PointRef::vertex(vertex as usize);
+                let position = self.point_position(&point, &state.shape, &vs.expression);
+                let rotated = rotation * position;
+                let camera = rotated + translation;
+                let z = camera[2];
+                if !z.is_finite() || z <= 1e-9 {
+                    continue;
+                }
+                let u = fx * camera[0] / z + cx;
+                let v = fy * camera[1] / z + cy;
+                let Some((distance, gradient)) = field.sample(u, v) else {
+                    continue;
+                };
+                let w = self.cfg.silhouette_weight;
+                residuals[this_row] = w * distance;
+                cost += w * w * distance * distance;
+                if let Some(jacobian) = jacobian.as_mut() {
+                    let a = [[
+                        w * gradient[0] * fx / z,
+                        w * gradient[1] * fy / z,
+                        -w * (gradient[0] * fx * camera[0] + gradient[1] * fy * camera[1])
+                            / (z * z),
+                    ]];
+                    self.write_jacobian_rows(
+                        jacobian,
+                        this_row,
+                        col0,
+                        &a,
+                        (&rotated, &rotation),
+                        &point,
+                    );
+                }
+            }
+        }
+
+        let shape_sqrt = self.cfg.shape_reg.sqrt();
+        for component in 0..s_count {
+            let value = state.shape[component];
+            residuals[row] = shape_sqrt * value;
+            cost += self.cfg.shape_reg * value * value;
+            if let Some(jacobian) = jacobian.as_mut() {
+                jacobian[(row, component)] = shape_sqrt;
+            }
+            row += 1;
+        }
+        let expr_sqrt = self.cfg.expr_reg.sqrt();
+        for (k, view_state) in state.views.iter().enumerate() {
+            let col0 = s_count + k * (6 + e_count);
+            for component in 0..e_count {
+                let value = view_state.expression[component];
+                residuals[row] = expr_sqrt * value;
+                cost += self.cfg.expr_reg * value * value;
+                if let Some(jacobian) = jacobian.as_mut() {
+                    jacobian[(row, col0 + 6 + component)] = expr_sqrt;
+                }
+                row += 1;
+            }
+        }
+        if let Some(lambda) = consistency {
+            let scale = lambda.sqrt();
+            for component in 0..e_count {
+                let mean = state
+                    .views
+                    .iter()
+                    .map(|view| view.expression[component])
+                    .sum::<f64>()
+                    / k_count as f64;
+                for (k, view_state) in state.views.iter().enumerate() {
+                    let deviation = view_state.expression[component] - mean;
+                    residuals[row] = scale * deviation;
+                    cost += lambda * deviation * deviation;
+                    if let Some(jacobian) = jacobian.as_mut() {
+                        for j in 0..k_count {
+                            let col = s_count + j * (6 + e_count) + 6 + component;
+                            let indicator = if j == k { 1.0 } else { 0.0 };
+                            jacobian[(row, col)] = scale * (indicator - 1.0 / k_count as f64);
+                        }
+                    }
+                    row += 1;
+                }
+            }
+        }
+        debug_assert_eq!(row, total);
+
+        Some(Evaluation {
+            residuals,
+            jacobian,
+            cost,
+        })
+    }
+
+    /// Landmark piksel RMS'i (etkin landmark'lar) ve kontur DT RMS'i.
+    fn view_metrics(
+        &self,
+        state: &MultiViewState,
+        contours: &[Vec<u32>],
+        k: usize,
+    ) -> (f64, Option<f64>) {
+        let view = &self.views[k];
+        let vs = &state.views[k];
+        let rotation = mat3_from_array(&vs.rotation);
+        let translation = Vector3::from_row_slice(&vs.translation);
+        let (fx, fy, cx, cy) = view.intrinsics;
+        let project = |position: Vector3<f64>| {
+            let camera = rotation * position + translation;
+            (camera[2] > 1e-9).then(|| {
+                [
+                    fx * camera[0] / camera[2] + cx,
+                    fy * camera[1] / camera[2] + cy,
+                ]
+            })
+        };
+
+        let mut sum = 0.0;
+        let mut count = 0;
+        for landmark in 0..self.emb.len() {
+            if self.weights[k][landmark] <= 0.0 {
+                continue;
+            }
+            let point = PointRef {
+                corners: [
+                    (
+                        self.emb.corners[landmark][0] as usize,
+                        self.emb.bary[landmark][0],
+                    ),
+                    (
+                        self.emb.corners[landmark][1] as usize,
+                        self.emb.bary[landmark][1],
+                    ),
+                    (
+                        self.emb.corners[landmark][2] as usize,
+                        self.emb.bary[landmark][2],
+                    ),
+                ],
+                count: 3,
+            };
+            let position = self.point_position(&point, &state.shape, &vs.expression);
+            if let Some(pixel) = project(position) {
+                let du = pixel[0] - view.landmarks_2d[landmark][0];
+                let dv = pixel[1] - view.landmarks_2d[landmark][1];
+                sum += du * du + dv * dv;
+                count += 1;
+            }
+        }
+        let landmark_rms = if count > 0 {
+            (sum / count as f64).sqrt()
+        } else {
+            0.0
+        };
+
+        let silhouette_rms = self.fields[k].as_ref().map(|field| {
+            let mut sum = 0.0;
+            let mut count = 0;
+            for &vertex in &contours[k] {
+                let position = self.point_position(
+                    &PointRef::vertex(vertex as usize),
+                    &state.shape,
+                    &vs.expression,
+                );
+                if let Some(pixel) = project(position)
+                    && let Some((distance, _)) = field.sample(pixel[0], pixel[1])
+                {
+                    sum += distance * distance;
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                (sum / count as f64).sqrt()
+            } else {
+                0.0
+            }
+        });
+        (landmark_rms, silhouette_rms)
+    }
+}
+
+/// Köşe, derinlik haritasında (3×3 komşulukta) kendi yüzeyiyle eşleşiyor mu.
+///
+/// Silüet kenarında yüzey eğik olduğundan tek piksel yerine komşuluk taranır.
+fn is_visible(render: &RenderOutput, camera: &Camera, vertex: [f64; 3], tolerance: f64) -> bool {
+    let Some((pixel, depth)) = camera.project(vertex) else {
+        return false;
+    };
+    let x = pixel[0].floor();
+    let y = pixel[1].floor();
+    for dy in -1..=1_i64 {
+        for dx in -1..=1_i64 {
+            let px = x as i64 + dx;
+            let py = y as i64 + dy;
+            if px < 0 || py < 0 || px >= render.width as i64 || py >= render.height as i64 {
+                continue;
+            }
+            let buffer = render.depth[render.index(px as u32, py as u32)] as f64;
+            if buffer.is_finite() && (depth - buffer).abs() <= tolerance {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Çok görüntülü ortak kimlik fit'i.
+///
+/// Her görüntü için önce v1 [`fit_landmarks`] ile `R_k, t_k, ψ_k` ve `β`
+/// başlangıcı bulunur (`β` görüntü sonuçlarının ortalaması). Ardından en çok
+/// `outer_iters` kez: kontur köşeleri yeniden belirlenir ve kontur sabitken
+/// Levenberg–Marquardt (Marquardt ölçekli sönümleme, Cholesky, analitik
+/// Jacobian, yoğun normal denklemler) ile tüm parametreler birlikte
+/// iyileştirilir. `n_shape/n_expr` modelin sayılarına kırpılır.
+pub fn fit_multiview(
+    model: &FaceModel,
+    emb: &LandmarkEmbedding,
+    views: &[ViewInput],
+    cfg: &MultiViewConfig,
+) -> Result<MultiViewResult, FitError> {
+    let mut cfg = cfg.clone();
+    cfg.n_shape = cfg.n_shape.min(model.shape_count());
+    cfg.n_expr = cfg.n_expr.min(model.expr_count());
+    let problem = MultiViewProblem::new(model, emb, views, &cfg)?;
+    let n_shape = cfg.n_shape;
+    let n_expr = cfg.n_expr;
+    let k_count = views.len();
+
+    // Başlangıç: görüntü başına v1 fit; β ortalaması.
+    let init_cfg = LandmarkFitConfig {
+        n_shape,
+        n_expr,
+        shape_reg: cfg.shape_reg,
+        expr_reg: cfg.expr_reg,
+        max_iters: cfg.max_iters.max(50),
+        tol: cfg.tol.min(1e-10),
+        huber_px: cfg.huber_px,
+    };
+    let mut shape = vec![0.0; n_shape];
+    let mut view_states = Vec::with_capacity(k_count);
+    for (k, view) in views.iter().enumerate() {
+        let result = fit_landmarks(
+            model,
+            emb,
+            view.intrinsics,
+            view.landmarks_2d,
+            Some(&problem.weights[k]),
+            &init_cfg,
+        )?;
+        for (slot, value) in shape.iter_mut().zip(&result.params.shape) {
+            *slot += value / k_count as f64;
+        }
+        view_states.push(ViewState {
+            rotation: result.rotation,
+            translation: result.translation,
+            expression: result.params.expression,
+        });
+    }
+    let mut state = MultiViewState {
+        shape,
+        views: view_states,
+    };
+
+    let parameter_count = problem.parameter_count();
+    let mut iterations = 0;
+    let mut converged = false;
+    let mut previous_contours: Option<Vec<Vec<u32>>> = None;
+    let mut contours = problem.select_contours(&state)?;
+
+    for outer in 0..cfg.outer_iters {
+        if outer > 0 {
+            contours = problem.select_contours(&state)?;
+            if previous_contours.as_ref() == Some(&contours) && converged {
+                break;
+            }
+        }
+        previous_contours = Some(contours.clone());
+
+        let mut cost = problem.cost(&state, &contours)?;
+        let mut mu = 1e-3;
+        converged = false;
+        for _ in 0..cfg.max_iters {
+            iterations += 1;
+            let evaluation = problem
+                .evaluate(&state, &contours, true)
+                .ok_or(FitError::PointsBehindCamera)?;
+            let (Some(jacobian), residuals) = (evaluation.jacobian, evaluation.residuals) else {
+                break;
+            };
+            let residuals = DVector::from_vec(residuals);
+            let normal = jacobian.transpose() * &jacobian;
+            let gradient = jacobian.transpose() * &residuals;
+            let mut damped = normal;
+            for index in 0..parameter_count {
+                let diagonal = damped[(index, index)];
+                damped[(index, index)] = diagonal + mu * (diagonal + 1e-12);
+            }
+            let Some(cholesky) = damped.cholesky() else {
+                mu *= 10.0;
+                if mu > 1e18 {
+                    break;
+                }
+                continue;
+            };
+            let step: DVector<f64> = cholesky.solve(&(-&gradient));
+            if !step.iter().all(|value| value.is_finite()) {
+                mu *= 10.0;
+                if mu > 1e18 {
+                    break;
+                }
+                continue;
+            }
+            let candidate = problem.apply_step(&state, &step);
+            let candidate_cost = problem
+                .evaluate(&candidate, &contours, false)
+                .map_or(f64::INFINITY, |evaluation| evaluation.cost);
+            if candidate_cost.is_finite() && candidate_cost <= cost {
+                let relative = if cost > 0.0 {
+                    (cost - candidate_cost) / cost
+                } else {
+                    0.0
+                };
+                state = candidate;
+                cost = candidate_cost;
+                if relative < cfg.tol || step.norm() < 1e-14 {
+                    converged = true;
+                    break;
+                }
+                mu = (mu * 0.3).max(1e-12);
+            } else {
+                mu *= 10.0;
+                if mu > 1e18 {
+                    break;
+                }
+            }
+        }
+    }
+
+    let final_contours = problem.select_contours(&state)?;
+    let views_out = state
+        .views
+        .iter()
+        .enumerate()
+        .map(|(k, view)| {
+            let (landmark_rms_px, silhouette_rms_px) =
+                problem.view_metrics(&state, &final_contours, k);
+            ViewResult {
+                rotation: view.rotation,
+                translation: view.translation,
+                expression: view.expression.clone(),
+                landmark_rms_px,
+                silhouette_rms_px,
+            }
+        })
+        .collect();
+
+    Ok(MultiViewResult {
+        shape: state.shape,
+        views: views_out,
+        iterations,
+        converged,
+    })
+}
