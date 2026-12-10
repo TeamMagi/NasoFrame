@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "quality": "high",
+  "media": [
+    {
+      "file_id": "synthetic-photo-front",
+      "kind": "photo",
+      "view": "front"
+    },
+    {
+      "file_id": "synthetic-video",
+      "kind": "video",
+      "view": null
+    }
+  ]
+}

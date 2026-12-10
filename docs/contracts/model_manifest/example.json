@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "name": "synthetic-test-model",
+  "version": "0.0.1",
+  "file": {
+    "path": "weights/synthetic.onnx",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size_bytes": 0
+  },
+  "inputs": [
+    {
+      "name": "image",
+      "dtype": "f32",
+      "shape": [
+        null,
+        3,
+        64,
+        64
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "points",
+      "dtype": "f32",
+      "shape": [
+        null,
+        3
+      ]
+    }
+  ],
+  "preprocess": {
+    "width": 64,
+    "height": 64,
+    "color": "rgb",
+    "layout": "nchw",
+    "pixel_scale": 0.5,
+    "mean": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "std": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "license": {
+    "code": "CC0-1.0",
+    "weights": "CC0-1.0",
+    "training_data": "CC0-1.0",
+    "attribution": "Yalnız sentetik test tanımı; model dosyası içermez."
+  },
+  "encrypted": false
+}

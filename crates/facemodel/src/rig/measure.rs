@@ -11,6 +11,7 @@ use super::{Rig, SurfacePoint};
 ///
 /// Bir ölçüm noktası yoksa veya geometri dejenere ise ilgili değer `NaN` olur.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Measurements {
     /// Burun uzunluğu: `nasion`–`pronasale` uzaklığı (mm).
     pub nose_length_mm: f64,

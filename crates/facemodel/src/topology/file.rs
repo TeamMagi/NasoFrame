@@ -33,6 +33,7 @@ fn contract_axes() -> AxesInfo {
 
 /// Eksen kuralı bloğu.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct AxesInfo {
     /// Yukarı eksen.
     pub up: String,
@@ -46,6 +47,7 @@ pub struct AxesInfo {
 
 /// Model kimliği ve sayıları.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ModelInfo {
     /// Modelin kaynağı (`.nfm` başlığından).
     pub source: String,
@@ -59,6 +61,7 @@ pub struct ModelInfo {
 
 /// UV bölmesi bloğu.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct UvData {
     /// UV üretim yöntemi (`cylindrical-v0`).
     pub method: String,
@@ -74,6 +77,7 @@ pub struct UvData {
 
 /// Eksen kuralı doğrulamasında kullanılan referans köşeler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ReferenceVertices {
     /// Burun ucu köşesi.
     pub nose_tip: u32,
@@ -180,6 +184,7 @@ fn nearest_vertex(mesh: &TriMesh, target: [f64; 3]) -> u32 {
 
 /// Topoloji sözleşme dosyası.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TopologyFile {
     /// Sözleşme sürümü; bu modül `1` üretir.
     pub schema_version: u32,

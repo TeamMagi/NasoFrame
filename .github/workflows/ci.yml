@@ -39,7 +39,20 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # CI makinelerinde gerçek GPU yok: GPU testleri koşulmaz, `gpu` özelliği yalnız denetlenir.
       - run: cargo clippy --locked -p naso-render --features gpu --all-targets -- -D warnings
+      # Silinen ya da yeniden adlandırılan tiplerin bayat .ts dosyaları sonraki denetimde yakalansın.
+      - name: Eski TS tiplerini sil
+        shell: bash
+        run: rm -rf crates/contracts/bindings
       - run: cargo test --locked --workspace
+      - name: TS tipleri güncel mi
+        shell: bash
+        run: |
+          if [ -n "$(git status --porcelain -- crates/contracts/bindings)" ]; then
+            git status --porcelain -- crates/contracts/bindings
+            git diff -- crates/contracts/bindings
+            echo "crates/contracts/bindings güncel değil: cargo test çalıştırıp commit'leyin" >&2
+            exit 1
+          fi
 
   deny:
     runs-on: ubuntu-latest

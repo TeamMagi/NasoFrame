@@ -17,3 +17,4 @@ workspace = true
 
 [dev-dependencies]
 naso-glb = { path = "../glb" }
+ts-rs = "12"

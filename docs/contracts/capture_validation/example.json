@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "photos": [
+    {
+      "file_id": "synthetic-photo-front",
+      "source": "photo",
+      "width": 640,
+      "height": 480,
+      "exif_orientation": 1,
+      "intrinsics": {
+        "fx": 600.0,
+        "fy": 600.0,
+        "cx": 320.0,
+        "cy": 240.0
+      },
+      "intrinsics_source": "assumed",
+      "requested_view": "front",
+      "detected_view": "front",
+      "yaw_deg": 0.0,
+      "pitch_deg": 0.0,
+      "roll_deg": null
+    }
+  ],
+  "issues": [
+    {
+      "code": "blurry",
+      "severity": "warning",
+      "message": "Sentetik bulanıklık uyarısı.",
+      "view": "front",
+      "file_id": "synthetic-photo-front"
+    }
+  ]
+}

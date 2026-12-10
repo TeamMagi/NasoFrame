@@ -1,0 +1,5 @@
+# ts-rs ayarları: `cargo test` TypeScript tiplerini bu klasöre yazar; u64/i64 alanlar
+# JSON'da sayı olarak taşındığı için `bigint` yerine `number` üretilir.
+[env]
+TS_RS_EXPORT_DIR = { value = "crates/contracts/bindings", relative = true }
+TS_RS_LARGE_INT = "number"
