@@ -14,5 +14,8 @@ naso-mesh = { path = "../mesh" }
 naso-render = { path = "../render" }
 thiserror = "2"
 
+[dev-dependencies]
+naso-glb = { path = "../glb" }
+
 [lints]
 workspace = true
