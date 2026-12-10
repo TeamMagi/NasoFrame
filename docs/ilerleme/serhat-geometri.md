@@ -1,0 +1,42 @@
+# Serhat — Geometri: ilerleme durumu
+
+Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.md §11.3](../URUN_PLANI.md).
+
+**Önemli:** Gerçek FLAME 2023 Open dosyaları henüz eklenmedi. Tüm geometri kodu aynı yapıdaki **sentetik model** (`naso_facemodel::synthetic::tiny_model`, ~222 köşe) ile geliştirildi ve test edildi. Aşağıdaki sayılar sentetik veriye aittir; gerçek modelle yeniden ölçülmeleri gerekir. Gerçek model gelince yapılacaklar: [`models/README.md`](../../models/README.md) → "YAPILACAK".
+
+## Görev durumu
+
+| Kod | Görev | Durum | Crate / dosya | Öne çıkan ölçüm (sentetik) |
+|---|---|---|---|---|
+| ORT-3 | FLAME 2023 Open lisans doğrulama | Lisans okundu; indirme + yazılı teyit bekliyor | `docs/LISANS_KAYDI.md`, ADR 0003 | Ticari kullanım: evet (Open model); FLAME verisi şifrelenmez |
+| SER-1 | FLAME yükleyici, LBS | v1 tamam (sentetik) | `facemodel`, `ml/facemodel` | Rust ↔ numpy parite < 1e-9 m |
+| SER-2 | Topoloji, UV, bölgeler, eksen | v1 tamam (sentetik) | `facemodel::topology`, `docs/contracts/topology/` | UV dikiş bölme, source_vertex eşlemesi |
+| SER-3 | Sentetik fit fikstürleri | tamam | `fit::synthetic` | deterministik |
+| SER-4 | Render (CPU + wgpu) | tamam | `render` (`gpu` özelliği) | GPU↔CPU silüet farkı %0, derinlik ≤ 7.5e-5 m |
+| SER-5 | GLB okuma/yazma | tamam | `glb` | round-trip < 1e-5 m |
+| SER-6 | fit v1 (tek görüntü landmark) | tamam | `fit::landmark_fit`, `fit::pnp` | 1 px gürültü: 0.5–1.3 mm |
+| SER-7 | Ölçek (iris/IPD, estimated) | tamam | `fit::scale` | gürültüsüz s 1e-6 |
+| SER-8 | fit v2 (çok görüntü + silüet) | tamam | `fit::multiview`, `fit::silhouette` | seyrek landmark: 1.30 → 0.64 mm (silüetle) |
+| SER-9 | Rig / bölge dosyası | v1 tamam (sentetik) | `facemodel::rig`, `docs/contracts/rig/` | 12 nokta, 6 araç, 6 ölçüm |
+| SER-10 | fit v3 (yoğun UV + normal) | tamam (kusursuz haritalarla) | `fit::dense` | seyrek senaryo: 0.64 → 0.011 mm |
+| SER-11 | Burun ince ayarı | tamam | `refine::nose` | ofset hatası 0.217 → 0.000 mm |
+| SER-12 | Saç hacmi | tamam | `refine::hair` | silüet rms −%64, yüz yer değiştirmesi 0 |
+| SER-13 | NICP tarama kaydı | çekirdek tamam | `mesh::registration` | farklı topoloji: 4.85 → 0.038 mm |
+| SER-14 | Bazal foto hizalama | tamam | `fit::baseline` | %25 aykırı: fx hatası %1.15; gerekçeli atlama |
+| SER-15 | Videodan rekonstrüksiyon | ADR + P1 çekirdeği sürüyor | ADR 0004, `refine::recon` | — |
+| SER-16 | Burun yoğunlaştırma + rig | tamam | `mesh::subdivide`, `facemodel::densify` | landmark konumu korunur (1e-12) |
+| SER-17 | Derinlik tabanlı detay (ops.) | tamam (geometri kısmı) | `refine::depth` | derinlik rms −%93 |
+
+## Açık işler ve riskler
+
+1. **Gerçek FLAME 2023 Open:** indirme, `.nfm`'e çevirme, parite testi, paket içeriği (UV/maskeler var mı) — sonra topoloji/rig dosyalarının gerçek modelle üretilmesi.
+2. **Lisans teyidi:** ps-license@tue.mpg.de'den yazılı ticari kullanım teyidi (ADR 0003).
+3. **Derinlik ağı (SER-17) ve SER-15 B yolu:** Depth Anything ağırlıklarının eğitim verisi lisansı doğrulanana kadar ürüne girmez (ADR 0004).
+4. **Silüet terimi yanlılığı:** işaretsiz uzaklık dönüşümü gürültüsüz durumda ~0.1 mm yanlılık ekliyor; işaretli DT iyileştirmesi yapılacak.
+5. **Sentetik model kaba:** ölçümler (özellikle rig ve burun) gerçek modelde yeniden ayarlanmalı.
+6. **Entegrasyon:** `worker` (Samet) Stage arayüzüne bağlama; `perceive` (M1, Görkem) çıktısının `fit::DensePrior`'a verilmesi; UV sözleşmesi M1 ile ortak (silindirik dikiş v0).
+7. **Ortam:** bu makinede bozuk MinGW `dlltool` (bkz. `CLAUDE.md`).
+
+## Kalite kapısı
+
+Her commit öncesi `cargo fmt`, `cargo clippy -D warnings`, `cargo test`; `cargo deny check` → advisories/bans/licenses/sources ok.
