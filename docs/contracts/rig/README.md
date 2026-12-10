@@ -78,3 +78,12 @@ Eksik nokta veya dejenere geometri `NaN` verir.
 ## Sürümleme
 
 Alan, birim veya anlam değişikliği = yeni `schema_version` + `docs/adr/` altında ADR. `schema_version`'u bilinmeyen okuyucu dosyayı reddeder (`validate_against`). Şablon (`template_hash`) değişirse dosya geçersizdir ve yeniden üretilmelidir.
+
+## Yoğunlaştırma (SER-16)
+
+Rig, yoğunlaştırılmış mesh'e (`densify_nose`) taşınabilir; tüm yoğunlaştırma doğrusaldır (yoğun mesh = `U · v`, ilk N köşe korunur, yeni köşeler sonda; bkz. `docs/contracts/topology/README.md`).
+
+- **Araçlar:** orijinal köşelerin ağırlıkları aynen kalır; yeni köşenin ağırlığı upsample ağırlıklarıyla kaynak ağırlıklarının enterpolasyonudur, ağırlığı > 0 olan yeni köşeler `vertices` listesine (sonda, artan sırada) eklenir. Bu yüzden öteleme araçlarında yoğun sonuç = `U ·` (orijinal sonuç) ve orijinal köşelerdeki etki orijinal rigle aynıdır. (`Centroid` pivotu yalnız yanal araçlarda kullanılır ve onlarda pivot etkisizdir.)
+- **Ölçüm noktaları:** `SurfacePoint`, ebeveyn yüzün alt yüzlerinden noktayı içerene ve yeni barycentric'e taşınır; bölme doğrusal olduğu için konum değişmez (1e-12). Ölçümler orijinalle aynıdır.
+- **`template_hash`:** yoğun şablona göre (`upsample(template)` köşeleri + yoğun yüzler, `template_hash` ile aynı FNV-1a 64 algoritması) yeniden hesaplanır; orijinal özet `DensifiedModel.base_hash` içinde durur. Yoğun rig `validate_against(FaceModel)` ile doğrulanamaz (yoğun `FaceModel` yok).
+- Upsample satırları dosyada yoktur, kodda üretilir; dosya biçimi gerekirse sonraki sürüm + ADR.

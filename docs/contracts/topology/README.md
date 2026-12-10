@@ -45,3 +45,13 @@ Birim **metre**. Sağ el sistemi: **+Y yukarı, +Z ileri (yüzün baktığı yö
 ## Sürümleme
 
 Alan, birim veya anlam değişikliği = yeni `schema_version` + `docs/adr/` altında ADR. `schema_version`'u bilinmeyen okuyucu dosyayı reddeder (`validate_against`). Şablon (`template_hash`) değişirse dosya geçersizdir ve yeniden üretilmelidir.
+
+## Yoğunlaştırma (SER-16)
+
+Burun bölgesi yerel olarak yoğunlaştırılabilir (`naso_facemodel::densify::densify_nose`, alt bölümleme: `naso_mesh::subdivide_region`).
+
+- **İlke: doğrusal.** Yeni köşeler orijinal köşelerin sabit doğrusal birleşimidir; yoğun mesh = `U · v` (`U` seyrek "upsample" matrisi, satır ağırlık toplamı 1). Parametrik model (FLAME) orijinal `N` köşede değerlendirilir, sonra `U` uygulanır; fit ve rig orijinal uzayda kalır.
+- **Köşe sırası kutsaldır:** yoğun meshin **ilk N köşesi** orijinalle aynı sıra ve konumdadır (`U`'nun ilk N satırı birim); yeni köşeler **sona** eklenir. Hiçbir köşe yeniden sıralanmaz veya silinmez.
+- Yoğunlaşan yüzler: `nose` bölgesi + 1 halka. Seçili yüzler 1→4; bölge sınırında T-birleşimi olmasın diye komşu yüzler 1→2 / 1→3 geçiş üçgenlemesiyle bölünür (kırmızı-yeşil). Kapalı mesh kapalı kalır.
+- Bölgeler: yeni köşenin tüm kaynak köşeleri bir bölgedeyse köşe o bölgeye girer.
+- **Upsample satırlarının taşınması:** şimdilik dosyada tutulmaz, kodda deterministik üretilir (`densify_nose`, aynı girdi → aynı sonuç). Dosya biçimi gerekirse sonraki `schema_version` + ADR ile eklenir; v1 dosyaları değişmez.

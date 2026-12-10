@@ -11,6 +11,7 @@
 
 #![deny(missing_docs)]
 
+pub mod densify;
 pub(crate) mod error;
 pub(crate) mod lbs;
 pub(crate) mod model;

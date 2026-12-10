@@ -9,6 +9,7 @@ pub(crate) mod laplacian;
 pub(crate) mod mesh;
 pub mod registration;
 pub(crate) mod sparse;
+pub mod subdivide;
 
 /// Üç boyutlu nokta/vektör; bileşenler metre cinsindendir.
 pub type Vec3 = [f64; 3];
@@ -24,3 +25,4 @@ pub use registration::{
     RegistrationError, nicp, rigid_align, solve_least_squares, solve_spd,
 };
 pub use sparse::SparseMatrix;
+pub use subdivide::{Subdivision, Upsample, subdivide_region};
