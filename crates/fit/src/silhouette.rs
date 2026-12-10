@@ -115,6 +115,75 @@ pub fn distance_transform(mask: &[u8], width: u32, height: u32) -> Vec<f32> {
         .collect()
 }
 
+/// Kareli Öklid uzaklık dönüşümü (yerinde): `grid` 0 (kaynak) veya `BIG` içerir.
+fn edt_2d(grid: &mut [f64], w: usize, h: usize) {
+    let longest = w.max(h);
+    let mut f = vec![0.0; longest];
+    let mut d = vec![0.0; longest];
+    let mut v = vec![0usize; longest];
+    let mut z = vec![0.0; longest + 1];
+    for y in 0..h {
+        f[..w].copy_from_slice(&grid[y * w..(y + 1) * w]);
+        edt_1d(&f[..w], &mut d[..w], &mut v[..w], &mut z[..=w]);
+        grid[y * w..(y + 1) * w].copy_from_slice(&d[..w]);
+    }
+    for x in 0..w {
+        for y in 0..h {
+            f[y] = grid[y * w + x];
+        }
+        edt_1d(&f[..h], &mut d[..h], &mut v[..h], &mut z[..=h]);
+        for y in 0..h {
+            grid[y * w + x] = d[y];
+        }
+    }
+}
+
+/// İşaretli uzaklık dönüşümü (alt-piksel, piksel birimi).
+///
+/// Sınır, **piksel kenarları arasındaki** çizgi kabul edilir: iç piksel için
+/// `−(en yakın dış piksel merkezine uzaklık − 0,5)`, dış piksel için
+/// `+(en yakın iç piksel merkezine uzaklık − 0,5)`. Maske kenarı iki piksel
+/// merkezinin ortasında 0'dır ve alan kenarda sürekli/türevlenebilirdir.
+/// Maske tamamen boş veya tamamen dolu ise tüm değerler `f32::INFINITY` olur.
+///
+/// # Panics
+///
+/// `mask.len() != width·height` ise.
+pub fn signed_distance_transform(mask: &[u8], width: u32, height: u32) -> Vec<f32> {
+    let w = width as usize;
+    let h = height as usize;
+    assert_eq!(mask.len(), w * h, "maske boyutu width·height olmalı");
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let any_in = mask.iter().any(|&m| m != 0);
+    let any_out = mask.contains(&0);
+    if !(any_in && any_out) {
+        return vec![f32::INFINITY; w * h];
+    }
+    // Dışa uzaklık: kaynak = dış pikseller (iç pikseller için).
+    let mut to_outside: Vec<f64> = mask
+        .iter()
+        .map(|&m| if m == 0 { 0.0 } else { BIG })
+        .collect();
+    edt_2d(&mut to_outside, w, h);
+    let mut to_inside: Vec<f64> = mask
+        .iter()
+        .map(|&m| if m != 0 { 0.0 } else { BIG })
+        .collect();
+    edt_2d(&mut to_inside, w, h);
+    mask.iter()
+        .zip(to_outside.iter().zip(&to_inside))
+        .map(|(&m, (&out, &inn))| {
+            if m != 0 {
+                (-(out.sqrt() - 0.5)) as f32
+            } else {
+                (inn.sqrt() - 0.5) as f32
+            }
+        })
+        .collect()
+}
+
 /// DT ve merkezi farkla hesaplanmış gradyan alanı; bilineer örnekleme yapar.
 #[derive(Debug, Clone)]
 pub(crate) struct DistanceField {
@@ -128,9 +197,23 @@ pub(crate) struct DistanceField {
 impl DistanceField {
     /// Maskeden DT ve gradyan alanı kurar.
     pub(crate) fn new(mask: &[u8], width: u32, height: u32) -> Self {
-        let w = width as usize;
-        let h = height as usize;
-        let dt = distance_transform(mask, width, height);
+        Self::from_dt(
+            distance_transform(mask, width, height),
+            width as usize,
+            height as usize,
+        )
+    }
+
+    /// Maskeden işaretli DT ([`signed_distance_transform`]) alanı kurar.
+    pub(crate) fn new_signed(mask: &[u8], width: u32, height: u32) -> Self {
+        Self::from_dt(
+            signed_distance_transform(mask, width, height),
+            width as usize,
+            height as usize,
+        )
+    }
+
+    fn from_dt(dt: Vec<f32>, w: usize, h: usize) -> Self {
         let mut grad_x = vec![0.0_f32; w * h];
         let mut grad_y = vec![0.0_f32; w * h];
         for y in 0..h {

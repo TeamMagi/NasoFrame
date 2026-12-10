@@ -294,6 +294,7 @@ fn check_jacobian(uv_weight: f64, normal_weight: f64, name: &str) {
         expr_reg: 2e-2,
         expr_consistency: Some(5e-2),
         silhouette_weight: 0.0,
+        signed_silhouette: false,
         huber_px: None,
         outer_iters: 1,
         max_iters: 1,

@@ -32,7 +32,7 @@ pub use scale::{
     Eye, IrisObservation, ScaleEstimate, ScaleInput, ScalePriors, ScaleSource, apply_scale,
     estimate_scale,
 };
-pub use silhouette::distance_transform;
+pub use silhouette::{distance_transform, signed_distance_transform};
 pub use synthetic::{
     MultiViewCase, SyntheticCase, SyntheticConfig, SyntheticView, make_case, make_dense_prior,
     make_multiview_case, perturb_dense_prior,

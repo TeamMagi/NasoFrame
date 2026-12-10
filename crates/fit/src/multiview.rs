@@ -9,7 +9,7 @@
 //! Artıklar:
 //! 1. landmark: v1'deki gibi, görüntü başına ağırlık/maske ve isteğe bağlı Huber;
 //! 2. silüet: kontur köşelerinin silüet maskesinin uzaklık dönüşümündeki değeri
-//!    `w_sil·DT(proj(X_v))` (DT işaretsizdir; bkz. [`crate::silhouette`]);
+//!    `w_sil·DT(proj(X_v))` (varsayılan işaretsiz DT; `signed_silhouette = true` ise işaretli alt-piksel SDT — gürültüsüz durumda yanlılığı azaltmadığı ölçüldü, seyrek+gürültülü durumda hafif iyi; bkz. [`crate::silhouette`]);
 //! 3. yoğun öncül (SER-10, isteğe bağlı, bkz. [`crate::dense`]): piksel başına
 //!    UV yazışması `w_uv·sqrt(conf)·(proj(R X_s + t) − piksel)` ve üçgen normali
 //!    `w_n·sqrt(conf)·(R n_f(X) − n_tahmin)`;
@@ -90,6 +90,9 @@ pub struct MultiViewConfig {
     pub expr_consistency: Option<f64>,
     /// Silüet ağırlığı `w_sil`; 0 ise silüet terimi kapalı.
     pub silhouette_weight: f64,
+    /// `true` ise silüet artığı işaretli (alt-piksel) uzaklık dönüşümüyle,
+    /// `false` ise eski işaretsiz DT ile hesaplanır.
+    pub signed_silhouette: bool,
     /// Landmark Huber eşiği (piksel).
     pub huber_px: Option<f64>,
     /// Dış yineleme sayısı (kontur yeniden belirleme).
@@ -120,6 +123,7 @@ impl MultiViewConfig {
                 expr_reg: 1e-2,
                 expr_consistency: None,
                 silhouette_weight: 0.0,
+                signed_silhouette: false,
                 huber_px: None,
                 outer_iters: 1,
                 max_iters: 30,
@@ -133,6 +137,7 @@ impl MultiViewConfig {
                 expr_reg: 1e-2,
                 expr_consistency: None,
                 silhouette_weight: 1.0,
+                signed_silhouette: false,
                 huber_px: None,
                 outer_iters: 3,
                 max_iters: 50,
@@ -152,6 +157,7 @@ impl MultiViewConfig {
                 expr_reg: 1e-2,
                 expr_consistency: Some(1e-2),
                 silhouette_weight: 1.0,
+                signed_silhouette: false,
                 huber_px: None,
                 outer_iters: 5,
                 max_iters: 100,
@@ -418,9 +424,11 @@ impl<'a> MultiViewProblem<'a> {
                 });
             }
             let field = match view.silhouette {
-                Some(mask) if cfg.silhouette_weight > 0.0 => {
-                    Some(DistanceField::new(mask, view.width, view.height))
-                }
+                Some(mask) if cfg.silhouette_weight > 0.0 => Some(if cfg.signed_silhouette {
+                    DistanceField::new_signed(mask, view.width, view.height)
+                } else {
+                    DistanceField::new(mask, view.width, view.height)
+                }),
                 _ => None,
             };
             fields.push(field);

@@ -6,7 +6,7 @@ use naso_facemodel::{FaceModel, FaceParams, rodrigues, synthetic::tiny_model};
 use naso_fit::{
     FitError, LandmarkFitConfig, MultiViewCase, MultiViewConfig, MultiViewProblem, MultiViewResult,
     MultiViewState, QualityPreset, SyntheticConfig, ViewInput, ViewState, distance_transform,
-    fit_landmarks, fit_multiview, make_multiview_case,
+    fit_landmarks, fit_multiview, make_multiview_case, signed_distance_transform,
 };
 
 fn model() -> FaceModel {
@@ -126,6 +126,98 @@ fn dt_matches_brute_force_on_random_masks() {
                     .map(|(bx, by)| (((x - bx).pow(2) + (y - by).pow(2)) as f64).sqrt())
                     .fold(f64::INFINITY, f64::min);
                 let got = f64::from(dt[(y * w as i64 + x) as usize]);
+                if expected.is_infinite() {
+                    assert!(got.is_infinite());
+                } else {
+                    assert!(
+                        (got - expected).abs() < 1e-4,
+                        "({x},{y}) {got} vs {expected}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- SDT
+
+#[test]
+fn sdt_half_plane_is_exactly_signed_pixel_distance() {
+    let (w, h, edge) = (40_u32, 9_u32, 17_u32);
+    let mask: Vec<u8> = (0..h * w).map(|i| u8::from(i % w >= edge)).collect();
+    let sdt = signed_distance_transform(&mask, w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let expected = f64::from(edge) - (f64::from(x) + 0.5);
+            assert!(
+                (at(&sdt, w, x, y) - expected).abs() < 1e-6,
+                "({x},{y}) {} vs {expected}",
+                at(&sdt, w, x, y)
+            );
+        }
+    }
+}
+
+#[test]
+fn sdt_square_signs_and_values() {
+    let (mask, w, h) = mask_from(&[
+        ".......", ".......", "..###..", "..###..", "..###..", ".......", ".......",
+    ]);
+    let sdt = signed_distance_transform(&mask, w, h);
+    assert_eq!(at(&sdt, w, 2, 2), -0.5);
+    assert_eq!(at(&sdt, w, 3, 3), -1.5);
+    assert_eq!(at(&sdt, w, 1, 3), 0.5);
+    assert_eq!(at(&sdt, w, 5, 3), 0.5);
+    assert_eq!(at(&sdt, w, 0, 3), 1.5);
+    assert!((at(&sdt, w, 1, 1) - (2.0_f64.sqrt() - 0.5)).abs() < 1e-6);
+    assert!(mask.iter().zip(&sdt).all(|(&m, &v)| (m != 0) == (v < 0.0)));
+}
+
+#[test]
+fn sdt_edge_cases() {
+    assert!(
+        signed_distance_transform(&[0; 12], 4, 3)
+            .iter()
+            .all(|v| v.is_infinite())
+    );
+    assert!(
+        signed_distance_transform(&[1; 12], 4, 3)
+            .iter()
+            .all(|v| v.is_infinite())
+    );
+    assert!(signed_distance_transform(&[], 0, 0).is_empty());
+}
+
+#[test]
+fn sdt_matches_brute_force_on_random_masks() {
+    let mut state = 0x0bad_cafe_1234_5678_u64;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) as u32
+    };
+    for trial in 0..6 {
+        let (w, h) = (21 + trial, 15 + 2 * trial);
+        let density = [10, 20, 30, 50, 60, 80][trial as usize];
+        let mask: Vec<u8> = (0..w * h)
+            .map(|_| u8::from(next() % 100 < density))
+            .collect();
+        let sdt = signed_distance_transform(&mask, w, h);
+        let value = |x: i64, y: i64| mask[(y * w as i64 + x) as usize] != 0;
+        for y in 0..h as i64 {
+            for x in 0..w as i64 {
+                let own = value(x, y);
+                let mut best = f64::INFINITY;
+                for yy in 0..h as i64 {
+                    for xx in 0..w as i64 {
+                        if value(xx, yy) != own {
+                            best = best.min((((x - xx).pow(2) + (y - yy).pow(2)) as f64).sqrt());
+                        }
+                    }
+                }
+                let expected = if own { -(best - 0.5) } else { best - 0.5 };
+                let got = f64::from(sdt[(y * w as i64 + x) as usize]);
                 if expected.is_infinite() {
                     assert!(got.is_infinite());
                 } else {
@@ -308,7 +400,10 @@ fn contour_vertices_lie_on_silhouette_boundary() {
     let silhouette_rows = values.len();
     let max = values.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
     let rms = (values.iter().map(|v| v * v).sum::<f64>() / values.len() as f64).sqrt();
-    println!("kontur: {silhouette_rows} köşe, DT rms {rms:.3} px, maks {max:.3} px");
+    let mean = values.iter().sum::<f64>() / values.len() as f64;
+    println!(
+        "kontur: {silhouette_rows} köşe, DT rms {rms:.3} px, maks {max:.3} px, ortalama {mean:.3} px"
+    );
     assert!(rms < 0.6 && max < 1.5, "rms {rms} maks {max}");
 }
 
@@ -322,6 +417,15 @@ fn mask_y_ge(w: u32, h: u32, edge: u32) -> Vec<u8> {
 
 #[test]
 fn jacobian_matches_central_differences_with_silhouette() {
+    check_silhouette_jacobian(false);
+}
+
+#[test]
+fn jacobian_matches_central_differences_with_signed_silhouette() {
+    check_silhouette_jacobian(true);
+}
+
+fn check_silhouette_jacobian(signed: bool) {
     let m = model();
     let fix = fixture(
         SyntheticConfig {
@@ -345,6 +449,7 @@ fn jacobian_matches_central_differences_with_silhouette() {
         expr_reg: 2e-2,
         expr_consistency: Some(5e-2),
         silhouette_weight: 0.8,
+        signed_silhouette: signed,
         huber_px: None,
         outer_iters: 1,
         max_iters: 1,
@@ -440,6 +545,40 @@ fn three_views_noise_free_with_silhouette_stay_accurate() {
     }
 }
 
+/// Ölçüm kaydı (2026-12-10): işaretli SDT'nin gürültüsüz durumda yanlılığı
+/// kaldıracağı hipotezi DOĞRULANMADI. w=1'de işaretli 0.223/0.132/0.101 mm,
+/// işaretsiz 0.056/0.062/0.143 mm. Olası neden: maske rasterizasyonu dışbükey
+/// kontur uçlarını kırpıyor; işaretsiz DT'nin ±0.5 px ölü bandı bunu gizliyor.
+/// Bu yüzden varsayılan `signed_silhouette = false`. Test iki modun da doğru
+/// çözüme yakın kaldığını (< 0.5 mm) ve işaretsiz modun eski sonucu koruduğunu
+/// doğrular.
+#[test]
+fn signed_vs_unsigned_silhouette_noise_free() {
+    let m = model();
+    let fix = fixture(SyntheticConfig::default(), &[0.0, 40.0, -40.0]);
+    let inputs = fix.inputs(true);
+    let signed_cfg = MultiViewConfig {
+        signed_silhouette: true,
+        ..tight(&m, 1.0)
+    };
+    let signed = fit_multiview(&m, &fix.case.embedding, &inputs, &signed_cfg).unwrap();
+    let unsigned_cfg = MultiViewConfig {
+        signed_silhouette: false,
+        ..tight(&m, 1.0)
+    };
+    let unsigned = fit_multiview(&m, &fix.case.embedding, &inputs, &unsigned_cfg).unwrap();
+    for k in 0..3 {
+        let s = 1000.0 * view_error(&m, &fix, &signed, k);
+        let u = 1000.0 * view_error(&m, &fix, &unsigned, k);
+        println!("görüntü {k}: işaretli {s:.4} mm, işaretsiz {u:.4} mm");
+        assert!(s < 0.5, "görüntü {k}: işaretli {s} mm");
+        assert!(
+            u < 0.2,
+            "görüntü {k}: işaretsiz {u} mm (eski sonuç ≤ 0.143)"
+        );
+    }
+}
+
 #[test]
 fn three_views_beat_single_view_under_one_pixel_noise() {
     let m = model();
@@ -507,6 +646,7 @@ fn silhouette_term_reduces_error_with_sparse_landmarks() {
     let m = model();
     let mut on_sum = 0.0;
     let mut off_sum = 0.0;
+    let mut legacy_sum = 0.0;
     let seeds = [1_u64, 2, 3];
     for &seed in &seeds {
         let fix = fixture(
@@ -533,9 +673,24 @@ fn silhouette_term_reduces_error_with_sparse_landmarks() {
             },
         )
         .unwrap();
-        let on = fit_multiview(&m, &fix.case.embedding, &fix.inputs(true), &base).unwrap();
+        let on = fit_multiview(
+            &m,
+            &fix.case.embedding,
+            &fix.inputs(true),
+            &MultiViewConfig {
+                signed_silhouette: true,
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        // Varsayılan (işaretsiz) yol.
+        let legacy = fit_multiview(&m, &fix.case.embedding, &fix.inputs(true), &base).unwrap();
         let (e_off, e_on) = (mean_error_mm(&m, &fix, &off), mean_error_mm(&m, &fix, &on));
-        println!("seed {seed}: silüet kapalı {e_off:.3} mm, açık {e_on:.3} mm");
+        let e_legacy = mean_error_mm(&m, &fix, &legacy);
+        println!(
+            "seed {seed}: silüet kapalı {e_off:.3} mm, işaretli {e_on:.3} mm, işaretsiz {e_legacy:.3} mm"
+        );
+        legacy_sum += e_legacy;
         on_sum += e_on;
         off_sum += e_off;
     }
@@ -545,7 +700,16 @@ fn silhouette_term_reduces_error_with_sparse_landmarks() {
         off_sum / n,
         on_sum / n
     );
-    assert!(on_sum < 0.7 * off_sum, "silüet belirgin iyileştirmedi");
+    println!("ortalama işaretsiz: {:.3} mm", legacy_sum / n);
+    assert!(
+        on_sum < 0.7 * off_sum,
+        "işaretli silüet belirgin iyileştirmedi"
+    );
+    assert!(
+        legacy_sum < 0.7 * off_sum,
+        "işaretsiz silüet belirgin iyileştirmedi"
+    );
+    assert!(on_sum <= legacy_sum, "işaretli işaretsizden kötü");
 }
 
 // ---------------------------------------------------------------- ön ayarlar / hatalar
