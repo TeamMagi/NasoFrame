@@ -110,6 +110,14 @@ pub enum RefineError {
     #[error("render hatası: {0}")]
     Render(#[from] RenderError),
 
+    /// Füzyon sonucunda yüzey çıkmadı (derinlikler kutuyla kesişmiyor).
+    #[error("rekonstrüksiyon boş: füzyon hacminde yüzey bulunamadı")]
+    EmptyReconstruction,
+
+    /// NICP kaydı başarısız.
+    #[error("kayıt hatası: {0}")]
+    Registration(#[from] naso_mesh::registration::RegistrationError),
+
     /// Mesh geçersiz.
     #[error("mesh hatası: {0}")]
     Mesh(#[from] naso_mesh::MeshError),

@@ -5,6 +5,7 @@ pub(crate) mod error;
 pub mod field;
 pub mod hair;
 pub mod nose;
+pub mod recon;
 
 pub use depth::{
     DepthAlignment, DepthDetailConfig, DepthDetailResult, DepthKind, DepthObservation,
