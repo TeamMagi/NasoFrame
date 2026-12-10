@@ -1,6 +1,7 @@
 //! Şekil fit'i: sentetik fikstürler, PnP başlangıcı ve tek görüntülü landmark
 //! fit'i (LM / Gauss-Newton, analitik Jacobian).
 
+pub mod baseline;
 pub mod dense;
 pub mod embedding;
 pub mod error;
@@ -13,6 +14,10 @@ pub mod scale;
 pub mod silhouette;
 pub mod synthetic;
 
+pub use baseline::{
+    BaselineAlignment, BaselineConfig, BaselineDecision, SkipReason, align_baseline,
+    reprojection_jacobian,
+};
 pub use dense::{DenseConfig, DensePrior, UvAtlas};
 pub use embedding::LandmarkEmbedding;
 pub use error::FitError;
