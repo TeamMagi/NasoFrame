@@ -454,105 +454,107 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 
 ### 11.3 Görev listeleri
 
+> **Durum sütunu:** görevi biten kişi kendi satırındaki ⬜ işaretini ✅ yapar (kabul ölçütü karşılandığında). Kısmen biten işler ⬜ kalır; ayrıntı kişinin `docs/ilerleme/` dosyasına yazılır.
+
 #### Ortak görevler (Hafta 0–2, herkes)
 
-| Kod | Görev | Çıktı / kabul | Hafta | Sorumlu |
-|---|---|---|---|---|
-| ORT-1 | Kurucu sözleşmesi, fikri mülkiyet devri, işveren sözleşmesi kontrolü | İmzalı belgeler | 0–2 | Hepsi |
-| ORT-2 | **Sözleşme atölyesi:** `contracts` v0 — iş/aşama arayüzü (Stage), `geometry`, rig/bölge dosyası, değişiklik JSON'u, model paketi manifesti, eksen/birim kuralı; **her sözleşme için örnek fikstür** | `docs/contracts/` + fikstürler, ADR | 1 | Hepsi |
-| ORT-3 | Lisans kaydı şablonu; FLAME 2023 Open indirme ve doğrulama (§4.3) | Lisans kaydı, şekil modeli ADR'si | 1–2 | Serhat |
-| ORT-4 | Ölçüm protokolü (metrikler, eşikler, referans set planı) | ADR | 2 | Görkem |
-| ORT-5 | Clean room kurallarının okunup onaylanması (§16) | Herkesin onayı | 0 | Hepsi |
-| ORT-6 | **Çekim testi:** klinik koşullarında iPhone ve Android ile foto ve video (VisionCamera prototipi); çözünürlük, netlik, video kalitesi; önerilen cihaz listesi ve klinik ağ gereksinimleri (§5.1.1) | Ölçüm raporu + çekim ADR'si | 2–3 | Sadık |
+| Durum | Kod | Görev | Çıktı / kabul | Hafta | Sorumlu |
+|---|---|---|---|---|---|
+| ⬜ | ORT-1 | Kurucu sözleşmesi, fikri mülkiyet devri, işveren sözleşmesi kontrolü | İmzalı belgeler | 0–2 | Hepsi |
+| ⬜ | ORT-2 | **Sözleşme atölyesi:** `contracts` v0 — iş/aşama arayüzü (Stage), `geometry`, rig/bölge dosyası, değişiklik JSON'u, model paketi manifesti, eksen/birim kuralı; **her sözleşme için örnek fikstür** | `docs/contracts/` + fikstürler, ADR | 1 | Hepsi |
+| ⬜ | ORT-3 | Lisans kaydı şablonu; FLAME 2023 Open indirme ve doğrulama (§4.3) | Lisans kaydı, şekil modeli ADR'si | 1–2 | Serhat |
+| ⬜ | ORT-4 | Ölçüm protokolü (metrikler, eşikler, referans set planı) | ADR | 2 | Görkem |
+| ⬜ | ORT-5 | Clean room kurallarının okunup onaylanması (§16) | Herkesin onayı | 0 | Hepsi |
+| ⬜ | ORT-6 | **Çekim testi:** klinik koşullarında iPhone ve Android ile foto ve video (VisionCamera prototipi); çözünürlük, netlik, video kalitesi; önerilen cihaz listesi ve klinik ağ gereksinimleri (§5.1.1) | Ölçüm raporu + çekim ADR'si | 2–3 | Sadık |
 
 #### Samet — Platform ve çalışma zamanı
 
-| Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
-|---|---|---|---|---|
-| SAM-1 | Monorepo iskeleti + CI (fmt, clippy, test, `cargo-deny`, web build) | PR'da CI yeşil | 1 | — |
-| SAM-2 | `contracts` crate + TS tip üretimi | Tipler web'de kullanılabilir | 2 | ORT-2 |
-| SAM-3 | Yerel API iskeleti: health, iş oluştur/durum/canlı ilerleme; **sahte pipeline fikstür GLB döndürür**; OpenAPI | Uçtan uca sahte iş | 3 | SAM-2 |
-| SAM-4 | `store`: SQLite (şifreli) + migration, iş kalıcılığı; anahtar OS anahtar deposunda | Yeniden başlatmada iş kaybolmaz | 4 | SAM-3 |
-| SAM-5 | `store`: şifreli dosya deposu, imha, şifreli yedekleme / geri yükleme | Yedekten geri yükleme testi | 5 | SAM-4 |
-| SAM-6 | Süreç içi kuyruk + worker; Stage çatısı: zaman aşımı, iptal, yeniden deneme, yedek zinciri, GPU semaforu | Sahte aşamalarla zincir testleri | 5–6 | SAM-4 |
-| SAM-7 | `ort` sarmalayıcı + model paketi yükleyici (manifest, sürüm, imza, ısınma; CUDA / DirectML / CoreML / CPU) | Örnek ONNX üç platformda çalışır | 6–7 | SAM-6 |
-| SAM-8 | Ingest: JPG/PNG decode (çekim uygulaması HEIC'i telefonda JPEG'e çevirir; masaüstü içe aktarmada HEIC lisansı ayrıca incelenir), EXIF yönü, boyut/piksel sınırları, güvenli çözümleme | Bozuk/dev dosya testleri | 6 | SAM-3 |
-| SAM-9 | `desktop`: Tauri kabuğu, Windows/macOS kurulum paketleri, kod imzalama | Temiz makineye tek tıkla kurulur | 7 | SAM-6 |
-| SAM-10 | Yüz bulma + MediaPipe landmark'ı ONNX'e çevirip `ort` ile çalıştırma | Python referansıyla parite | 7–8 | SAM-7 |
-| SAM-11 | Girdi doğrulama: bulanıklık, parlaklık, yüz boyutu, otomatik açı etiketleme, slot düzeltme, Türkçe uyarılar | Doğrulama testleri | 8–9 | SAM-10, SAM-8 |
-| SAM-12 | **Donanım ölçüm matrisi:** dahili GPU'lu laptop, RTX 4060, Mac mini M4, yalnız CPU; aşama başına süre ve bellek. E2'de tekrarlanır | §9.1'i kesinleştiren ADR | 7 ve 12 | E1 |
-| SAM-13 | `link`: telefon bağlantısı — bir kerelik QR eşleştirme, sabitlenmiş anahtarlı TLS, mDNS keşfi, klinik Wi-Fi'ı üzerinden devam ettirilebilir foto/video yükleme ucu, eşleştirme iptali; USB yedek yolu; protokol ADR'si | Eşleşmemiş cihaz reddedilir (test); yarıda kalan yükleme devam eder | 9–11 | SAM-3 |
-| SAM-14 | Video kare seçimi: işletim sisteminin çözücüsüyle video çözme, açı boşluğu doldurma, yön meta verisi | Örnek videolarda doğru kareler | 13–14 | SAM-11 |
-| SAM-15 | `license` + kullanıcılar: yerel kullanıcılar, roller, 2FA; lisans etkinleştirme, çevrimdışı tolerans; lisans sunucusu | Rol ve lisans testleri | 13–15 | SAM-4 |
-| SAM-16 | Hasta/seans API, denetim kaydı, kliniğin KVKK işlemleri (veri silme/dışa verme) | API + testler | 15–16 | SAM-15 |
-| SAM-17 | İmzalı otomatik güncelleme (uygulama + model paketleri), beta/kararlı kanal, güncelleme sunucusu; yerel log + onaylı çökme raporu | Güncelleme ve geri alma testi | 17–19 | SAM-9 |
-| SAM-18 | Model paketi koruması: şifreli paket, lisansa bağlı anahtar, yalnız bellekte çözme (yalnız kendi modellerimiz; FLAME 2023 Open verisi şifrelenmez, §4.3) | Paket diskte düz okunamaz | 19–20 | SAM-15, SAM-7 |
-| SAM-19 | Çok koltuklu klinik: bir makine işlem sunucusu, diğerleri LAN'dan TLS + eşleştirmeyle bağlanır | İki makineli kabul testi | 21–26 | SAM-15 |
-| SAM-20 | Abonelik yönetimi, ödeme, kullanım sayacı senkronu | Abonelik/kullanım akışı | 27–30 | SAM-15 |
-| SAM-21 | Sızma testi hazırlığı (masaüstü, çekim uygulaması, bulut servisleri), klinik KVKK uyum kılavuzu | Kılavuz, test raporu | 31–34 | SAM-17 |
+| Durum | Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
+|---|---|---|---|---|---|
+| ⬜ | SAM-1 | Monorepo iskeleti + CI (fmt, clippy, test, `cargo-deny`, web build) | PR'da CI yeşil | 1 | — |
+| ⬜ | SAM-2 | `contracts` crate + TS tip üretimi | Tipler web'de kullanılabilir | 2 | ORT-2 |
+| ⬜ | SAM-3 | Yerel API iskeleti: health, iş oluştur/durum/canlı ilerleme; **sahte pipeline fikstür GLB döndürür**; OpenAPI | Uçtan uca sahte iş | 3 | SAM-2 |
+| ⬜ | SAM-4 | `store`: SQLite (şifreli) + migration, iş kalıcılığı; anahtar OS anahtar deposunda | Yeniden başlatmada iş kaybolmaz | 4 | SAM-3 |
+| ⬜ | SAM-5 | `store`: şifreli dosya deposu, imha, şifreli yedekleme / geri yükleme | Yedekten geri yükleme testi | 5 | SAM-4 |
+| ⬜ | SAM-6 | Süreç içi kuyruk + worker; Stage çatısı: zaman aşımı, iptal, yeniden deneme, yedek zinciri, GPU semaforu | Sahte aşamalarla zincir testleri | 5–6 | SAM-4 |
+| ⬜ | SAM-7 | `ort` sarmalayıcı + model paketi yükleyici (manifest, sürüm, imza, ısınma; CUDA / DirectML / CoreML / CPU) | Örnek ONNX üç platformda çalışır | 6–7 | SAM-6 |
+| ⬜ | SAM-8 | Ingest: JPG/PNG decode (çekim uygulaması HEIC'i telefonda JPEG'e çevirir; masaüstü içe aktarmada HEIC lisansı ayrıca incelenir), EXIF yönü, boyut/piksel sınırları, güvenli çözümleme | Bozuk/dev dosya testleri | 6 | SAM-3 |
+| ⬜ | SAM-9 | `desktop`: Tauri kabuğu, Windows/macOS kurulum paketleri, kod imzalama | Temiz makineye tek tıkla kurulur | 7 | SAM-6 |
+| ⬜ | SAM-10 | Yüz bulma + MediaPipe landmark'ı ONNX'e çevirip `ort` ile çalıştırma | Python referansıyla parite | 7–8 | SAM-7 |
+| ⬜ | SAM-11 | Girdi doğrulama: bulanıklık, parlaklık, yüz boyutu, otomatik açı etiketleme, slot düzeltme, Türkçe uyarılar | Doğrulama testleri | 8–9 | SAM-10, SAM-8 |
+| ⬜ | SAM-12 | **Donanım ölçüm matrisi:** dahili GPU'lu laptop, RTX 4060, Mac mini M4, yalnız CPU; aşama başına süre ve bellek. E2'de tekrarlanır | §9.1'i kesinleştiren ADR | 7 ve 12 | E1 |
+| ⬜ | SAM-13 | `link`: telefon bağlantısı — bir kerelik QR eşleştirme, sabitlenmiş anahtarlı TLS, mDNS keşfi, klinik Wi-Fi'ı üzerinden devam ettirilebilir foto/video yükleme ucu, eşleştirme iptali; USB yedek yolu; protokol ADR'si | Eşleşmemiş cihaz reddedilir (test); yarıda kalan yükleme devam eder | 9–11 | SAM-3 |
+| ⬜ | SAM-14 | Video kare seçimi: işletim sisteminin çözücüsüyle video çözme, açı boşluğu doldurma, yön meta verisi | Örnek videolarda doğru kareler | 13–14 | SAM-11 |
+| ⬜ | SAM-15 | `license` + kullanıcılar: yerel kullanıcılar, roller, 2FA; lisans etkinleştirme, çevrimdışı tolerans; lisans sunucusu | Rol ve lisans testleri | 13–15 | SAM-4 |
+| ⬜ | SAM-16 | Hasta/seans API, denetim kaydı, kliniğin KVKK işlemleri (veri silme/dışa verme) | API + testler | 15–16 | SAM-15 |
+| ⬜ | SAM-17 | İmzalı otomatik güncelleme (uygulama + model paketleri), beta/kararlı kanal, güncelleme sunucusu; yerel log + onaylı çökme raporu | Güncelleme ve geri alma testi | 17–19 | SAM-9 |
+| ⬜ | SAM-18 | Model paketi koruması: şifreli paket, lisansa bağlı anahtar, yalnız bellekte çözme (yalnız kendi modellerimiz; FLAME 2023 Open verisi şifrelenmez, §4.3) | Paket diskte düz okunamaz | 19–20 | SAM-15, SAM-7 |
+| ⬜ | SAM-19 | Çok koltuklu klinik: bir makine işlem sunucusu, diğerleri LAN'dan TLS + eşleştirmeyle bağlanır | İki makineli kabul testi | 21–26 | SAM-15 |
+| ⬜ | SAM-20 | Abonelik yönetimi, ödeme, kullanım sayacı senkronu | Abonelik/kullanım akışı | 27–30 | SAM-15 |
+| ⬜ | SAM-21 | Sızma testi hazırlığı (masaüstü, çekim uygulaması, bulut servisleri), klinik KVKK uyum kılavuzu | Kılavuz, test raporu | 31–34 | SAM-17 |
 
 #### Serhat — Geometri
 
-| Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
-|---|---|---|---|---|
-| SER-1 | FLAME 2023 Open yükleyici (Rust `facemodel`): şekil/ifade/poz, LBS | Python referansıyla parite | 2–3 | ORT-3 |
-| SER-2 | Topoloji: UV (pakette yoksa kendimiz), bölge maskeleri (burun, dudak, göz, saçlı deri), eksen kuralı, dikiş bölme + köşe eşlemesi → **sözleşme dosyası olarak yayımlanır** | `docs/contracts/topology/` | 3–4 | SER-1 |
-| SER-3 | Sentetik fit fikstürleri: bilinen parametrelerden landmark/silüet hedefleri | Test fikstürleri | 4 | SER-1 |
-| SER-4 | `render` crate (wgpu): görünürlük, derinlik, silüet, normal ve UV haritaları; CPU yedek | Görsel + sayısal testler | 4–6 | SER-2 |
-| SER-5 | `glb` crate: yazma/okuma, gömülü doku, round-trip testi | Round-trip < 0,01 mm | 5 | SER-2 |
-| SER-6 | fit v1: tek görüntü landmark fit'i (LM, analitik Jacobian, PnP başlangıcı) | Sentetikte hedef hata | 5–6 | SER-3 |
-| SER-7 | Ölçek: iris/IPD önseli, `estimated` bayrağı | Testler | 7 | SER-6 |
-| SER-8 | fit v2: çok görüntülü ortak kimlik + silüet + düzenleyiciler + kalite ön ayarları | Sentetikte çok görüntü testi | 7–9 | SER-6, SER-4 |
-| SER-9 | Rig/bölge dosyası: araç başına kontrol köşesi, ağırlık, pivot, kişiye bağlı ölçüm noktaları | Sözleşmeye uygun rig | 8–9 | SER-2 |
-| SER-10 | fit v3: yoğun öncül kaybı (normal + UV). **SER-4'ün ürettiği kusursuz sentetik haritalarla geliştirilir**, M1'i beklemez | Sentetikte hata düşüşü | 10–12 | SER-8 |
-| SER-11 | Burun ince ayarı: silüet + normal + Laplacian, ofset sınırı | Önce/sonra metrikleri | 11–13 | SER-10 |
-| SER-12 | Saç hacmi | Silüet hatası düşer, yüz değişmez | 13–14 | SER-8 |
-| SER-13 | Tarama kayıt hattı (NICP): referans taramaları şablona oturtma | Kayıt hatası raporu | 14–17 | SER-2 |
-| SER-14 | Bazal fotoğraf hizalama (landmark kaldırma + PnP-RANSAC) | Güvenli hizalama veya gerekçeli atlama | 15–16 | SER-8, SER-4 |
-| SER-15 | Videodan rekonstrüksiyon (Gaussian splat/MVS) + NICP ile şablona kayıt | Referans sette iyileşme | 21–28 | SER-13 |
-| SER-16 | Burun bölgesi yerel yoğunlaştırma + rig güncellemesi | Araç testleri geçer | 27–30 | SER-9 |
-| SER-17 | Derinlik tabanlı detay (opsiyonel) | Referans sette iyileşme | 30–34 | SER-10 |
+| Durum | Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
+|---|---|---|---|---|---|
+| ✅ | SER-1 | FLAME 2023 Open yükleyici (Rust `facemodel`): şekil/ifade/poz, LBS | Python referansıyla parite | 2–3 | ORT-3 |
+| ✅ | SER-2 | Topoloji: UV (pakette yoksa kendimiz), bölge maskeleri (burun, dudak, göz, saçlı deri), eksen kuralı, dikiş bölme + köşe eşlemesi → **sözleşme dosyası olarak yayımlanır** | `docs/contracts/topology/` | 3–4 | SER-1 |
+| ✅ | SER-3 | Sentetik fit fikstürleri: bilinen parametrelerden landmark/silüet hedefleri | Test fikstürleri | 4 | SER-1 |
+| ✅ | SER-4 | `render` crate (wgpu): görünürlük, derinlik, silüet, normal ve UV haritaları; CPU yedek | Görsel + sayısal testler | 4–6 | SER-2 |
+| ✅ | SER-5 | `glb` crate: yazma/okuma, gömülü doku, round-trip testi | Round-trip < 0,01 mm | 5 | SER-2 |
+| ✅ | SER-6 | fit v1: tek görüntü landmark fit'i (LM, analitik Jacobian, PnP başlangıcı) | Sentetikte hedef hata | 5–6 | SER-3 |
+| ✅ | SER-7 | Ölçek: iris/IPD önseli, `estimated` bayrağı | Testler | 7 | SER-6 |
+| ✅ | SER-8 | fit v2: çok görüntülü ortak kimlik + silüet + düzenleyiciler + kalite ön ayarları | Sentetikte çok görüntü testi | 7–9 | SER-6, SER-4 |
+| ✅ | SER-9 | Rig/bölge dosyası: araç başına kontrol köşesi, ağırlık, pivot, kişiye bağlı ölçüm noktaları | Sözleşmeye uygun rig | 8–9 | SER-2 |
+| ✅ | SER-10 | fit v3: yoğun öncül kaybı (normal + UV). **SER-4'ün ürettiği kusursuz sentetik haritalarla geliştirilir**, M1'i beklemez | Sentetikte hata düşüşü | 10–12 | SER-8 |
+| ✅ | SER-11 | Burun ince ayarı: silüet + normal + Laplacian, ofset sınırı | Önce/sonra metrikleri | 11–13 | SER-10 |
+| ✅ | SER-12 | Saç hacmi | Silüet hatası düşer, yüz değişmez | 13–14 | SER-8 |
+| ✅ | SER-13 | Tarama kayıt hattı (NICP): referans taramaları şablona oturtma | Kayıt hatası raporu | 14–17 | SER-2 |
+| ✅ | SER-14 | Bazal fotoğraf hizalama (landmark kaldırma + PnP-RANSAC) | Güvenli hizalama veya gerekçeli atlama | 15–16 | SER-8, SER-4 |
+| ⬜ | SER-15 | Videodan rekonstrüksiyon (Gaussian splat/MVS) + NICP ile şablona kayıt | Referans sette iyileşme | 21–28 | SER-13 |
+| ✅ | SER-16 | Burun bölgesi yerel yoğunlaştırma + rig güncellemesi | Araç testleri geçer | 27–30 | SER-9 |
+| ⬜ | SER-17 | Derinlik tabanlı detay (opsiyonel) | Referans sette iyileşme | 30–34 | SER-10 |
 
 #### Görkem — ML, veri ve değerlendirme
 
-| Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
-|---|---|---|---|---|
-| GOR-1 | Metrik kütüphanesi: chamfer, burun ölçüleri, silüet, landmark px (sentetik mesh'lerle test) | `ml/eval` | 2–4 | ORT-4 |
-| GOR-2 | Gönüllü veri programı: rıza formu, envanter, tarama cihazı/hizmeti, ilk 10–15 kişi | Rızalı ilk veri | 2–8 | — |
-| GOR-3 | ML altyapısı: kendi sunucumuzda MLflow, veri sürümleme, bulut GPU erişimi | Çalışan altyapı | 3–4 | — |
-| GOR-4 | Python FLAME 2023 Open yükleyici + sentetik hat v1 (şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası, render, otomatik etiketler) | İlk sentetik veri seti | 4–8 | **SER-2** |
-| GOR-5 | Sentetik hat v2: saç/gözlük/aksesuar, ışık çeşitliliği, artırma; 100–300 bin görüntü | Sürümlü veri seti | 9–12 | GOR-4 |
-| GOR-6 | M1 v1 (yoğun öncül), sentetik veriyle: eğitim + ONNX export + parite testi + model kartı | Model paketi | 9–14 | GOR-4, GOR-3, **SAM-7** (yalnız Rust entegrasyon testi) |
-| GOR-7 | M6: açı/kalite doğrulayıcı (küçük model) | Model paketi | 10–12 | GOR-5 |
-| GOR-8 | Referans set değerlendirme hattı: pipeline CLI çıktısından rapor, gece koşusu | Otomatik rapor | 12–14 | GOR-1, GOR-2, **E2** |
-| GOR-9 | M2: yüz ayrıştırma (sentetik + etiketli gerçek veri) | Model paketi | 15–20 | GOR-5 |
-| GOR-10 | M1 v2: kaydedilmiş gerçek taramalarla ince ayar | Gerçek sette iyileşme | 18–22 | GOR-6, **SER-13** |
-| GOR-11 | Gönüllü programını 30–50 kişiye genişletme; grup bazlı yanlılık raporu | Genişletilmiş set + rapor | 17–30 | GOR-2 |
-| GOR-12 | M3: yoğun landmark (M1 ile ortak başlık olabilir) | Model paketi | 23–28 | GOR-6 |
-| GOR-13 | M4: şekil regresörü | Model paketi | 26–32 | GOR-6 |
-| GOR-14 | M5: albedo/delighting | Model paketi | 28–34 | GOR-5, GOR-10 |
+| Durum | Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
+|---|---|---|---|---|---|
+| ⬜ | GOR-1 | Metrik kütüphanesi: chamfer, burun ölçüleri, silüet, landmark px (sentetik mesh'lerle test) | `ml/eval` | 2–4 | ORT-4 |
+| ⬜ | GOR-2 | Gönüllü veri programı: rıza formu, envanter, tarama cihazı/hizmeti, ilk 10–15 kişi | Rızalı ilk veri | 2–8 | — |
+| ⬜ | GOR-3 | ML altyapısı: kendi sunucumuzda MLflow, veri sürümleme, bulut GPU erişimi | Çalışan altyapı | 3–4 | — |
+| ⬜ | GOR-4 | Python FLAME 2023 Open yükleyici + sentetik hat v1 (şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası, render, otomatik etiketler) | İlk sentetik veri seti | 4–8 | **SER-2** |
+| ⬜ | GOR-5 | Sentetik hat v2: saç/gözlük/aksesuar, ışık çeşitliliği, artırma; 100–300 bin görüntü | Sürümlü veri seti | 9–12 | GOR-4 |
+| ⬜ | GOR-6 | M1 v1 (yoğun öncül), sentetik veriyle: eğitim + ONNX export + parite testi + model kartı | Model paketi | 9–14 | GOR-4, GOR-3, **SAM-7** (yalnız Rust entegrasyon testi) |
+| ⬜ | GOR-7 | M6: açı/kalite doğrulayıcı (küçük model) | Model paketi | 10–12 | GOR-5 |
+| ⬜ | GOR-8 | Referans set değerlendirme hattı: pipeline CLI çıktısından rapor, gece koşusu | Otomatik rapor | 12–14 | GOR-1, GOR-2, **E2** |
+| ⬜ | GOR-9 | M2: yüz ayrıştırma (sentetik + etiketli gerçek veri) | Model paketi | 15–20 | GOR-5 |
+| ⬜ | GOR-10 | M1 v2: kaydedilmiş gerçek taramalarla ince ayar | Gerçek sette iyileşme | 18–22 | GOR-6, **SER-13** |
+| ⬜ | GOR-11 | Gönüllü programını 30–50 kişiye genişletme; grup bazlı yanlılık raporu | Genişletilmiş set + rapor | 17–30 | GOR-2 |
+| ⬜ | GOR-12 | M3: yoğun landmark (M1 ile ortak başlık olabilir) | Model paketi | 23–28 | GOR-6 |
+| ⬜ | GOR-13 | M4: şekil regresörü | Model paketi | 26–32 | GOR-6 |
+| ⬜ | GOR-14 | M5: albedo/delighting | Model paketi | 28–34 | GOR-5, GOR-10 |
 
 #### Sadık — Ürün, frontend ve doku
 
-| Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
-|---|---|---|---|---|
-| SAD-1 | Arayüz iskeleti: React + TS + Three.js (Tauri içinde), yönlendirme, tasarım sistemi, i18n altyapısı | Boş uygulama + CI | 2 | — |
-| SAD-2 | Sahte API (sözleşme tipleriyle) + **kendi ürettiği** sentetik kafa ve rig fikstürü | Backend'siz geliştirme | 3 | ORT-2 |
-| SAD-3 | Viewer: GLB yükleme, orbit, 6 kamera görünümü, köşe sırası koruma testi | Testler | 3–4 | SAD-2 |
-| SAD-4 | `nose` crate: 6 temel araç (öteleme/döndürme/genişletme), kontrol köşesi garantisi, native + WASM, parite testi | Delta ≤0,05 mm, parite <0,01 mm | 3–6 | SAD-2 |
-| SAD-5 | Araç arayüzü: kaydırıcılar, birimler, geri al/sıfırla, araç → kamera, delta normal | Değer 0'da model bayt düzeyinde aynı | 6–8 | SAD-3, SAD-4 |
-| SAD-6 | Yükleme + iş ilerleme ekranı (SSE), hata mesajları; sahte API'den gerçek API'ye geçiş | Gerçek backend'le çalışır | 5–6 | SAD-2, **SAM-3** |
-| SAD-7 | Çekim uygulaması v1 (React Native + VisionCamera): eşleştirme, klinik kullanıcı girişi, seans seçimi, rehberli foto çekimi (canlı landmark, otomatik çekim, kalite kontrolleri), video çekimi, galeriden yükleme, telefonda iz bırakmama; masaüstünde cihaz ekleme ve canlı ilerleme ekranı | iPhone ve Android'de tam çözünürlük | 7–11 | SAD-6, ORT-6, **SAM-13** (gerçek aktarma) |
-| SAD-8 | Karşılaştırma: perde, yan yana, senkron kamera | Testler | 9–10 | SAD-5 |
-| SAD-9 | Doku atlası (Rust): UV izdüşümü, maskeli ağırlıklar, kazanç eşleme, çok bantlı harmanlama, görülmeyen bölge doldurma | Dikişsiz atlas | 9–13 | **SER-4** |
-| SAD-10 | Dışa aktarma: GLB + değişiklik JSON'u, native `nose` ile düzenlenmiş GLB | Round-trip testi | 11–12 | SAD-4 |
-| SAD-11 | Gerçek rig entegrasyonu + gerçek mesh'lerde araç kabul testleri | Delta ≤0,05 mm gerçek mesh'te | 12–13 | SAD-5, **SER-9** |
-| SAD-12 | Hekim akışı: giriş, hasta listesi, seanslar, yedekleme ayarları | Uçtan uca akış | 15–18 | **SAM-15, SAM-16** |
-| SAD-13 | PDF rapor + 6 görünüm paftası | Örnek rapor | 17–19 | SAD-8 |
-| SAD-14 | Ek 6 araç, klinik ölçümler (nazofrontal/nazolabial açı vb.), fark ısı haritası | Testler | 21–26 | SAD-11 |
-| SAD-15 | Varyantlar ve yan yana karşılaştırma | Testler | 27–30 | SAD-12 |
-| SAD-16 | Çekim uygulamasının dağıtımı: pilot için TestFlight / Play iç test, ardından mağaza ya da kurumsal dağıtım; cihaz yönetimi (MDM) önerileri | Pilot kliniklerde kurulu | 18–20 | SAD-7 |
-| SAD-17 | Derinlik sensörüyle metrik ölçek (TrueDepth / ARCore) | Ölçek hatası raporu | 30–34 | SAD-16, **SER-7** |
+| Durum | Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
+|---|---|---|---|---|---|
+| ⬜ | SAD-1 | Arayüz iskeleti: React + TS + Three.js (Tauri içinde), yönlendirme, tasarım sistemi, i18n altyapısı | Boş uygulama + CI | 2 | — |
+| ⬜ | SAD-2 | Sahte API (sözleşme tipleriyle) + **kendi ürettiği** sentetik kafa ve rig fikstürü | Backend'siz geliştirme | 3 | ORT-2 |
+| ⬜ | SAD-3 | Viewer: GLB yükleme, orbit, 6 kamera görünümü, köşe sırası koruma testi | Testler | 3–4 | SAD-2 |
+| ⬜ | SAD-4 | `nose` crate: 6 temel araç (öteleme/döndürme/genişletme), kontrol köşesi garantisi, native + WASM, parite testi | Delta ≤0,05 mm, parite <0,01 mm | 3–6 | SAD-2 |
+| ⬜ | SAD-5 | Araç arayüzü: kaydırıcılar, birimler, geri al/sıfırla, araç → kamera, delta normal | Değer 0'da model bayt düzeyinde aynı | 6–8 | SAD-3, SAD-4 |
+| ⬜ | SAD-6 | Yükleme + iş ilerleme ekranı (SSE), hata mesajları; sahte API'den gerçek API'ye geçiş | Gerçek backend'le çalışır | 5–6 | SAD-2, **SAM-3** |
+| ⬜ | SAD-7 | Çekim uygulaması v1 (React Native + VisionCamera): eşleştirme, klinik kullanıcı girişi, seans seçimi, rehberli foto çekimi (canlı landmark, otomatik çekim, kalite kontrolleri), video çekimi, galeriden yükleme, telefonda iz bırakmama; masaüstünde cihaz ekleme ve canlı ilerleme ekranı | iPhone ve Android'de tam çözünürlük | 7–11 | SAD-6, ORT-6, **SAM-13** (gerçek aktarma) |
+| ⬜ | SAD-8 | Karşılaştırma: perde, yan yana, senkron kamera | Testler | 9–10 | SAD-5 |
+| ⬜ | SAD-9 | Doku atlası (Rust): UV izdüşümü, maskeli ağırlıklar, kazanç eşleme, çok bantlı harmanlama, görülmeyen bölge doldurma | Dikişsiz atlas | 9–13 | **SER-4** |
+| ⬜ | SAD-10 | Dışa aktarma: GLB + değişiklik JSON'u, native `nose` ile düzenlenmiş GLB | Round-trip testi | 11–12 | SAD-4 |
+| ⬜ | SAD-11 | Gerçek rig entegrasyonu + gerçek mesh'lerde araç kabul testleri | Delta ≤0,05 mm gerçek mesh'te | 12–13 | SAD-5, **SER-9** |
+| ⬜ | SAD-12 | Hekim akışı: giriş, hasta listesi, seanslar, yedekleme ayarları | Uçtan uca akış | 15–18 | **SAM-15, SAM-16** |
+| ⬜ | SAD-13 | PDF rapor + 6 görünüm paftası | Örnek rapor | 17–19 | SAD-8 |
+| ⬜ | SAD-14 | Ek 6 araç, klinik ölçümler (nazofrontal/nazolabial açı vb.), fark ısı haritası | Testler | 21–26 | SAD-11 |
+| ⬜ | SAD-15 | Varyantlar ve yan yana karşılaştırma | Testler | 27–30 | SAD-12 |
+| ⬜ | SAD-16 | Çekim uygulamasının dağıtımı: pilot için TestFlight / Play iç test, ardından mağaza ya da kurumsal dağıtım; cihaz yönetimi (MDM) önerileri | Pilot kliniklerde kurulu | 18–20 | SAD-7 |
+| ⬜ | SAD-17 | Derinlik sensörüyle metrik ölçek (TrueDepth / ARCore) | Ölçek hatası raporu | 30–34 | SAD-16, **SER-7** |
 
 ### 11.4 Kişiler arası bağımlılıklar (tamamı)
 
