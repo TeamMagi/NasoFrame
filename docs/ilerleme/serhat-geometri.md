@@ -29,14 +29,14 @@ Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.
 
 ## Açık işler ve riskler
 
-1. **Gerçek FLAME 2023 Open:** indirme, `.nfm`'e çevirme, parite testi, paket içeriği (UV/maskeler var mı) — sonra topoloji/rig dosyalarının gerçek modelle üretilmesi.
+1. **Gerçek FLAME 2023 Open (2026-12-10 eklendi):** `.nfm`'e çevrildi, Rust↔Python paritesi < 1e-9 m. Pakette UV/maske/landmark yok → `topology::detect_anatomy` (orta sagital profil analizi, clean room) ile landmark, bölge (`RegionSpec::from_anatomy`), referans köşe ve rig (`Rig::build_from_anatomy`) üretiliyor. Gerçek ortalama yüzde ölçümler: burun uzunluğu 41.7 mm, uç projeksiyonu 15.4 mm, alar 28.9 mm, nazolabial 115°, nazofrontal 151° (üst sınırda; FLAME ortalamasında burun kökü sığ), göz merkezleri arası 63.1 mm. Kalan: scalp bölgesi dar (210 köşe, saç hacmi için genişletilmeli); menton/stomion ±2–3 mm belirsiz; fit/refine zincirinin gerçek modelle yeniden ölçülmesi; topoloji/rig sözleşme dosyalarının gerçek model için yayımlanması (`flame_report --out`).
 2. **Lisans teyidi:** ps-license@tue.mpg.de'den yazılı ticari kullanım teyidi (ADR 0003).
 3. **Derinlik ağı (SER-17) ve SER-15 B yolu:** Depth Anything ağırlıklarının eğitim verisi lisansı doğrulanana kadar ürüne girmez (ADR 0004).
 4. **Silüet terimi yanlılığı:** gürültüsüz durumda ~0.1 mm. İşaretli DT denendi, yanlılığı azaltmadı (olası neden: rasterizasyonun dışbükey kontur uçlarını kırpması); seçenek olarak duruyor, varsayılan işaretsiz. Alt-piksel kontur modeli ileride.
 5. **Sentetik model:** dışa sargılı hale getirildi (2026-12-10, FLAME ile tutarlı). Kaba olduğu için ölçümler (özellikle rig ve burun) gerçek modelde yeniden ayarlanmalı.
 6. **Entegrasyon:** `worker` (Samet) Stage arayüzüne bağlama; `perceive` (M1, Görkem) çıktısının `fit::DensePrior`'a verilmesi; UV sözleşmesi M1 ile ortak (silindirik dikiş v0).
 7. **NICP hızı:** çözüldü — 5k şablon → 40k hedef release 1.2 s (`cargo run --release -p naso-mesh --example nicp_bench`).
-8. **Sentetik model ölçeği:** göz merkezleri arası ~117 mm (insan ~63 mm); IPD önseli sentetikte yanlış ölçek verir. Gerçek FLAME'de doğrulanacak.
+8. **Sentetik model ölçeği:** göz merkezleri arası ~117 mm (insan ~63 mm); IPD önseli sentetikte yanlış ölçek verir. Gerçek FLAME'de göz merkezleri arası 63.1 mm → IPD önseli gerçek modelde tutarlı.
 9. **API boşluğu:** `DensifiedModel` için dikiş bölünmüş (UV'li) mesh yardımcısı yok; `crates/refine/examples/geometry_pipeline.rs` içinde yerel çözüm var, `facemodel::densify`'a taşınmalı.
 10. **Entegrasyon örneği:** `cargo run --release -p naso-refine --example geometry_pipeline -- <çıkış>` → GLB + rig + ölçümler + rapor (worker için referans).
 11. **Ortam:** bu makinede bozuk MinGW `dlltool` (bkz. `CLAUDE.md`).

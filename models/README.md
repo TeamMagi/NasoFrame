@@ -13,4 +13,4 @@ Kod şu an FLAME ile aynı yapıda **sentetik bir modelle** geliştiriliyor ve t
 4. [x] Parite: `python ml/facemodel/make_parity_fixture.py models/flame/flame2023_open.nfm models/flame/flame2023_open_parity.json` ve `cargo test -p naso-facemodel --test parity` (< 1e-9 m).
 5. [x] Paket içeriğini doğrula ve `docs/LISANS_KAYDI.md`'ye yaz: köşe sayısı (5023?), UV var mı, maskeler, landmark embedding, ifade tabanı. Doku/albedo dosyası çıkarsa kullanma.
 6. [ ] Lisans metninin tarihli kopyasını `docs/lisanslar/` altına koy; ps-license@tue.mpg.de'den ticari kullanım teyidi al.
-7. [ ] Topoloji (bölgeler, UV) ve rig'i gerçek modelde anatomik analizle üret; ölçümleri insan aralığında doğrula (`cargo run --release -p naso-facemodel --example flame_report`).
+7. [x] Topoloji (bölgeler, UV) ve rig'i gerçek modelde anatomik analizle üret; ölçümleri insan aralığında doğrula (`cargo run --release -p naso-facemodel --example flame_report`).

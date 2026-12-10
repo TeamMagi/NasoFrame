@@ -9,6 +9,7 @@ use naso_mesh::TriMesh;
 use serde::{Deserialize, Serialize};
 
 use crate::FaceModel;
+use crate::topology::anatomy::Anatomy;
 use crate::topology::axes::check_axes;
 use crate::topology::error::TopologyError;
 use crate::topology::regions::Regions;
@@ -116,6 +117,21 @@ impl ReferenceVertices {
             left_eye,
             right_eye,
         })
+    }
+
+    /// Anatomik analizden referans köşeleri alır.
+    ///
+    /// - Burun ucu: profildeki pronasale köşesi.
+    /// - Çene: pogonion (çene ucu) köşesi.
+    /// - Gözler: göz küresi bileşeninin ön kutbu (küre yoksa tahmini göz noktasına
+    ///   en yakın kafa köşesi).
+    pub fn from_anatomy(anatomy: &Anatomy) -> Self {
+        Self {
+            nose_tip: anatomy.nose_tip_vertex,
+            chin: anatomy.pogonion_vertex,
+            left_eye: anatomy.left_eye_vertex,
+            right_eye: anatomy.right_eye_vertex,
+        }
     }
 }
 

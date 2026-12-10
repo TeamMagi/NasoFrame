@@ -14,7 +14,8 @@ use super::{
     AxisDef, PivotDef, Rig, RigError, SCHEMA_VERSION, SurfacePoint, ToolDef, Unit, ZONE_RINGS,
 };
 use crate::FaceModel;
-use crate::topology::{Regions, TopologyFile, template_hash};
+use crate::topology::anatomy::REFERENCE_SCALE;
+use crate::topology::{Anatomy, Regions, TopologyFile, template_hash};
 
 /// Sentetik şablonun referans kafa yüksekliği (m); ofsetler buna göre ölçeklenir.
 const REFERENCE_HEIGHT: f64 = 0.22;
@@ -174,152 +175,205 @@ impl Rig {
         put("alar_crease_left", project(model, at(0.017, -0.014)));
         put("alar_crease_right", project(model, at(-0.017, -0.014)));
 
-        let lm = |name: &str| landmark_position(model, &landmarks[name]);
-        let face_vertices = |name: &str| landmarks[name].vertices.to_vec();
-
-        // Bölge: burun + halkalar.
-        let mut regions = Regions {
-            vertex_count: positions.len(),
-            sets: topo.regions.clone(),
-        };
-        if regions.sets.get("nose").is_none_or(|n| n.is_empty()) {
-            return Err(build_err("nose bölgesi yok veya boş"));
-        }
-        let mesh = model.template_mesh();
-        regions.grow(&mesh, "nose", ZONE_RINGS);
-        let zone = regions
-            .mask("nose")
-            .ok_or_else(|| build_err("nose maskesi üretilemedi"))?;
-        let ctx = Context {
-            positions,
-            neighbors: mesh.vertex_neighbors(),
-            zone,
-        };
-
-        let (nasion, rhinion) = (lm("nasion"), lm("rhinion"));
-        let pronasale = lm("pronasale");
-        let (alar_left, alar_right) = (lm("alar_left"), lm("alar_right"));
-        let r = |x: f64| x * k;
-
-        let tip_core = {
-            let mut core = ctx.select(|p| dist(p, pronasale) <= r(0.010));
-            core.extend(face_vertices("pronasale"));
-            core
-        };
-        let mut tools = Vec::new();
-        let mut add_tool = |name: &str,
-                            unit: Unit,
-                            min: f64,
-                            max: f64,
-                            (vertices, weights): (Vec<u32>, Vec<f64>),
-                            pivot: PivotDef,
-                            axis: AxisDef|
-         -> Result<(), RigError> {
-            if vertices.is_empty() {
-                return Err(build_err(format!("{name}: kontrol köşesi bulunamadı")));
-            }
-            tools.push(ToolDef {
-                name: name.to_owned(),
-                unit,
-                min,
-                max,
-                vertices,
-                weights,
-                pivot,
-                axis,
-            });
-            Ok(())
-        };
-        let landmark_pivot = |name: &str| PivotDef::Landmark(name.to_owned());
-
-        let hump_core = ctx.select(|p| dist_to_segment(p, nasion, rhinion) <= r(0.010));
-        add_tool(
-            "dorsal_hump",
-            Unit::Mm,
-            -4.0,
-            2.0,
-            ctx.weights(&hump_core, r(0.030), &[]),
-            landmark_pivot("rhinion"),
-            AxisDef::Normal,
-        )?;
-        add_tool(
-            "tip_projection",
-            Unit::Mm,
-            -3.0,
-            3.0,
-            ctx.weights(&tip_core, r(0.030), &[]),
-            landmark_pivot("pronasale"),
-            AxisDef::Fixed([0.0, 0.0, 1.0]),
-        )?;
-        // Pivot (subnasale) köşesi hareket etmez: araç köşelerinden çıkarılır.
-        let pivot_vertices: Vec<u32> = {
-            let s = &landmarks["subnasale"];
-            (0..3)
-                .filter(|&i| s.bary[i] > 1e-9)
-                .map(|i| s.vertices[i])
-                .collect()
-        };
-        add_tool(
-            "tip_rotation",
-            Unit::Deg,
-            -10.0,
-            15.0,
-            ctx.weights(&tip_core, r(0.035), &pivot_vertices),
-            landmark_pivot("subnasale"),
-            AxisDef::LateralX,
-        )?;
-        // Simetrik çekirdek: köşeler orta hatta göre yansıtılıp tek bir alar referansına
-        // bakılır (üçgenleme simetrik olmasa da iki taraf aynı çekirdeği alır).
-        let middle = 0.5 * (alar_left[0] + alar_right[0]);
-        let alar_ref = [
-            middle + 0.5 * (alar_left[0] - alar_right[0]),
-            0.5 * (alar_left[1] + alar_right[1]),
-            0.5 * (alar_left[2] + alar_right[2]),
-        ];
-        let alar_core = ctx.select(|p| {
-            let mirrored = [middle + (p[0] - middle).abs(), p[1], p[2]];
-            dist(mirrored, alar_ref) <= r(0.020)
-        });
-        add_tool(
-            "alar_width",
-            Unit::Mm,
-            -4.0,
-            2.0,
-            ctx.weights(&alar_core, r(0.025), &[]),
-            PivotDef::Centroid,
-            AxisDef::LateralX,
-        )?;
-        let (band_lo, band_hi) = (rhinion[1] - r(0.006), nasion[1] + r(0.006));
-        let bridge_core = ctx.select(|p| p[1] >= band_lo && p[1] <= band_hi);
-        add_tool(
-            "bridge_width",
-            Unit::Mm,
-            -3.0,
-            2.0,
-            ctx.weights(&bridge_core, r(0.020), &[]),
-            PivotDef::Centroid,
-            AxisDef::LateralX,
-        )?;
-        add_tool(
-            "nose_length",
-            Unit::Mm,
-            -4.0,
-            4.0,
-            ctx.weights(&tip_core, r(0.045), &[]),
-            landmark_pivot("nasion"),
-            AxisDef::Between {
-                from: "nasion".to_owned(),
-                to: "pronasale".to_owned(),
-            },
-        )?;
-
-        let rig = Rig {
-            schema_version: SCHEMA_VERSION,
-            template_hash: template_hash(model),
-            landmarks,
-            tools,
-        };
-        rig.validate_against(model)?;
-        Ok(rig)
+        assemble(model, topo, landmarks, k)
     }
+
+    /// Anatomik noktalara ([`detect_anatomy`](crate::topology::detect_anatomy))
+    /// göre rig üretir; gerçek FLAME 2023 Open için kullanılır.
+    ///
+    /// Ölçüm noktaları anatomik konumların şablon yüzeyine izdüşürülmesiyle
+    /// bulunur; araç çekirdekleri ve düşüş yarıçapları `anatomy.scale`
+    /// (nasion–pogonion, 0.10 m'ye göre) ile ölçeklenir. Sözleşme
+    /// ([`Rig::build_synthetic`] ile aynı şema, adlar ve araçlar) değişmez.
+    pub fn build_from_anatomy(
+        model: &FaceModel,
+        topo: &TopologyFile,
+        anatomy: &Anatomy,
+    ) -> Result<Rig, RigError> {
+        topo.validate_against(model)
+            .map_err(|e| build_err(format!("topoloji dosyası modelle uyuşmuyor: {e}")))?;
+        if !anatomy.scale.is_finite() || anatomy.scale <= 0.0 {
+            return Err(build_err("anatomik ölçek geçersiz"));
+        }
+        let k = anatomy.scale / REFERENCE_SCALE;
+
+        let mut landmarks: BTreeMap<String, SurfacePoint> = BTreeMap::new();
+        let mut put = |name: &str, target: V3| {
+            landmarks.insert(name.to_owned(), project(model, target));
+        };
+        put("pronasale", anatomy.pronasale);
+        put("glabella", anatomy.glabella);
+        put("nasion", anatomy.nasion);
+        put("rhinion", anatomy.rhinion);
+        put("supratip", anatomy.supratip);
+        put("columella", anatomy.columella);
+        put("labrale_superius", anatomy.labrale_superius);
+        put("alar_left", anatomy.alar_left);
+        put("alar_right", anatomy.alar_right);
+        put("alar_crease_left", anatomy.alar_crease_left);
+        put("alar_crease_right", anatomy.alar_crease_right);
+        // Pivot olduğu için bir köşeye oturur (tip_rotation'da sabit kalması için).
+        let subnasale = snap_to_vertex(project(model, anatomy.subnasale));
+        landmarks.insert("subnasale".to_owned(), subnasale);
+
+        assemble(model, topo, landmarks, k)
+    }
+}
+
+/// Ölçüm noktaları ve ölçekten (`k`) araçları kurar ve rig'i doğrular.
+fn assemble(
+    model: &FaceModel,
+    topo: &TopologyFile,
+    landmarks: BTreeMap<String, SurfacePoint>,
+    k: f64,
+) -> Result<Rig, RigError> {
+    let positions = model.template();
+
+    let lm = |name: &str| landmark_position(model, &landmarks[name]);
+    let face_vertices = |name: &str| landmarks[name].vertices.to_vec();
+
+    // Bölge: burun + halkalar.
+    let mut regions = Regions {
+        vertex_count: positions.len(),
+        sets: topo.regions.clone(),
+    };
+    if regions.sets.get("nose").is_none_or(|n| n.is_empty()) {
+        return Err(build_err("nose bölgesi yok veya boş"));
+    }
+    let mesh = model.template_mesh();
+    regions.grow(&mesh, "nose", ZONE_RINGS);
+    let zone = regions
+        .mask("nose")
+        .ok_or_else(|| build_err("nose maskesi üretilemedi"))?;
+    let ctx = Context {
+        positions,
+        neighbors: mesh.vertex_neighbors(),
+        zone,
+    };
+
+    let (nasion, rhinion) = (lm("nasion"), lm("rhinion"));
+    let pronasale = lm("pronasale");
+    let (alar_left, alar_right) = (lm("alar_left"), lm("alar_right"));
+    let r = |x: f64| x * k;
+
+    let tip_core = {
+        let mut core = ctx.select(|p| dist(p, pronasale) <= r(0.010));
+        core.extend(face_vertices("pronasale"));
+        core
+    };
+    let mut tools = Vec::new();
+    let mut add_tool = |name: &str,
+                        unit: Unit,
+                        min: f64,
+                        max: f64,
+                        (vertices, weights): (Vec<u32>, Vec<f64>),
+                        pivot: PivotDef,
+                        axis: AxisDef|
+     -> Result<(), RigError> {
+        if vertices.is_empty() {
+            return Err(build_err(format!("{name}: kontrol köşesi bulunamadı")));
+        }
+        tools.push(ToolDef {
+            name: name.to_owned(),
+            unit,
+            min,
+            max,
+            vertices,
+            weights,
+            pivot,
+            axis,
+        });
+        Ok(())
+    };
+    let landmark_pivot = |name: &str| PivotDef::Landmark(name.to_owned());
+
+    let hump_core = ctx.select(|p| dist_to_segment(p, nasion, rhinion) <= r(0.010));
+    add_tool(
+        "dorsal_hump",
+        Unit::Mm,
+        -4.0,
+        2.0,
+        ctx.weights(&hump_core, r(0.030), &[]),
+        landmark_pivot("rhinion"),
+        AxisDef::Normal,
+    )?;
+    add_tool(
+        "tip_projection",
+        Unit::Mm,
+        -3.0,
+        3.0,
+        ctx.weights(&tip_core, r(0.030), &[]),
+        landmark_pivot("pronasale"),
+        AxisDef::Fixed([0.0, 0.0, 1.0]),
+    )?;
+    // Pivot (subnasale) köşesi hareket etmez: araç köşelerinden çıkarılır.
+    let pivot_vertices: Vec<u32> = {
+        let s = &landmarks["subnasale"];
+        (0..3)
+            .filter(|&i| s.bary[i] > 1e-9)
+            .map(|i| s.vertices[i])
+            .collect()
+    };
+    add_tool(
+        "tip_rotation",
+        Unit::Deg,
+        -10.0,
+        15.0,
+        ctx.weights(&tip_core, r(0.035), &pivot_vertices),
+        landmark_pivot("subnasale"),
+        AxisDef::LateralX,
+    )?;
+    // Simetrik çekirdek: köşeler orta hatta göre yansıtılıp tek bir alar referansına
+    // bakılır (üçgenleme simetrik olmasa da iki taraf aynı çekirdeği alır).
+    let middle = 0.5 * (alar_left[0] + alar_right[0]);
+    let alar_ref = [
+        middle + 0.5 * (alar_left[0] - alar_right[0]),
+        0.5 * (alar_left[1] + alar_right[1]),
+        0.5 * (alar_left[2] + alar_right[2]),
+    ];
+    let alar_core = ctx.select(|p| {
+        let mirrored = [middle + (p[0] - middle).abs(), p[1], p[2]];
+        dist(mirrored, alar_ref) <= r(0.020)
+    });
+    add_tool(
+        "alar_width",
+        Unit::Mm,
+        -4.0,
+        2.0,
+        ctx.weights(&alar_core, r(0.025), &[]),
+        PivotDef::Centroid,
+        AxisDef::LateralX,
+    )?;
+    let (band_lo, band_hi) = (rhinion[1] - r(0.006), nasion[1] + r(0.006));
+    let bridge_core = ctx.select(|p| p[1] >= band_lo && p[1] <= band_hi);
+    add_tool(
+        "bridge_width",
+        Unit::Mm,
+        -3.0,
+        2.0,
+        ctx.weights(&bridge_core, r(0.020), &[]),
+        PivotDef::Centroid,
+        AxisDef::LateralX,
+    )?;
+    add_tool(
+        "nose_length",
+        Unit::Mm,
+        -4.0,
+        4.0,
+        ctx.weights(&tip_core, r(0.045), &[]),
+        landmark_pivot("nasion"),
+        AxisDef::Between {
+            from: "nasion".to_owned(),
+            to: "pronasale".to_owned(),
+        },
+    )?;
+
+    let rig = Rig {
+        schema_version: SCHEMA_VERSION,
+        template_hash: template_hash(model),
+        landmarks,
+        tools,
+    };
+    rig.validate_against(model)?;
+    Ok(rig)
 }

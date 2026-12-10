@@ -462,7 +462,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 |---|---|---|---|---|---|
 | ⬜ | ORT-1 | Kurucu sözleşmesi, fikri mülkiyet devri, işveren sözleşmesi kontrolü | İmzalı belgeler | 0–2 | Hepsi |
 | ⬜ | ORT-2 | **Sözleşme atölyesi:** `contracts` v0 — iş/aşama arayüzü (Stage), `geometry`, rig/bölge dosyası, değişiklik JSON'u, model paketi manifesti, eksen/birim kuralı; **her sözleşme için örnek fikstür** | `docs/contracts/` + fikstürler, ADR | 1 | Hepsi |
-| ⬜ | ORT-3 | Lisans kaydı şablonu; FLAME 2023 Open indirme ve doğrulama (§4.3) | Lisans kaydı, şekil modeli ADR'si | 1–2 | Serhat |
+| ✅ | ORT-3 | Lisans kaydı şablonu; FLAME 2023 Open indirme ve doğrulama (§4.3) | Lisans kaydı, şekil modeli ADR'si | 1–2 | Serhat |
 | ⬜ | ORT-4 | Ölçüm protokolü (metrikler, eşikler, referans set planı) | ADR | 2 | Görkem |
 | ⬜ | ORT-5 | Clean room kurallarının okunup onaylanması (§16) | Herkesin onayı | 0 | Hepsi |
 | ⬜ | ORT-6 | **Çekim testi:** klinik koşullarında iPhone ve Android ile foto ve video (VisionCamera prototipi); çözünürlük, netlik, video kalitesi; önerilen cihaz listesi ve klinik ağ gereksinimleri (§5.1.1) | Ölçüm raporu + çekim ADR'si | 2–3 | Sadık |

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use naso_mesh::TriMesh;
 
+use crate::topology::anatomy::Anatomy;
 use crate::topology::error::TopologyError;
 
 /// Sözleşmede tanımlı bölge adları.
@@ -186,6 +187,133 @@ impl RegionSpec {
 
         // Boyun: alt kapak.
         let neck_threshold = min[1] + 0.25 * size[1];
+        regions.insert(
+            "neck".to_owned(),
+            RegionRule {
+                ellipsoids: Vec::new(),
+                halfspace: Some(HalfSpace {
+                    normal: [0.0, -1.0, 0.0],
+                    offset: -neck_threshold,
+                }),
+            },
+        );
+
+        Self { regions }
+    }
+}
+
+impl RegionSpec {
+    /// Anatomik noktalara göre konumlanan elipsoitlerle bölge kuralları üretir.
+    ///
+    /// Boyutlar `anatomy.scale` (nasion–pogonion) ile ölçeklenir; göz küresi
+    /// bileşenleri `left_eye`/`right_eye` bölgelerinin içinde kalacak kadar
+    /// geniş tutulur. `nose ⊆ face` yapıdan sağlanır (yüz elipsoitleri burun
+    /// elipsoidini de içerir, ikisinin yarı-uzayı aynıdır).
+    pub fn from_anatomy(mesh: &TriMesh, anatomy: &Anatomy) -> Self {
+        let scale = anatomy.scale;
+        let ellipsoid = |center: [f64; 3], radii: [f64; 3]| Ellipsoid { center, radii };
+        let (zmin, zmax) = mesh
+            .positions
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p[2]), hi.max(p[2]))
+            });
+        let nasion = anatomy.nasion;
+        let tip = anatomy.pronasale;
+        let sn = anatomy.subnasale;
+
+        // Yüz: alın çizgisinden mentona, koronal kesimin önünde.
+        let z_cut = (nasion[2] - 0.5 * scale).max(zmin);
+        let front = HalfSpace {
+            normal: [0.0, 0.0, 1.0],
+            offset: z_cut,
+        };
+        let face_top = nasion[1] + 0.70 * scale;
+        let face_bottom = anatomy.menton[1] - 0.02 * scale;
+        let face_center = [
+            0.0,
+            0.5 * (face_top + face_bottom),
+            0.5 * (z_cut + zmax.max(tip[2])),
+        ];
+        let face_radii = [
+            0.46 * anatomy.head_width,
+            0.5 * (face_top - face_bottom),
+            0.55 * (zmax.max(tip[2]) - z_cut),
+        ];
+
+        // Burun: nasion ile subnasale arası, alar genişliğine göre.
+        let half_alar = 0.5 * (anatomy.alar_left[0] - anatomy.alar_right[0]).abs();
+        let nose_ellipsoid = ellipsoid(
+            [0.0, 0.5 * (nasion[1] + sn[1]), tip[2] - 0.15 * scale],
+            [
+                1.35 * half_alar.max(0.1 * scale),
+                0.5 * (nasion[1] - sn[1]).abs() + 0.03 * scale,
+                0.20 * scale + 0.5 * (tip[2] - sn[2]).abs(),
+            ],
+        );
+        let mut regions = BTreeMap::new();
+        regions.insert(
+            "face".to_owned(),
+            RegionRule {
+                ellipsoids: vec![ellipsoid(face_center, face_radii), nose_ellipsoid],
+                halfspace: Some(front),
+            },
+        );
+        regions.insert(
+            "nose".to_owned(),
+            RegionRule {
+                ellipsoids: vec![nose_ellipsoid],
+                halfspace: Some(front),
+            },
+        );
+
+        // Dudaklar: üst/alt dudak ve ağız köşeleri.
+        let lip_top = anatomy.labrale_superius[1];
+        let lip_bottom = anatomy.labrale_inferius[1];
+        regions.insert(
+            "lips".to_owned(),
+            RegionRule {
+                ellipsoids: vec![ellipsoid(
+                    [0.0, anatomy.stomion[1], anatomy.stomion[2] - 0.12 * scale],
+                    [
+                        0.30 * scale,
+                        0.5 * (lip_top - lip_bottom).abs() + 0.07 * scale,
+                        0.20 * scale,
+                    ],
+                )],
+                halfspace: Some(front),
+            },
+        );
+
+        // Gözler: göz merkezi etrafında; göz küresi ve göz çevresi.
+        let eye = |center: [f64; 3]| {
+            let sign = if center[0] >= 0.0 { 1.0 } else { -1.0 };
+            let half_gap = center[0].abs().max(0.1 * scale);
+            RegionRule {
+                ellipsoids: vec![ellipsoid(
+                    [sign * half_gap, center[1], center[2] + 0.12 * scale],
+                    [0.65 * half_gap, 0.18 * scale, 0.28 * scale],
+                )],
+                halfspace: None,
+            }
+        };
+        regions.insert("left_eye".to_owned(), eye(anatomy.eye_center_left));
+        regions.insert("right_eye".to_owned(), eye(anatomy.eye_center_right));
+
+        // Saçlı deri: alnın üst kısmından yukarısı.
+        regions.insert(
+            "scalp".to_owned(),
+            RegionRule {
+                ellipsoids: Vec::new(),
+                halfspace: Some(HalfSpace {
+                    normal: [0.0, 1.0, 0.0],
+                    offset: nasion[1] + 0.55 * scale,
+                }),
+            },
+        );
+
+        // Boyun: çenenin altından aşağısı.
+        let neck_threshold = anatomy.menton[1] - 0.04 * scale;
         regions.insert(
             "neck".to_owned(),
             RegionRule {
