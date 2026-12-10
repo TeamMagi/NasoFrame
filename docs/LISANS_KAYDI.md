@@ -14,6 +14,23 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | bytemuck (Rust crate) | 1.x | https://crates.io/crates/bytemuck | MIT OR Apache-2.0 OR Zlib | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
 | nalgebra (Rust crate, `fit`) | 0.33.x | https://crates.io/crates/nalgebra | Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
 | ts-rs + ts-rs-macros (Rust, yalnız geliştirme/test bağımlılığı) | 12.0.1 | https://crates.io/crates/ts-rs | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-10 |
+| i18next (npm, web) | 26.7.2 | https://www.npmjs.com/package/i18next | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| react (npm, web) | 19.3.1 | https://www.npmjs.com/package/react | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| react-dom (npm, web) | 19.3.1 | https://www.npmjs.com/package/react-dom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| react-i18next (npm, web) | 17.1.13 | https://www.npmjs.com/package/react-i18next | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| react-router (npm, web) | 7.18.7 | https://www.npmjs.com/package/react-router | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| three (npm, web) | 0.187.0 | https://www.npmjs.com/package/three | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @testing-library/dom (npm, web; yalnız geliştirme/test) | 10.4.2 | https://www.npmjs.com/package/@testing-library/dom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @testing-library/jest-dom (npm, web; yalnız geliştirme/test) | 6.9.1 | https://www.npmjs.com/package/@testing-library/jest-dom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @testing-library/react (npm, web; yalnız geliştirme/test) | 16.3.3 | https://www.npmjs.com/package/@testing-library/react | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @types/react (npm, web; yalnız geliştirme/test) | 19.3.3 | https://www.npmjs.com/package/@types/react | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @types/react-dom (npm, web; yalnız geliştirme/test) | 19.3.0 | https://www.npmjs.com/package/@types/react-dom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @types/three (npm, web; yalnız geliştirme/test) | 0.187.0 | https://www.npmjs.com/package/@types/three | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @vitejs/plugin-react (npm, web; yalnız geliştirme/test) | 6.3.1 | https://www.npmjs.com/package/@vitejs/plugin-react | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| jsdom (npm, web; yalnız geliştirme/test) | 29.1.1 | https://www.npmjs.com/package/jsdom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| typescript (npm, web; yalnız geliştirme/test) | 7.0.2 | https://www.npmjs.com/package/typescript | Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| vite (npm, web; yalnız geliştirme/test) | 8.4.2 | https://www.npmjs.com/package/vite | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| vitest (npm, web; yalnız geliştirme/test) | 4.1.12 | https://www.npmjs.com/package/vitest | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
 
 ## Notlar
 
@@ -27,4 +44,11 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 - pkl yalnız numpy dizileri ve `scipy.sparse.csc_matrix` içerir; `ml/facemodel/flame_to_nfm.py` izin listeli okuyucuyla (scipy/chumpy gerekmeden) yükler. Rust ↔ Python LBS paritesi gerçek modelde < 1e-9 m (`crates/facemodel/tests/parity.rs`, dosya yoksa atlanır).
 - Lisans metninin tarihli kopyası `lisanslar/` altına konacak.
 - **Doku lisansı (texturelicense.html):** FLAME doku modeli/doku uzayı (FFHQ'dan üretilmiş) **CC BY-NC-SA 4.0** → ticari kullanım yok, **ret**. FLAME 2023 Open indirmesinde doku/albedo dosyası çıkarsa kullanılmaz, repoya girmez. UV düzeni hakkında iki sayfada da bir şey yazmıyor: Open pakette UV yoksa ya da kaynağı belirsizse UV'yi **kendimiz üretiriz** (SER-2).
+- Bu bir lisans okumasıdır, hukuki görüş değildir.
+
+### Web (npm) bağımlılıkları
+
+- Tabloda yalnız doğrudan bağımlılıklar var; dolaylı bağımlılıklar `web/package-lock.json` üzerinden `web/scripts/check-licenses.mjs` (`npm run licenses`) ile denetlenir. İzin listesi CLAUDE.md §4 ile aynıdır.
+- 2026-12-10 denetimi: 175 paket; MIT 126, Apache-2.0 26, MPL-2.0 12 (lightningcss, Vite'ın CSS aracı, yalnız geliştirme), ISC 3, BSD-2-Clause 2, BSD-3-Clause 2, CC0-1.0 1.
+- **Ekip onayı bekleyen istisnalar (yalnız geliştirme/test, ürünle dağıtılmaz):** `@csstools/color-helpers` ve `@csstools/css-syntax-patches-for-csstree` (MIT-0, jsdom üzerinden), `lru-cache` (BlueOak-1.0.0). İkisi de MIT'den daha serbest, atıf gerektirmeyen lisanslardır; izin listesinde yazılı olmadıkları için betikte yalnız `dev` paketlere uygulanan geçici istisna olarak tutulur. Üretim bağımlılığında çıkarlarsa betik hata verir. Karar: izin listesine eklenmesi ya da bağımlılığın değiştirilmesi.
 - Bu bir lisans okumasıdır, hukuki görüş değildir.

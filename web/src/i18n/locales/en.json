@@ -1,0 +1,11 @@
+{
+  "app": { "name": "NasoFrame", "subtitle": "Clinical workspace", "navigation": "Main navigation", "language": "Language", "turkish": "Turkish", "english": "English", "skipToContent": "Skip to content", "loading": "Loading…" },
+  "pages": {
+    "upload": { "title": "Upload", "description": "Photo and video uploads will be available here.", "task": "Coming with SAD-6" },
+    "jobs": { "title": "Jobs / Progress", "description": "Processing stages and job status will be displayed here.", "task": "Coming with SAD-6" },
+    "viewer": { "title": "Viewer", "description": "Workspace for inspecting the three-dimensional model and using nose tools.", "task": "Coming with SAD-3 / SAD-5" },
+    "patients": { "title": "Patients", "description": "Patient lists and session management will be available here.", "task": "Coming with SAD-12" },
+    "notFound": { "title": "404 — Page not found", "description": "No page was found at this address. Choose a page from the navigation.", "task": "SAD-1 routing foundation" }
+  },
+  "viewer": { "canvas": "Three-dimensional viewing area", "webglError": "3D viewing could not start. Check your browser's WebGL support and hardware acceleration settings." }
+}

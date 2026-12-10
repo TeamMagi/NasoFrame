@@ -1,0 +1,2 @@
+.container { position: relative; height: clamp(320px, 60vh, 720px); overflow: hidden; border-radius: var(--radius-sm); background: var(--color-neutral-100); }
+.error { position: absolute; inset: 0; display: grid; align-content: center; margin: 0; padding: var(--space-8); text-align: center; color: var(--color-error); background: var(--color-neutral-100); }
