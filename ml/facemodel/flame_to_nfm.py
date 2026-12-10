@@ -32,19 +32,57 @@ DEFAULT_SOURCE = "FLAME 2023 Open"
 DEFAULT_LICENSE = "CC-BY-4.0 (FLAME 2023 Open Model License)"
 
 
+class _CscStub:
+    """scipy ``csc_matrix`` yerine geçen en küçük sınıf (scipy gerekmez).
+
+    Pickle durumundan ``data``/``indices``/``indptr``/``_shape`` alanlarını alır
+    ve ``toarray()`` ile yoğun matrise çevirir.
+    """
+
+    __module__ = "scipy.sparse._stub"
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+
+    def toarray(self) -> np.ndarray:
+        rows, cols = (int(v) for v in self.__dict__["_shape"])
+        data = np.asarray(self.data)
+        indices = np.asarray(self.indices)
+        indptr = np.asarray(self.indptr)
+        out = np.zeros((rows, cols), dtype=np.float64)
+        for col in range(cols):
+            lo, hi = int(indptr[col]), int(indptr[col + 1])
+            out[indices[lo:hi], col] += data[lo:hi]
+        return out
+
+
+class _SafeUnpickler(pickle.Unpickler):
+    """Yalnız izin listesindeki sınıfları yükleyen pickle okuyucu.
+
+    Pickle keyfi kod çalıştırabilir; FLAME dosyası yalnız numpy dizileri ve
+    scipy CSC matrisi içerir. Başka her sınıf reddedilir.
+    """
+
+    def find_class(self, module: str, name: str):
+        if module.startswith("scipy.sparse") and name in ("csc_matrix", "csr_matrix"):
+            if name != "csc_matrix":
+                raise pickle.UnpicklingError(f"desteklenmeyen seyrek tür: {name}")
+            return _CscStub
+        if module in ("numpy", "numpy.core.multiarray", "numpy._core.multiarray") and name in (
+            "dtype",
+            "ndarray",
+            "_reconstruct",
+        ):
+            return getattr(np, name) if name != "_reconstruct" else np._core.multiarray._reconstruct
+        if module in ("numpy.core.numeric", "numpy._core.numeric") and name == "_frombuffer":
+            return np._core.numeric._frombuffer
+        raise pickle.UnpicklingError(f"izin verilmeyen pickle sınıfı: {module}.{name}")
+
+
 def load_pickle(path: Path) -> dict:
-    """Python 2/3 pickle'ını latin1 kodlamasıyla yükler."""
+    """FLAME pickle'ını izin listeli okuyucuyla (latin1) yükler."""
     with open(path, "rb") as handle:
-        try:
-            return pickle.load(handle, encoding="latin1")
-        except ModuleNotFoundError as exc:
-            raise SystemExit(
-                f"pickle yüklenemedi ({exc}). FLAME dosyası chumpy/scipy nesneleri "
-                "içeriyor olabilir; `pip install chumpy scipy` sonrası tekrar deneyin."
-            ) from exc
-        except UnicodeDecodeError:
-            handle.seek(0)
-            return pickle.load(handle)
+        return _SafeUnpickler(handle, encoding="latin1").load()
 
 
 def as_array(value, name: str) -> np.ndarray:
