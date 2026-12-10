@@ -41,7 +41,7 @@ cargo deny check        # bağımlılık eklendiyse
 
 Biri kırmızıysa commit yapılmaz.
 
-**Ortam notu (Windows, bu makine):** `C:\MinGWin\dlltool.exe` bozuk ve PATH'te önce geliyor; `windows-*` crate'lerini linkleyen derlemeler (wgpu `gpu` özelliği, `cargo install`) düşer. Geçici çözüm (PowerShell): `$d=(Get-Command dlltool -All)[1].Source | Split-Path; $env:PATH="$d;$env:PATH"`. Paralel ajanlar çalışırken `cargo fmt --all` yerine `cargo fmt -p <crate>` kullanılır. Test olmadan özellik "bitti" sayılmaz; her görevin "Çıktı / kabul" sütunu (plan §11.3) kabul ölçütüdür.
+**Not:** Paralel ajanlar çalışırken `cargo fmt --all` yerine `cargo fmt -p <crate>` kullanılır. Test olmadan özellik "bitti" sayılmaz; her görevin "Çıktı / kabul" sütunu (plan §11.3) kabul ölçütüdür.
 
 ## 4. Sürekli dikkat edilecekler
 

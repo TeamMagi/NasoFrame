@@ -39,7 +39,7 @@ Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.
 8. **Sentetik model ölçeği:** göz merkezleri arası ~117 mm (insan ~63 mm); IPD önseli sentetikte yanlış ölçek verir. Gerçek FLAME'de göz merkezleri arası 63.1 mm → IPD önseli gerçek modelde tutarlı.
 9. **API boşluğu:** `DensifiedModel` için dikiş bölünmüş (UV'li) mesh yardımcısı yok; `crates/refine/examples/geometry_pipeline.rs` içinde yerel çözüm var, `facemodel::densify`'a taşınmalı.
 10. **Entegrasyon örneği:** `cargo run --release -p naso-refine --example geometry_pipeline -- <çıkış>` → GLB + rig + ölçümler + rapor (worker için referans).
-11. **Ortam:** bu makinede bozuk MinGW `dlltool` (bkz. `CLAUDE.md`).
+11. **Ortam:** bozuk MinGW `dlltool` sorunu çözüldü (2026-12-10, eski `C:\MinGWin` PATH'ten çıkarıldı; GPU testleri geçici çözümsüz geçiyor).
 
 ## Kalite kapısı
 
