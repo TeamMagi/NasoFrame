@@ -190,6 +190,57 @@ impl UvAtlas {
             .map(|(face, bary)| (self.corners[face], bary))
     }
 
+    /// `uv`'yi içeren tüm şablon üçgenleri (köşe indeksleri) ve barycentric
+    /// koordinatları; en içte olan önce gelir.
+    ///
+    /// Silindirik UV atlası gerçek bir kafada bire bir değildir: aynı UV
+    /// noktası (ör. burun ucu ile arkasındaki yüzey) birden çok üçgene düşer.
+    /// Yoğun öncülde doğru yüzeyi seçmek için bu adayların tümü gerekir.
+    pub fn locate_candidates(&self, uv: [f64; 2]) -> Vec<([u32; 3], [f64; 3])> {
+        if !uv[0].is_finite() || !uv[1].is_finite() {
+            return Vec::new();
+        }
+        if uv[0] < -BARY_EPS
+            || uv[0] > 1.0 + BARY_EPS
+            || uv[1] < -BARY_EPS
+            || uv[1] > 1.0 + BARY_EPS
+        {
+            return Vec::new();
+        }
+        let cell =
+            |value: f64| ((value * self.grid as f64).floor().max(0.0) as usize).min(self.grid - 1);
+        let mut found: Vec<(usize, [f64; 3], f64)> = Vec::new();
+        for &face in &self.cells[cell(uv[1]) * self.grid + cell(uv[0])] {
+            let t = &self.triangles[face as usize];
+            let denominator = (t[1][1] - t[2][1]) * (t[0][0] - t[2][0])
+                + (t[2][0] - t[1][0]) * (t[0][1] - t[2][1]);
+            if denominator.abs() < 1e-18 {
+                continue;
+            }
+            let l0 = ((t[1][1] - t[2][1]) * (uv[0] - t[2][0])
+                + (t[2][0] - t[1][0]) * (uv[1] - t[2][1]))
+                / denominator;
+            let l1 = ((t[2][1] - t[0][1]) * (uv[0] - t[2][0])
+                + (t[0][0] - t[2][0]) * (uv[1] - t[2][1]))
+                / denominator;
+            let l2 = 1.0 - l0 - l1;
+            let inside = l0.min(l1).min(l2);
+            if inside >= -BARY_EPS {
+                found.push((face as usize, [l0, l1, l2], inside));
+            }
+        }
+        found.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let mut out: Vec<([u32; 3], [f64; 3])> = Vec::with_capacity(found.len());
+        for (face, bary, _) in found {
+            let corners = self.corners[face];
+            if out.iter().any(|(existing, _)| *existing == corners) {
+                continue;
+            }
+            out.push((corners, bary));
+        }
+        out
+    }
+
     /// [`Self::locate`] gibi, ama yüz indeksini döndürür.
     pub fn locate_face(&self, uv: [f64; 2]) -> Option<(usize, [f64; 3])> {
         if !uv[0].is_finite() || !uv[1].is_finite() {
@@ -235,18 +286,42 @@ impl UvAtlas {
 /// kullanılmaya devam eder).
 const NORMAL_BARY_MARGIN: f64 = 0.15;
 
-/// Bir yoğun örnek: şablon üzerinde nokta, hedef piksel ve isteğe bağlı normal.
+/// Normal terimi için izin verilen en çok aday sayısı.
+///
+/// Silindirik UV'de çok katlı bölgelerde (kutup, kulak arkası) aday seçimi
+/// güvenilmez ve düz normal yanlış yüzü hedefleyebilir; bu örnekler yalnız UV
+/// terimini besler.
+const MAX_NORMAL_CANDIDATES: usize = 2;
+
+/// Bir yoğun örnek: şablon üzerinde olası noktalar, hedef piksel ve isteğe
+/// bağlı normal.
+///
+/// Silindirik UV atlası bire bir olmadığından aynı UV birden çok üçgene
+/// düşebilir; hangisinin görünen yüzey olduğu fit sırasında mevcut tahminle
+/// (yeniden izdüşüm + derinlik) seçilir.
+#[derive(Debug, Clone)]
+pub(crate) struct DenseCandidate {
+    /// Şablon üçgen köşe indeksleri.
+    pub corners: [usize; 3],
+    /// Barycentric koordinatlar.
+    pub bary: [f64; 3],
+}
+
+/// Bir yoğun örnek.
 #[derive(Debug, Clone)]
 pub(crate) struct DenseSample {
-    pub corners: [usize; 3],
-    pub bary: [f64; 3],
+    /// Aynı UV'yi içeren şablon üçgenleri (en az bir tane).
+    pub candidates: Vec<DenseCandidate>,
+    /// Hedef piksel merkezi.
     pub target: [f64; 2],
+    /// Güvenin karekökü.
     pub conf_sqrt: f64,
+    /// Kamera uzayında hedef normal.
     pub normal: Option<[f64; 3]>,
 }
 
 /// Öncülden örnekleri kurar: `stride` ızgarasında, UV'si geçerli ve güveni
-/// yeterli pikseller; her biri atlasta konumlanabilmelidir.
+/// yeterli pikseller; her biri atlasta en az bir üçgene konumlanabilmelidir.
 pub(crate) fn build_samples(
     prior: &DensePrior,
     cfg: &DenseConfig,
@@ -272,15 +347,24 @@ pub(crate) fn build_samples(
             if !confidence.is_finite() || confidence <= 0.0 || confidence < cfg.min_confidence {
                 continue;
             }
-            let Some((corners, bary)) = atlas.locate([f64::from(uv[0]), f64::from(uv[1])]) else {
+            let located = atlas.locate_candidates([f64::from(uv[0]), f64::from(uv[1])]);
+            if located.is_empty() {
                 continue;
-            };
+            }
+            let candidates: Vec<DenseCandidate> = located
+                .into_iter()
+                .map(|(corners, bary)| DenseCandidate {
+                    corners: corners.map(|c| c as usize),
+                    bary,
+                })
+                .collect();
             let normal = prior
                 .normal
                 .map(|values| values[index].map(f64::from))
                 .filter(|n| {
                     cfg.normal_weight > 0.0
-                        && bary.iter().all(|&w| w >= NORMAL_BARY_MARGIN)
+                        && candidates.len() <= MAX_NORMAL_CANDIDATES
+                        && candidates[0].bary.iter().all(|&w| w >= NORMAL_BARY_MARGIN)
                         && n.iter().all(|v| v.is_finite())
                         && n.iter().map(|v| v * v).sum::<f64>() > 0.25
                 })
@@ -289,8 +373,7 @@ pub(crate) fn build_samples(
                     n.map(|v| v / norm)
                 });
             samples.push(DenseSample {
-                corners: corners.map(|c| c as usize),
-                bary,
+                candidates,
                 target: [px as f64 + 0.5, py as f64 + 0.5],
                 conf_sqrt: f64::from(confidence.min(1.0)).sqrt(),
                 normal,

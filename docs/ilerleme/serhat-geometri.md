@@ -40,6 +40,7 @@ Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.
 9. **API boşluğu:** `DensifiedModel` için dikiş bölünmüş (UV'li) mesh yardımcısı yok; `crates/refine/examples/geometry_pipeline.rs` içinde yerel çözüm var, `facemodel::densify`'a taşınmalı.
 10. **Entegrasyon örneği:** `cargo run --release -p naso-refine --example geometry_pipeline -- <çıkış>` → GLB + rig + ölçümler + rapor (worker için referans).
 11. **Ortam:** bozuk MinGW `dlltool` sorunu çözüldü (2026-12-10, eski `C:\MinGWin` PATH'ten çıkarıldı; GPU testleri geçici çözümsüz geçiyor).
+12. **Gerçek FLAME ölçümü (2026-12-10, `docs/olcum/`):** v0'da fit 4.5 mm idi; kök nedenler: silindirik UV'de aynı UV'nin birden çok üçgene düşmesi (aday seçimi eklendi), belirsiz UV örneklerinde normal teriminin gerçeği cezalandırması (süzgeç), soğuk başlangıçta yerel minimum (normalsiz ısınma turları), Jacobian'da şekil-düzenleyici sütun hatası. v1 (mükemmel öncül, 1 px): fit 0.145 mm, burun 0.23 mm, ölçek oranı 1.0002, 5.2 s. Açık: (a) bozulmuş öncülde fit 4.5 mm / hizalı 2.4 mm — gürültüye dayanıklılık (normal ağırlığı, ısınma, Huber) incelenecek; (b) `estimate_scale` iris+nüfus IPD önseli gerçek ölçeği %2.5 kaydırıyor (bireysel IPD ≠ 63 mm; metrik bilgi olmadan beklenen sınır — SAD-17 derinlik sensörü bunu çözer); (c) daha geniş tohum denemesi.
 
 ## Kalite kapısı
 

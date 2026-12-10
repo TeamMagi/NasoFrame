@@ -97,6 +97,11 @@ struct StageStats {
     all_p95: f64,
     /// Burun bölgesi ortalama hatası, mm.
     nose_mean: f64,
+    /// Ölçekli benzerlik (Umeyama) hizasından sonra ortalama hata, mm: yalnız
+    /// şekil hatası (poz/derinlik ve ölçek belirsizliği çıkarılmış).
+    sim_mean: f64,
+    /// Benzerlik hizasındaki ölçek oranı (1,0 = ölçek doğru).
+    scale_ratio: f64,
 }
 
 /// Bir tohumun tek koşudaki sonucu.
@@ -176,12 +181,28 @@ fn stage_stats(
         .get("nose")
         .ok_or("yoğun bölgelerde 'nose' yok")?;
     let nose_mean = nose.iter().map(|&i| errors[i as usize]).sum::<f64>() / nose.len() as f64;
+    let (rotation, translation, scale_ratio) = naso_mesh::rigid_align(vertices, truth_dense, true);
+    let aligned: Vec<[f64; 3]> = vertices
+        .iter()
+        .map(|p| {
+            let mut out = translation;
+            for (i, slot) in out.iter_mut().enumerate() {
+                for (j, &value) in p.iter().enumerate() {
+                    *slot += scale_ratio * rotation[i][j] * value;
+                }
+            }
+            out
+        })
+        .collect();
+    let (sim_mean, _, _) = summarize(&mut vertex_errors_mm(&aligned, truth_dense));
     Ok(StageStats {
         ms,
         all_mean,
         all_median,
         all_p95,
         nose_mean,
+        sim_mean,
+        scale_ratio,
     })
 }
 
@@ -370,6 +391,12 @@ fn summarize_condition(runs: &[CaseOutcome]) -> ConditionSummary {
         all_median: runs.iter().map(|r| r.stages[stage].all_median).sum::<f64>() / count,
         all_p95: runs.iter().map(|r| r.stages[stage].all_p95).sum::<f64>() / count,
         nose_mean: runs.iter().map(|r| r.stages[stage].nose_mean).sum::<f64>() / count,
+        sim_mean: runs.iter().map(|r| r.stages[stage].sim_mean).sum::<f64>() / count,
+        scale_ratio: runs
+            .iter()
+            .map(|r| r.stages[stage].scale_ratio)
+            .sum::<f64>()
+            / count,
     });
     let scale_pct_max = runs
         .iter()
@@ -401,14 +428,20 @@ fn condition_table(summary: &ConditionSummary) -> String {
         "fit_hair_volume",
     ];
     let mut rows = vec![
-        "| Aşama | Süre ort. (ms) | Tüm köşe ort. (mm) | Medyan (mm) | p95 (mm) | Burun ort. (mm) |"
+        "| Aşama | Süre ort. (ms) | Ham ort. (mm) | Medyan (mm) | p95 (mm) | Burun ort. (mm) | Benzerlik hizalı ort. (mm) | Ölçek oranı |"
             .to_owned(),
-        "|---|---:|---:|---:|---:|---:|".to_owned(),
+        "|---|---:|---:|---:|---:|---:|---:|---:|".to_owned(),
     ];
     for (name, stats) in names.iter().zip(&summary.stages) {
         rows.push(format!(
-            "| {name} | {:.1} | {:.3} | {:.3} | {:.3} | {:.3} |",
-            stats.ms, stats.all_mean, stats.all_median, stats.all_p95, stats.nose_mean
+            "| {name} | {:.1} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.4} |",
+            stats.ms,
+            stats.all_mean,
+            stats.all_median,
+            stats.all_p95,
+            stats.nose_mean,
+            stats.sim_mean,
+            stats.scale_ratio
         ));
     }
     rows.join("\n")

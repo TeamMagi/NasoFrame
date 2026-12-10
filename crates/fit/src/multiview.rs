@@ -30,7 +30,9 @@ use naso_facemodel::{FaceModel, rodrigues};
 use naso_mesh::TriMesh;
 use naso_render::{Camera, CpuRenderer, RenderOptions, RenderOutput, Renderer};
 
-use crate::dense::{DenseConfig, DensePrior, DenseSample, UvAtlas, build_samples, face_normal};
+use crate::dense::{
+    DenseCandidate, DenseConfig, DensePrior, DenseSample, UvAtlas, build_samples, face_normal,
+};
 use crate::embedding::LandmarkEmbedding;
 use crate::error::FitError;
 use crate::landmark_fit::{LandmarkFitConfig, fit_landmarks};
@@ -206,6 +208,36 @@ pub struct MultiViewResult {
     pub converged: bool,
 }
 
+/// Terim bazında artık kareleri (teşhis/raporlama).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ResidualBreakdown {
+    /// Landmark artık kareleri toplamı (piksel²).
+    pub landmark_sq: f64,
+    /// Landmark satır sayısı.
+    pub landmark_rows: usize,
+    /// Silüet artık kareleri toplamı (piksel²).
+    pub silhouette_sq: f64,
+    /// Silüet satır sayısı.
+    pub silhouette_rows: usize,
+    /// Yoğun UV artık kareleri toplamı (piksel²).
+    pub dense_uv_sq: f64,
+    /// Yoğun UV satır sayısı.
+    pub dense_uv_rows: usize,
+    /// Yoğun normal artık kareleri toplamı (birimsiz).
+    pub dense_normal_sq: f64,
+    /// Yoğun normal satır sayısı.
+    pub dense_normal_rows: usize,
+    /// Düzenleyici artık kareleri toplamı.
+    pub reg_sq: f64,
+    /// Düzenleyici satır sayısı.
+    pub reg_rows: usize,
+}
+
+/// Dilimin kareleri toplamı.
+fn sq_sum(values: &[f64]) -> f64 {
+    values.iter().map(|value| value * value).sum()
+}
+
 /// Bir görüntünün değişken durumu.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewState {
@@ -256,7 +288,104 @@ struct DenseView {
 struct Evaluation {
     residuals: Vec<f64>,
     jacobian: Option<DMatrix<f64>>,
+    normal: Option<(DMatrix<f64>, DVector<f64>)>,
     cost: f64,
+}
+
+/// Bir artık satırının parametre bloklarına göre türevleri.
+///
+/// Sütun düzeni `[şekil (S), (δ(3), t(3), ψ(E))_k]`; `pose` altı değerdir.
+struct RowTerms {
+    shape: Vec<f64>,
+    pose: [f64; 6],
+    expr: Vec<f64>,
+}
+
+impl RowTerms {
+    fn new(n_shape: usize, n_expr: usize) -> Self {
+        Self {
+            shape: vec![0.0; n_shape],
+            pose: [0.0; 6],
+            expr: vec![0.0; n_expr],
+        }
+    }
+
+    fn clear(&mut self) {
+        self.shape.fill(0.0);
+        self.pose = [0.0; 6];
+        self.expr.fill(0.0);
+    }
+}
+
+/// Değerlendirme sırasında toplanan çözücü verisi.
+enum SolverData {
+    /// Yalnızca maliyet/artık; türev yok.
+    None,
+    /// Yoğun Jacobian.
+    Jacobian(DMatrix<f64>),
+    /// Normal denklemler `JᵀJ` ve `Jᵀr`.
+    ///
+    /// Bir görüntünün satırları `[şekil, poz, ifade]` sıkıştırılmış genişliğinde
+    /// satır satır tamponlanır; görüntü bitince tek bir matris çarpımıyla
+    /// (`AᵀA`, `Aᵀr`) genel sisteme eklenir (`flush`).
+    Normal {
+        normal: DMatrix<f64>,
+        gradient: DVector<f64>,
+        buffer: Vec<f64>,
+        rhs: Vec<f64>,
+        shape_count: usize,
+    },
+}
+
+impl SolverData {
+    /// Tamponlanan satırları, görüntü blok başlangıcı `col0` ile genel normal
+    /// denklemlere ekler ve tamponu boşaltır.
+    fn flush(&mut self, col0: usize) {
+        let SolverData::Normal {
+            normal,
+            gradient,
+            buffer,
+            rhs,
+            shape_count,
+        } = self
+        else {
+            return;
+        };
+        if rhs.is_empty() {
+            return;
+        }
+        let rows = rhs.len();
+        let width = buffer.len() / rows;
+        let a = DMatrix::from_row_slice(rows, width, buffer);
+        let r = DVector::from_column_slice(rhs);
+        let gram = a.tr_mul(&a);
+        let g = a.tr_mul(&r);
+        let s = *shape_count;
+        let map = |index: usize| if index < s { index } else { col0 + index - s };
+        for i in 0..width {
+            gradient[map(i)] += g[i];
+            for j in 0..width {
+                normal[(map(i), map(j))] += gram[(i, j)];
+            }
+        }
+        buffer.clear();
+        rhs.clear();
+    }
+}
+
+/// Değerlendirme modu: hangi türev verisinin toplanacağını seçer.
+///
+/// Maliyet denemeleri için [`EvalMode::Cost`], çözücü için
+/// [`EvalMode::Normal`], dışa açık Jacobian istekleri için
+/// [`EvalMode::Jacobian`] kullanılır.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EvalMode {
+    /// Yalnızca artıklar ve maliyet.
+    Cost,
+    /// Artıklar ve yoğun Jacobian.
+    Jacobian,
+    /// Artıklar, `JᵀJ` ve `Jᵀr`.
+    Normal,
 }
 
 /// Çok görüntülü problem: tabanlar, hedefler, DT alanları ve topoloji.
@@ -488,6 +617,25 @@ impl<'a> MultiViewProblem<'a> {
             .map_or(0, |dense| dense.samples.len())
     }
 
+    /// Görüntü `view` için yoğun satır bölünmesi: `(UV satırı, normal satırı)`.
+    ///
+    /// UV terimi açıksa örnek başına 2, normali olan örnek başına 3 satır.
+    pub fn dense_row_split(&self, view: usize) -> (usize, usize) {
+        self.dense[view].as_ref().map_or((0, 0), |dense| {
+            let uv_on = self
+                .cfg
+                .dense
+                .as_ref()
+                .is_some_and(|config| config.uv_weight > 0.0);
+            let normal = dense
+                .samples
+                .iter()
+                .filter(|sample| sample.normal.is_some())
+                .count();
+            (if uv_on { 2 * dense.samples.len() } else { 0 }, 3 * normal)
+        })
+    }
+
     /// Köşe konumu `template + shapedirs·β + exprdirs·ψ` (eksik katsayılar 0).
     fn vertex_position(&self, vertex: usize, beta: &[f64], psi: &[f64]) -> [f64; 3] {
         let mut out = self.model.template()[vertex];
@@ -511,6 +659,20 @@ impl<'a> MultiViewProblem<'a> {
     fn point_position(&self, point: &PointRef, beta: &[f64], psi: &[f64]) -> Vector3<f64> {
         let mut sum = Vector3::zeros();
         for &(vertex, weight) in point.items() {
+            sum += weight * Vector3::from(self.vertex_position(vertex, beta, psi));
+        }
+        sum
+    }
+
+    /// Yoğun örnek adayının (üçgen + barycentric) konumu.
+    fn candidate_position(
+        &self,
+        candidate: &DenseCandidate,
+        beta: &[f64],
+        psi: &[f64],
+    ) -> Vector3<f64> {
+        let mut sum = Vector3::zeros();
+        for (&vertex, &weight) in candidate.corners.iter().zip(&candidate.bary) {
             sum += weight * Vector3::from(self.vertex_position(vertex, beta, psi));
         }
         sum
@@ -608,6 +770,59 @@ impl<'a> MultiViewProblem<'a> {
         Ok(contours)
     }
 
+    /// Her görüntü için yoğun örneklerin hangi UV adayının görünen yüzey
+    /// olduğunu seçer (örnek sırasıyla aday indeksleri).
+    ///
+    /// Silindirik UV bire bir olmadığından aynı UV birden çok üçgene düşer.
+    /// Seçim mevcut tahminle yapılır: yeniden izdüşüm hatası en küçük aday;
+    /// hata 0,5 piksel içinde eşitse kameraya daha yakın (görünen) aday.
+    /// Yoğun terim kapalı görüntüler için boş liste döner.
+    pub fn select_dense(&self, state: &MultiViewState) -> Result<Vec<Vec<u32>>, FitError> {
+        let mut choices = Vec::with_capacity(self.views.len());
+        for (k, view) in self.views.iter().enumerate() {
+            let Some(dense) = &self.dense[k] else {
+                choices.push(Vec::new());
+                continue;
+            };
+            let vs = &state.views[k];
+            let rotation = mat3_from_array(&vs.rotation);
+            let translation = Vector3::from_row_slice(&vs.translation);
+            let (fx, fy, cx, cy) = view.intrinsics;
+            let mut view_choices = Vec::with_capacity(dense.samples.len());
+            for sample in &dense.samples {
+                if sample.candidates.len() == 1 {
+                    view_choices.push(0);
+                    continue;
+                }
+                let mut best: Option<(u32, f64, f64)> = None;
+                for (index, candidate) in sample.candidates.iter().enumerate() {
+                    let position = self.candidate_position(candidate, &state.shape, &vs.expression);
+                    let camera = rotation * position + translation;
+                    let z = camera[2];
+                    if !z.is_finite() || z <= 1e-9 {
+                        continue;
+                    }
+                    let du = fx * camera[0] / z + cx - sample.target[0];
+                    let dv = fy * camera[1] / z + cy - sample.target[1];
+                    let error = (du * du + dv * dv).sqrt();
+                    let better = match best {
+                        None => true,
+                        Some((_, best_error, best_depth)) => {
+                            error < best_error - 0.5
+                                || ((error - best_error).abs() <= 0.5 && z < best_depth)
+                        }
+                    };
+                    if better {
+                        best = Some((index as u32, error, z));
+                    }
+                }
+                view_choices.push(best.map_or(0, |(index, _, _)| index));
+            }
+            choices.push(view_choices);
+        }
+        Ok(choices)
+    }
+
     /// Durumu `step` (`[δβ, (δ, δt, δψ)×K]`) ile günceller; dönüşler soldan.
     pub fn apply_step(&self, state: &MultiViewState, step: &DVector<f64>) -> MultiViewState {
         let s_count = self.cfg.n_shape;
@@ -636,13 +851,70 @@ impl<'a> MultiViewProblem<'a> {
         state: &MultiViewState,
         contours: &[Vec<u32>],
     ) -> Result<Vec<f64>, FitError> {
-        self.checked_evaluate(state, contours, false)
+        self.checked_evaluate(state, contours, EvalMode::Cost)
             .map(|evaluation| evaluation.residuals)
+    }
+
+    /// Terim bazında artık kareleri toplamı ve satır sayısı (kontur sabit).
+    ///
+    /// Satır sırası [`Self::residuals`] ile aynıdır; teşhis ve raporlama içindir.
+    pub fn residual_breakdown(
+        &self,
+        state: &MultiViewState,
+        contours: &[Vec<u32>],
+    ) -> Result<ResidualBreakdown, FitError> {
+        let residuals = self.residuals(state, contours)?;
+        let mut out = ResidualBreakdown::default();
+        let uv_on = self
+            .cfg
+            .dense
+            .as_ref()
+            .is_some_and(|config| config.uv_weight > 0.0);
+        let mut row = 0;
+        for (k, contour) in contours.iter().enumerate() {
+            let landmarks = 2 * self.emb.len();
+            out.landmark_sq += sq_sum(&residuals[row..row + landmarks]);
+            out.landmark_rows += landmarks;
+            row += landmarks;
+
+            out.silhouette_sq += sq_sum(&residuals[row..row + contour.len()]);
+            out.silhouette_rows += contour.len();
+            row += contour.len();
+
+            if let Some(dense) = &self.dense[k] {
+                for sample in &dense.samples {
+                    if uv_on {
+                        out.dense_uv_sq += sq_sum(&residuals[row..row + 2]);
+                        out.dense_uv_rows += 2;
+                        row += 2;
+                    }
+                    if sample.normal.is_some() {
+                        out.dense_normal_sq += sq_sum(&residuals[row..row + 3]);
+                        out.dense_normal_rows += 3;
+                        row += 3;
+                    }
+                }
+            }
+        }
+        let s_count = self.cfg.n_shape;
+        let e_count = self.cfg.n_expr;
+        let reg_rows = s_count
+            + self.views.len() * e_count
+            + self
+                .cfg
+                .expr_consistency
+                .filter(|_| self.views.len() > 1)
+                .map_or(0, |_| self.views.len() * e_count);
+        out.reg_sq = sq_sum(&residuals[row..row + reg_rows]);
+        out.reg_rows = reg_rows;
+        row += reg_rows;
+        debug_assert_eq!(row, residuals.len());
+        Ok(out)
     }
 
     /// Robust maliyet (kontur kümeleri sabit).
     pub fn cost(&self, state: &MultiViewState, contours: &[Vec<u32>]) -> Result<f64, FitError> {
-        self.checked_evaluate(state, contours, false)
+        self.checked_evaluate(state, contours, EvalMode::Cost)
             .map(|evaluation| evaluation.cost)
     }
 
@@ -654,7 +926,7 @@ impl<'a> MultiViewProblem<'a> {
         state: &MultiViewState,
         contours: &[Vec<u32>],
     ) -> Result<(Vec<f64>, DMatrix<f64>), FitError> {
-        let evaluation = self.checked_evaluate(state, contours, true)?;
+        let evaluation = self.checked_evaluate(state, contours, EvalMode::Jacobian)?;
         let jacobian = evaluation.jacobian.ok_or_else(|| FitError::Numerical {
             reason: "Jacobian üretilemedi".to_owned(),
         })?;
@@ -665,7 +937,18 @@ impl<'a> MultiViewProblem<'a> {
         &self,
         state: &MultiViewState,
         contours: &[Vec<u32>],
-        want_jacobian: bool,
+        mode: EvalMode,
+    ) -> Result<Evaluation, FitError> {
+        let dense = self.select_dense(state)?;
+        self.checked_evaluate_with(state, contours, &dense, mode)
+    }
+
+    fn checked_evaluate_with(
+        &self,
+        state: &MultiViewState,
+        contours: &[Vec<u32>],
+        dense: &[Vec<u32>],
+        mode: EvalMode,
     ) -> Result<Evaluation, FitError> {
         if state.shape.len() != self.cfg.n_shape
             || state.views.len() != self.views.len()
@@ -685,21 +968,27 @@ impl<'a> MultiViewProblem<'a> {
                 got: contours.len(),
             });
         }
-        self.evaluate(state, contours, want_jacobian)
+        if dense.len() != self.views.len() {
+            return Err(FitError::LengthMismatch {
+                name: "yoğun seçim",
+                expected: self.views.len(),
+                got: dense.len(),
+            });
+        }
+        self.evaluate(state, contours, dense, mode)
             .ok_or(FitError::PointsBehindCamera)
     }
 
-    /// Satır bloğunun Jacobian'ını yazar. `a`, bir görüntü satırının `∂r/∂p`
-    /// (kamera uzayı) katsayısıdır (satır başına 3 değer).
-    fn write_jacobian_rows(
+    /// Bir nokta satırının türev bileşenlerini doldurur. `coefficient`, satırın
+    /// kamera uzayına göre `∂r/∂p` katsayısıdır.
+    fn fill_point_terms(
         &self,
-        jacobian: &mut DMatrix<f64>,
-        row: usize,
-        col0: usize,
-        a: &[[f64; 3]],
+        terms: &mut RowTerms,
+        coefficient: &[f64; 3],
         pose: (&Vector3<f64>, &Matrix3<f64>),
         point: &PointRef,
     ) {
+        terms.clear();
         let s_count = self.cfg.n_shape;
         let e_count = self.cfg.n_expr;
         let s_model = self.model.shape_count();
@@ -708,46 +997,76 @@ impl<'a> MultiViewProblem<'a> {
         let exprdirs = self.model.exprdirs();
         let (rotated, rotation) = pose;
         let spin = -skew(rotated);
-        for (offset, coefficient) in a.iter().enumerate() {
-            let r = row + offset;
-            for j in 0..3 {
-                let mut value = 0.0;
-                for c in 0..3 {
-                    value += coefficient[c] * spin[(c, j)];
-                }
-                jacobian[(r, col0 + j)] = value;
-                jacobian[(r, col0 + 3 + j)] = coefficient[j];
+        for j in 0..3 {
+            let mut value = 0.0;
+            for c in 0..3 {
+                value += coefficient[c] * spin[(c, j)];
             }
-            let mut in_world = [0.0; 3];
-            for (c, slot) in in_world.iter_mut().enumerate() {
-                for (q, &coef) in coefficient.iter().enumerate() {
-                    *slot += coef * rotation[(q, c)];
-                }
+            terms.pose[j] = value;
+            terms.pose[3 + j] = coefficient[j];
+        }
+        let mut in_world = [0.0; 3];
+        for (c, slot) in in_world.iter_mut().enumerate() {
+            for (q, &coef) in coefficient.iter().enumerate() {
+                *slot += coef * rotation[(q, c)];
             }
-            for &(vertex, weight) in point.items() {
-                for (axis, &factor) in in_world.iter().enumerate() {
-                    let scaled = weight * factor;
-                    let shape_row = (vertex * 3 + axis) * s_model;
-                    for component in 0..s_count {
-                        jacobian[(r, component)] += scaled * shapedirs[shape_row + component];
-                    }
-                    let expr_row = (vertex * 3 + axis) * e_model;
-                    for component in 0..e_count {
-                        jacobian[(r, col0 + 6 + component)] +=
-                            scaled * exprdirs[expr_row + component];
-                    }
+        }
+        for &(vertex, weight) in point.items() {
+            for (axis, &factor) in in_world.iter().enumerate() {
+                let scaled = weight * factor;
+                let shape_row = (vertex * 3 + axis) * s_model;
+                for component in 0..s_count {
+                    terms.shape[component] += scaled * shapedirs[shape_row + component];
+                }
+                let expr_row = (vertex * 3 + axis) * e_model;
+                for component in 0..e_count {
+                    terms.expr[component] += scaled * exprdirs[expr_row + component];
                 }
             }
         }
     }
 
+    /// Bir satırı çözücü verisine yazar (normal denklemlerde tamponlar).
+    fn emit_row(
+        &self,
+        solver: &mut SolverData,
+        row: usize,
+        col0: usize,
+        terms: &RowTerms,
+        residual: f64,
+    ) {
+        match solver {
+            SolverData::None => {}
+            SolverData::Jacobian(jacobian) => {
+                for (index, &value) in terms.shape.iter().enumerate() {
+                    jacobian[(row, index)] = value;
+                }
+                for (index, &value) in terms.pose.iter().enumerate() {
+                    jacobian[(row, col0 + index)] = value;
+                }
+                for (index, &value) in terms.expr.iter().enumerate() {
+                    jacobian[(row, col0 + 6 + index)] = value;
+                }
+            }
+            SolverData::Normal { buffer, rhs, .. } => {
+                buffer.extend_from_slice(&terms.shape);
+                buffer.extend_from_slice(&terms.pose);
+                buffer.extend_from_slice(&terms.expr);
+                rhs.push(residual);
+            }
+        }
+    }
+
     /// Görüntü `k` için yoğun UV ve normal artıklarını (ve Jacobian'ını) yazar.
+    #[allow(clippy::too_many_arguments)]
     fn evaluate_dense(
         &self,
         k: usize,
         state: &MultiViewState,
+        choices: &[u32],
         residuals: &mut [f64],
-        jacobian: &mut Option<DMatrix<f64>>,
+        solver: &mut SolverData,
+        terms: &mut RowTerms,
         row: &mut usize,
         cost: &mut f64,
     ) -> Option<()> {
@@ -768,14 +1087,19 @@ impl<'a> MultiViewProblem<'a> {
         let shapedirs = self.model.shapedirs();
         let exprdirs = self.model.exprdirs();
 
-        for sample in &dense.samples {
+        for (sample_index, sample) in dense.samples.iter().enumerate() {
+            let chosen = choices[sample_index] as usize;
+            let candidate = sample
+                .candidates
+                .get(chosen)
+                .or_else(|| sample.candidates.first())?;
             let weighted = dense_cfg.uv_weight * sample.conf_sqrt;
             if uv_on {
                 let point = PointRef {
                     corners: [
-                        (sample.corners[0], sample.bary[0]),
-                        (sample.corners[1], sample.bary[1]),
-                        (sample.corners[2], sample.bary[2]),
+                        (candidate.corners[0], candidate.bary[0]),
+                        (candidate.corners[1], candidate.bary[1]),
+                        (candidate.corners[2], candidate.bary[2]),
                     ],
                     count: 3,
                 };
@@ -804,27 +1128,21 @@ impl<'a> MultiViewProblem<'a> {
                         Some(delta) if magnitude > delta => 2.0 * delta * magnitude - delta * delta,
                         _ => magnitude * magnitude,
                     };
-                if let Some(jacobian) = jacobian.as_mut() {
-                    let a = [
-                        [
-                            effective * fx / z,
-                            0.0,
-                            -effective * fx * camera[0] / (z * z),
-                        ],
-                        [
-                            0.0,
-                            effective * fy / z,
-                            -effective * fy * camera[1] / (z * z),
-                        ],
-                    ];
-                    self.write_jacobian_rows(
-                        jacobian,
-                        *row,
-                        col0,
-                        &a,
-                        (&rotated, &rotation),
-                        &point,
-                    );
+                let a = [
+                    [
+                        effective * fx / z,
+                        0.0,
+                        -effective * fx * camera[0] / (z * z),
+                    ],
+                    [
+                        0.0,
+                        effective * fy / z,
+                        -effective * fy * camera[1] / (z * z),
+                    ],
+                ];
+                for (offset, coefficient) in a.iter().enumerate() {
+                    self.fill_point_terms(terms, coefficient, (&rotated, &rotation), &point);
+                    self.emit_row(solver, *row + offset, col0, terms, residuals[*row + offset]);
                 }
                 *row += 2;
             }
@@ -832,8 +1150,8 @@ impl<'a> MultiViewProblem<'a> {
             let Some(target) = sample.normal else {
                 continue;
             };
-            let weighted = dense_cfg.normal_weight * sample.conf_sqrt;
-            let positions = sample.corners.map(|vertex| {
+            let base_weight = dense_cfg.normal_weight * sample.conf_sqrt;
+            let positions = candidate.corners.map(|vertex| {
                 Vector3::from(self.vertex_position(vertex, &state.shape, &vs.expression))
             });
             let this_row = *row;
@@ -846,43 +1164,45 @@ impl<'a> MultiViewProblem<'a> {
             };
             let camera_normal = rotation * normal;
             let difference = camera_normal - Vector3::from(target);
-            for axis in 0..3 {
-                residuals[this_row + axis] = weighted * difference[axis];
+            let weighted = base_weight;
+            // ∂(R n)/∂δ = −[R n]× (soldan R ← exp([δ]×)·R).
+            let spin = -skew(&camera_normal);
+            for r in 0..3 {
+                residuals[this_row + r] = weighted * difference[r];
             }
             *cost += weighted * weighted * difference.norm_squared();
-            if let Some(jacobian) = jacobian.as_mut() {
-                // ∂(R n)/∂δ = −[R n]× (soldan R ← exp([δ]×)·R).
-                let spin = -skew(&camera_normal);
-                for r in 0..3 {
-                    for j in 0..3 {
-                        jacobian[(this_row + r, col0 + j)] = weighted * spin[(r, j)];
-                    }
+            for r in 0..3 {
+                terms.clear();
+                for j in 0..3 {
+                    terms.pose[j] = weighted * spin[(r, j)];
                 }
-                for (corner, derivative) in sample.corners.iter().zip(&derivatives) {
+                for (corner, derivative) in candidate.corners.iter().zip(&derivatives) {
                     let block = weighted * (rotation * derivative);
-                    for r in 0..3 {
-                        for axis in 0..3 {
-                            let factor = block[(r, axis)];
-                            let shape_row = (corner * 3 + axis) * s_model;
-                            for component in 0..s_count {
-                                jacobian[(this_row + r, component)] +=
-                                    factor * shapedirs[shape_row + component];
-                            }
-                            let expr_row = (corner * 3 + axis) * e_model;
-                            for component in 0..e_count {
-                                jacobian[(this_row + r, col0 + 6 + component)] +=
-                                    factor * exprdirs[expr_row + component];
-                            }
+                    for axis in 0..3 {
+                        let factor = block[(r, axis)];
+                        let shape_row = (corner * 3 + axis) * s_model;
+                        for component in 0..s_count {
+                            terms.shape[component] += factor * shapedirs[shape_row + component];
+                        }
+                        let expr_row = (corner * 3 + axis) * e_model;
+                        for component in 0..e_count {
+                            terms.expr[component] += factor * exprdirs[expr_row + component];
                         }
                     }
                 }
+                self.emit_row(solver, this_row + r, col0, terms, residuals[this_row + r]);
             }
         }
         Some(())
     }
 
     /// Yoğun UV piksel RMS'i ve normal açı RMS'i (derece).
-    fn dense_metrics(&self, state: &MultiViewState, k: usize) -> (Option<f64>, Option<f64>) {
+    fn dense_metrics(
+        &self,
+        state: &MultiViewState,
+        k: usize,
+        choices: &[u32],
+    ) -> (Option<f64>, Option<f64>) {
         let (Some(dense), Some(dense_cfg)) = (&self.dense[k], &self.cfg.dense) else {
             return (None, None);
         };
@@ -893,13 +1213,20 @@ impl<'a> MultiViewProblem<'a> {
         let (fx, fy, cx, cy) = view.intrinsics;
         let (mut uv_sum, mut uv_count) = (0.0, 0_usize);
         let (mut n_sum, mut n_count) = (0.0, 0_usize);
-        for sample in &dense.samples {
+        for (sample_index, sample) in dense.samples.iter().enumerate() {
+            let candidate = sample
+                .candidates
+                .get(choices[sample_index] as usize)
+                .or_else(|| sample.candidates.first());
+            let Some(candidate) = candidate else {
+                continue;
+            };
             if dense_cfg.uv_weight > 0.0 {
                 let point = PointRef {
                     corners: [
-                        (sample.corners[0], sample.bary[0]),
-                        (sample.corners[1], sample.bary[1]),
-                        (sample.corners[2], sample.bary[2]),
+                        (candidate.corners[0], candidate.bary[0]),
+                        (candidate.corners[1], candidate.bary[1]),
+                        (candidate.corners[2], candidate.bary[2]),
                     ],
                     count: 3,
                 };
@@ -913,7 +1240,7 @@ impl<'a> MultiViewProblem<'a> {
                 }
             }
             if let Some(target) = sample.normal {
-                let positions = sample.corners.map(|vertex| {
+                let positions = candidate.corners.map(|vertex| {
                     Vector3::from(self.vertex_position(vertex, &state.shape, &vs.expression))
                 });
                 if let Some((normal, _)) = face_normal(&positions[0], &positions[1], &positions[2])
@@ -937,7 +1264,8 @@ impl<'a> MultiViewProblem<'a> {
         &self,
         state: &MultiViewState,
         contours: &[Vec<u32>],
-        want_jacobian: bool,
+        dense: &[Vec<u32>],
+        mode: EvalMode,
     ) -> Option<Evaluation> {
         let k_count = self.views.len();
         let s_count = self.cfg.n_shape;
@@ -954,9 +1282,21 @@ impl<'a> MultiViewProblem<'a> {
             + consistency.map_or(0, |_| k_count * e_count);
         let n_params = self.parameter_count();
         let mut residuals = vec![0.0; total];
-        let mut jacobian = want_jacobian.then(|| DMatrix::zeros(total, n_params));
+        let mut solver = match mode {
+            EvalMode::Cost => SolverData::None,
+            EvalMode::Jacobian => SolverData::Jacobian(DMatrix::zeros(total, n_params)),
+            EvalMode::Normal => SolverData::Normal {
+                normal: DMatrix::zeros(n_params, n_params),
+                gradient: DVector::zeros(n_params),
+                buffer: Vec::new(),
+                rhs: Vec::new(),
+                shape_count: s_count,
+            },
+        };
+        let mut terms = RowTerms::new(s_count, e_count);
         let mut cost = 0.0;
         let mut row = 0;
+        let active = !matches!(mode, EvalMode::Cost);
 
         for (k, view) in self.views.iter().enumerate() {
             let vs = &state.views[k];
@@ -1013,7 +1353,7 @@ impl<'a> MultiViewProblem<'a> {
                         Some(delta) if magnitude > delta => 2.0 * delta * magnitude - delta * delta,
                         _ => magnitude * magnitude,
                     };
-                if let Some(jacobian) = jacobian.as_mut() {
+                if active {
                     let a = [
                         [
                             effective * fx / z,
@@ -1026,14 +1366,21 @@ impl<'a> MultiViewProblem<'a> {
                             -effective * fy * camera[1] / (z * z),
                         ],
                     ];
-                    self.write_jacobian_rows(
-                        jacobian,
-                        row,
-                        col0,
-                        &a,
-                        (&rotated, &rotation),
-                        &point,
-                    );
+                    for (offset, coefficient) in a.iter().enumerate() {
+                        self.fill_point_terms(
+                            &mut terms,
+                            coefficient,
+                            (&rotated, &rotation),
+                            &point,
+                        );
+                        self.emit_row(
+                            &mut solver,
+                            row + offset,
+                            col0,
+                            &terms,
+                            residuals[row + offset],
+                        );
+                    }
                 }
                 row += 2;
             }
@@ -1061,27 +1408,32 @@ impl<'a> MultiViewProblem<'a> {
                 let w = self.cfg.silhouette_weight;
                 residuals[this_row] = w * distance;
                 cost += w * w * distance * distance;
-                if let Some(jacobian) = jacobian.as_mut() {
+                if active {
                     let a = [[
                         w * gradient[0] * fx / z,
                         w * gradient[1] * fy / z,
                         -w * (gradient[0] * fx * camera[0] + gradient[1] * fy * camera[1])
                             / (z * z),
                     ]];
-                    self.write_jacobian_rows(
-                        jacobian,
-                        this_row,
-                        col0,
-                        &a,
-                        (&rotated, &rotation),
-                        &point,
-                    );
+                    self.fill_point_terms(&mut terms, &a[0], (&rotated, &rotation), &point);
+                    self.emit_row(&mut solver, this_row, col0, &terms, residuals[this_row]);
                 }
             }
 
             if self.dense[k].is_some() {
-                self.evaluate_dense(k, state, &mut residuals, &mut jacobian, &mut row, &mut cost)?;
+                let choices = dense.get(k)?;
+                self.evaluate_dense(
+                    k,
+                    state,
+                    choices,
+                    &mut residuals,
+                    &mut solver,
+                    &mut terms,
+                    &mut row,
+                    &mut cost,
+                )?;
             }
+            solver.flush(col0);
         }
 
         let shape_sqrt = self.cfg.shape_reg.sqrt();
@@ -1089,11 +1441,16 @@ impl<'a> MultiViewProblem<'a> {
             let value = state.shape[component];
             residuals[row] = shape_sqrt * value;
             cost += self.cfg.shape_reg * value * value;
-            if let Some(jacobian) = jacobian.as_mut() {
-                jacobian[(row, component)] = shape_sqrt;
+            if active {
+                terms.clear();
+                terms.shape[component] = shape_sqrt;
+                // Poz/ifade sütunları sıfır; ilk görüntü bloğu (şekil sütunlarını
+                // ezmemesi için) başlangıç olarak verilir.
+                self.emit_row(&mut solver, row, s_count, &terms, residuals[row]);
             }
             row += 1;
         }
+        solver.flush(s_count);
         let expr_sqrt = self.cfg.expr_reg.sqrt();
         for (k, view_state) in state.views.iter().enumerate() {
             let col0 = s_count + k * (6 + e_count);
@@ -1101,11 +1458,14 @@ impl<'a> MultiViewProblem<'a> {
                 let value = view_state.expression[component];
                 residuals[row] = expr_sqrt * value;
                 cost += self.cfg.expr_reg * value * value;
-                if let Some(jacobian) = jacobian.as_mut() {
-                    jacobian[(row, col0 + 6 + component)] = expr_sqrt;
+                if active {
+                    terms.clear();
+                    terms.expr[component] = expr_sqrt;
+                    self.emit_row(&mut solver, row, col0, &terms, residuals[row]);
                 }
                 row += 1;
             }
+            solver.flush(col0);
         }
         if let Some(lambda) = consistency {
             let scale = lambda.sqrt();
@@ -1120,11 +1480,33 @@ impl<'a> MultiViewProblem<'a> {
                     let deviation = view_state.expression[component] - mean;
                     residuals[row] = scale * deviation;
                     cost += lambda * deviation * deviation;
-                    if let Some(jacobian) = jacobian.as_mut() {
-                        for j in 0..k_count {
-                            let col = s_count + j * (6 + e_count) + 6 + component;
-                            let indicator = if j == k { 1.0 } else { 0.0 };
-                            jacobian[(row, col)] = scale * (indicator - 1.0 / k_count as f64);
+                    if active {
+                        let entries: Vec<(usize, f64)> = (0..k_count)
+                            .map(|j| {
+                                let indicator = if j == k { 1.0 } else { 0.0 };
+                                (
+                                    s_count + j * (6 + e_count) + 6 + component,
+                                    scale * (indicator - 1.0 / k_count as f64),
+                                )
+                            })
+                            .collect();
+                        match &mut solver {
+                            SolverData::None => {}
+                            SolverData::Jacobian(jacobian) => {
+                                for &(col, value) in &entries {
+                                    jacobian[(row, col)] = value;
+                                }
+                            }
+                            SolverData::Normal {
+                                normal, gradient, ..
+                            } => {
+                                for &(col, value) in &entries {
+                                    gradient[col] += value * residuals[row];
+                                    for &(other, other_value) in &entries {
+                                        normal[(col, other)] += value * other_value;
+                                    }
+                                }
+                            }
                         }
                     }
                     row += 1;
@@ -1133,9 +1515,17 @@ impl<'a> MultiViewProblem<'a> {
         }
         debug_assert_eq!(row, total);
 
+        let (jacobian, normal) = match solver {
+            SolverData::None => (None, None),
+            SolverData::Jacobian(jacobian) => (Some(jacobian), None),
+            SolverData::Normal {
+                normal, gradient, ..
+            } => (None, Some((normal, gradient))),
+        };
         Some(Evaluation {
             residuals,
             jacobian,
+            normal,
             cost,
         })
     }
@@ -1302,10 +1692,35 @@ pub fn fit_multiview(
             expression: result.params.expression,
         });
     }
-    let state = MultiViewState {
+    let mut state = MultiViewState {
         shape,
         views: view_states,
     };
+    // Süreklilik: düz yüz normali yerel ve doğrusal olmayan bir terimdir;
+    // kaba başlangıçtan yanlış havzaya çeker. Önce normalsiz (yalnız
+    // landmark + silüet + UV) yakınsatılır, sonra normal terimi açılır.
+    if let Some(dense) = cfg.dense.as_ref().filter(|dense| dense.normal_weight > 0.0) {
+        let mut warm = cfg.clone();
+        warm.dense = Some(DenseConfig {
+            normal_weight: 0.0,
+            ..dense.clone()
+        });
+        warm.outer_iters = 2;
+        let warm_problem = MultiViewProblem::new(model, emb, views, &warm)?;
+        let warm_result = refine_with_problem(&warm_problem, &warm, state)?;
+        state = MultiViewState {
+            shape: warm_result.shape,
+            views: warm_result
+                .views
+                .into_iter()
+                .map(|view| ViewState {
+                    rotation: view.rotation,
+                    translation: view.translation,
+                    expression: view.expression,
+                })
+                .collect(),
+        };
+    }
     refine_with_problem(&problem, &cfg, state)
 }
 
@@ -1348,32 +1763,44 @@ fn refine_with_problem(
     let mut iterations = 0;
     let mut converged = false;
     let mut previous_contours: Option<Vec<Vec<u32>>> = None;
+    let mut previous_dense: Option<Vec<Vec<u32>>> = None;
     let mut contours = problem.select_contours(&state)?;
+    let mut dense = problem.select_dense(&state)?;
 
     for outer in 0..cfg.outer_iters {
         if outer > 0 {
             contours = problem.select_contours(&state)?;
-            if previous_contours.as_ref() == Some(&contours) && converged {
+            dense = problem.select_dense(&state)?;
+            if previous_contours.as_ref() == Some(&contours)
+                && previous_dense.as_ref() == Some(&dense)
+                && converged
+            {
                 break;
             }
         }
         previous_contours = Some(contours.clone());
+        previous_dense = Some(dense.clone());
 
-        let mut cost = problem.cost(&state, &contours)?;
+        let mut cost = problem
+            .checked_evaluate_with(&state, &contours, &dense, EvalMode::Cost)?
+            .cost;
         let mut mu = 1e-3;
+        let mut cached: Option<(DMatrix<f64>, DVector<f64>)> = None;
         converged = false;
         for _ in 0..cfg.max_iters {
             iterations += 1;
-            let evaluation = problem
-                .evaluate(&state, &contours, true)
-                .ok_or(FitError::PointsBehindCamera)?;
-            let (Some(jacobian), residuals) = (evaluation.jacobian, evaluation.residuals) else {
+            // Durum değişmediyse (reddedilen adım) normal denklemler yeniden
+            // kurulmaz; yalnız sönümleme `mu` değişir.
+            if cached.is_none() {
+                let evaluation =
+                    problem.checked_evaluate_with(&state, &contours, &dense, EvalMode::Normal)?;
+                cached = evaluation.normal;
+            }
+            let Some((normal, gradient)) = cached.as_ref() else {
                 break;
             };
-            let residuals = DVector::from_vec(residuals);
-            let normal = jacobian.transpose() * &jacobian;
-            let gradient = jacobian.transpose() * &residuals;
-            let mut damped = normal;
+            let gradient = gradient.clone();
+            let mut damped = normal.clone();
             for index in 0..parameter_count {
                 let diagonal = damped[(index, index)];
                 damped[(index, index)] = diagonal + mu * (diagonal + 1e-12);
@@ -1395,7 +1822,7 @@ fn refine_with_problem(
             }
             let candidate = problem.apply_step(&state, &step);
             let candidate_cost = problem
-                .evaluate(&candidate, &contours, false)
+                .checked_evaluate_with(&candidate, &contours, &dense, EvalMode::Cost)
                 .map_or(f64::INFINITY, |evaluation| evaluation.cost);
             if candidate_cost.is_finite() && candidate_cost <= cost {
                 let relative = if cost > 0.0 {
@@ -1404,6 +1831,7 @@ fn refine_with_problem(
                     0.0
                 };
                 state = candidate;
+                cached = None;
                 cost = candidate_cost;
                 if relative < cfg.tol || step.norm() < 1e-14 {
                     converged = true;
@@ -1420,6 +1848,7 @@ fn refine_with_problem(
     }
 
     let final_contours = problem.select_contours(&state)?;
+    let final_dense = problem.select_dense(&state)?;
     let views_out = state
         .views
         .iter()
@@ -1427,7 +1856,8 @@ fn refine_with_problem(
         .map(|(k, view)| {
             let (landmark_rms_px, silhouette_rms_px) =
                 problem.view_metrics(&state, &final_contours, k);
-            let (dense_uv_rms_px, dense_normal_rms_deg) = problem.dense_metrics(&state, k);
+            let (dense_uv_rms_px, dense_normal_rms_deg) =
+                problem.dense_metrics(&state, k, &final_dense[k]);
             ViewResult {
                 rotation: view.rotation,
                 translation: view.translation,
