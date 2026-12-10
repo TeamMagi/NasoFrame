@@ -16,6 +16,7 @@ pub(crate) mod lbs;
 pub(crate) mod model;
 pub(crate) mod nfm;
 pub(crate) mod params;
+pub mod rig;
 pub mod synthetic;
 pub mod topology;
 
