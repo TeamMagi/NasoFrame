@@ -395,23 +395,12 @@ fn fusion_suppresses_depth_noise() {
 
 // ---------------------------------------------------------------- uçtan uca
 
-fn vertex_normals_outward_sign(mesh: &TriMesh) -> f64 {
-    let ok = outward_fraction(mesh, [0.0; 3]);
-    if ok > 0.5 { 1.0 } else { -1.0 }
-}
-
 #[test]
 fn end_to_end_registration_beats_template_fit() {
     let t0 = Instant::now();
     let base = tiny_model(42).template_mesh();
     let all = vec![true; base.face_count()];
-    let mut template = subdivide_region(&base, &all, 1, false).unwrap().mesh;
-    // Şablonu dışa bakar yap (tiny_model sargı yönü içe ise).
-    if vertex_normals_outward_sign(&template) < 0.0 {
-        for f in &mut template.faces {
-            f.swap(1, 2);
-        }
-    }
+    let template = subdivide_region(&base, &all, 1, false).unwrap().mesh;
     assert!(outward_fraction(&template, [0.0; 3]) > 0.99);
 
     // "Gerçek kafa": şablon + şekil uzayı dışında düzgün detay (burun 4 mm + 2 mm dalga).

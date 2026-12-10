@@ -103,17 +103,7 @@ impl LandmarkEmbedding {
                 let length =
                     (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
                 let centroid_z = (p0[2] + p1[2] + p2[2]) / 3.0;
-                // Sarım yönünden bağımsız olsun diye normal dışa doğru çevrilir
-                // (şablon başlangıç noktasına göre yıldız biçimli kabul edilir).
-                let centroid = [
-                    (p0[0] + p1[0] + p2[0]) / 3.0,
-                    (p0[1] + p1[1] + p2[1]) / 3.0,
-                    centroid_z,
-                ];
-                let outward =
-                    normal[0] * centroid[0] + normal[1] * centroid[1] + normal[2] * centroid[2];
-                let sign = if outward < 0.0 { -1.0 } else { 1.0 };
-                centroid_z > 0.0 && length > 0.0 && sign * normal[2] / length > FRONT_NORMAL_MIN
+                centroid_z > 0.0 && length > 0.0 && normal[2] / length > FRONT_NORMAL_MIN
             })
             .map(|(index, _)| index as u32)
             .collect();

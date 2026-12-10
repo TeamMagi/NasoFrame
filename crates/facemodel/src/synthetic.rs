@@ -79,7 +79,7 @@ fn ring_vertex(ring: usize, segment: usize) -> u32 {
     (1 + (ring - 1) * SEGMENTS + segment % SEGMENTS) as u32
 }
 
-/// Elipsoid üzerinde UV küre benzeri kapalı yüzey üretir.
+/// Elipsoid üzerinde UV küre benzeri kapalı yüzey üretir. Yüzler dışa bakar (sağ el kuralı, işaretli hacim > 0).
 fn sphere() -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
     let mut vertices = Vec::with_capacity(1 + (RINGS - 1) * SEGMENTS + 1);
     vertices.push([0.0, RADII[1], 0.0]);
@@ -103,7 +103,7 @@ fn sphere() -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
 
     let mut faces = Vec::with_capacity(2 * SEGMENTS + (RINGS - 2) * 2 * SEGMENTS);
     for segment in 0..SEGMENTS {
-        faces.push([0, ring_vertex(1, segment), ring_vertex(1, segment + 1)]);
+        faces.push([0, ring_vertex(1, segment + 1), ring_vertex(1, segment)]);
     }
     for ring in 1..RINGS - 1 {
         for segment in 0..SEGMENTS {
@@ -111,15 +111,15 @@ fn sphere() -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
             let a_next = ring_vertex(ring, segment + 1);
             let b = ring_vertex(ring + 1, segment);
             let b_next = ring_vertex(ring + 1, segment + 1);
-            faces.push([a, b, b_next]);
-            faces.push([a, b_next, a_next]);
+            faces.push([a, b_next, b]);
+            faces.push([a, a_next, b_next]);
         }
     }
     for segment in 0..SEGMENTS {
         faces.push([
             south,
-            ring_vertex(RINGS - 1, segment + 1),
             ring_vertex(RINGS - 1, segment),
+            ring_vertex(RINGS - 1, segment + 1),
         ]);
     }
 

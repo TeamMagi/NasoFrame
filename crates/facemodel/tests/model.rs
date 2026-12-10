@@ -464,3 +464,33 @@ fn parameter_lengths_are_checked() {
     params.shape = vec![0.1; model.shape_count() / 2];
     assert!(model.evaluate(&params).is_ok());
 }
+
+#[test]
+fn template_winds_outward() {
+    let mesh = tiny().template_mesh();
+    let signed_volume: f64 = mesh
+        .faces
+        .iter()
+        .map(|f| {
+            let [a, b, c] = f.map(|i| mesh.positions[i as usize]);
+            (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                / 6.0
+        })
+        .sum();
+    assert!(signed_volume > 0.0, "işaretli hacim {signed_volume}");
+
+    let n = mesh.positions.len() as f64;
+    let centroid = mesh.positions.iter().fold([0.0; 3], |acc, p| {
+        [acc[0] + p[0] / n, acc[1] + p[1] / n, acc[2] + p[2] / n]
+    });
+    let normals = mesh.compute_vertex_normals();
+    let outward = mesh
+        .positions
+        .iter()
+        .zip(&normals)
+        .filter(|(p, nrm)| (0..3).map(|k| (p[k] - centroid[k]) * nrm[k]).sum::<f64>() > 0.0)
+        .count();
+    let fraction = outward as f64 / n;
+    assert!(fraction >= 0.95, "dışa bakan normal oranı {fraction}");
+}

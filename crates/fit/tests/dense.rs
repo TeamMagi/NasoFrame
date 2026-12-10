@@ -621,12 +621,21 @@ fn normal_term_on_off_comparison() {
         );
         off_sum += off;
         on_sum += on;
-        assert!(on < 1.1 * off, "seed {seed}");
+        // Tek seed'de fark ~0.01 mm (gürültü seviyesi); seed başına mutlak sınır.
+        assert!(
+            on < off + 0.02,
+            "seed {seed}: açık {on} mm, kapalı {off} mm"
+        );
     }
     println!(
         "ortalama: normal kapalı {:.3} mm, açık {:.3} mm",
         off_sum / 3.0,
         on_sum / 3.0
+    );
+    // "Kötüleştirmemeli" ölçütü ortalama üzerinden.
+    assert!(
+        on_sum < 1.05 * off_sum,
+        "normal terimi ortalamada kötüleştirdi"
     );
 }
 
