@@ -121,4 +121,31 @@ pub enum RefineError {
     /// Mesh geçersiz.
     #[error("mesh hatası: {0}")]
     Mesh(#[from] naso_mesh::MeshError),
+
+    /// Görüntü uzunluğu kamera boyutuyla uyuşmuyor.
+    #[error("görüntü {view}: piksel sayısı {got}, beklenen {expected}")]
+    ImageSize {
+        /// Hatalı karenin sırası.
+        view: usize,
+        /// Beklenen uzunluk (`width·height`).
+        expected: usize,
+        /// Bulunan uzunluk.
+        got: usize,
+    },
+
+    /// Referans kare indeksi aralık dışı.
+    #[error("referans indeksi {reference} aralık dışı ({frames} kare)")]
+    ReferenceIndex {
+        /// İstenen referans indeksi.
+        reference: usize,
+        /// Kare sayısı.
+        frames: usize,
+    },
+
+    /// Referans için 5°–30° aralığında komşu kare yok.
+    #[error("kare {reference}: 5°–30° aralığında komşu kare yok")]
+    NoNeighbors {
+        /// Komşusuz referans karenin sırası.
+        reference: usize,
+    },
 }

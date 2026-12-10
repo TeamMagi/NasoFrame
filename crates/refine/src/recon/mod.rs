@@ -8,9 +8,16 @@
 pub mod clean;
 pub mod mc;
 pub mod pipeline;
+pub mod stereo;
 pub mod tsdf;
 
 pub use clean::{crop_to_box, laplacian_smooth, largest_component};
 pub use mc::extract_mesh;
-pub use pipeline::{ReconConfig, ReconFrame, ReconResult, reconstruct_and_register};
+pub use pipeline::{
+    ReconConfig, ReconFrame, ReconResult, reconstruct_and_register, reconstruct_from_images,
+};
+pub use stereo::{
+    CpuPlaneSweep, DepthEstimator, DepthMap, StereoConfig, StereoFrame, consistency_filter,
+    estimate_all, select_neighbors,
+};
 pub use tsdf::TsdfVolume;

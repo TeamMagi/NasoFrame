@@ -7,6 +7,7 @@ use naso_render::Camera;
 use crate::error::RefineError;
 use crate::recon::clean::{laplacian_smooth, largest_component};
 use crate::recon::mc::extract_mesh;
+use crate::recon::stereo::{CpuPlaneSweep, DepthMap, StereoConfig, StereoFrame, estimate_all};
 use crate::recon::tsdf::TsdfVolume;
 
 /// Bir kare: kamera (model çerçevesinde), derinlik ve isteğe bağlı güven.
@@ -123,4 +124,30 @@ pub fn reconstruct_and_register(
         nicp_rms_m: res.residual_rms,
         nicp_inlier_ratio: res.inlier_ratio,
     })
+}
+
+/// Görüntülerden başlayan boru hattı: plane-sweep stereo ([`CpuPlaneSweep`],
+/// tutarlılık süzgeciyle) → [`reconstruct_and_register`].
+///
+/// `template_fit` hem derinlik öncülü hem de kayıt şablonudur. Güven haritaları
+/// füzyon ağırlığı olarak kullanılır. Kare başı derinlik haritaları da döner.
+pub fn reconstruct_from_images(
+    template_fit: &TriMesh,
+    landmarks: &[NicpLandmark],
+    frames: &[StereoFrame],
+    stereo: &StereoConfig,
+    cfg: &ReconConfig,
+) -> Result<(ReconResult, Vec<DepthMap>), RefineError> {
+    let maps = estimate_all(&CpuPlaneSweep, frames, template_fit, stereo)?;
+    let recon: Vec<ReconFrame> = frames
+        .iter()
+        .zip(&maps)
+        .map(|(f, m)| ReconFrame {
+            camera: f.camera.clone(),
+            depth: &m.depth,
+            confidence: Some(&m.confidence),
+        })
+        .collect();
+    let res = reconstruct_and_register(template_fit, landmarks, &recon, cfg)?;
+    Ok((res, maps))
 }
