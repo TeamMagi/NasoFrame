@@ -23,7 +23,7 @@ Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.
 | SER-12 | Saç hacmi | tamam | `refine::hair` | silüet rms −%64, yüz yer değiştirmesi 0 |
 | SER-13 | NICP tarama kaydı | çekirdek tamam | `mesh::registration` | farklı topoloji: 4.85 → 0.038 mm |
 | SER-14 | Bazal foto hizalama | tamam | `fit::baseline` | %25 aykırı: fx hatası %1.15; gerekçeli atlama |
-| SER-15 | Videodan rekonstrüksiyon | ADR + P1 çekirdeği (TSDF + MC + NICP) tamam; fotometrik stereo (wgpu) yapılacak | ADR 0004, `refine::recon` | füzyon+kayıt: 0.881 → 0.236 mm |
+| SER-15 | Videodan rekonstrüksiyon | ADR + P1: CPU plane-sweep stereo + TSDF + MC + NICP tamam; wgpu hızlandırma, kare seçimi, gerçek video yapılacak | ADR 0004, `refine::recon` | stereo medyan 0.21 mm; görüntüden kayda 0.698 → 0.321 mm |
 | SER-16 | Burun yoğunlaştırma + rig | tamam | `mesh::subdivide`, `facemodel::densify` | landmark konumu korunur (1e-12) |
 | SER-17 | Derinlik tabanlı detay (ops.) | tamam (geometri kısmı) | `refine::depth` | derinlik rms −%93 |
 
@@ -36,7 +36,10 @@ Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.
 5. **Sentetik model:** dışa sargılı hale getirildi (2026-12-10, FLAME ile tutarlı). Kaba olduğu için ölçümler (özellikle rig ve burun) gerçek modelde yeniden ayarlanmalı.
 6. **Entegrasyon:** `worker` (Samet) Stage arayüzüne bağlama; `perceive` (M1, Görkem) çıktısının `fit::DensePrior`'a verilmesi; UV sözleşmesi M1 ile ortak (silindirik dikiş v0).
 7. **NICP hızı:** çözüldü — 5k şablon → 40k hedef release 1.2 s (`cargo run --release -p naso-mesh --example nicp_bench`).
-8. **Ortam:** bu makinede bozuk MinGW `dlltool` (bkz. `CLAUDE.md`).
+8. **Sentetik model ölçeği:** göz merkezleri arası ~117 mm (insan ~63 mm); IPD önseli sentetikte yanlış ölçek verir. Gerçek FLAME'de doğrulanacak.
+9. **API boşluğu:** `DensifiedModel` için dikiş bölünmüş (UV'li) mesh yardımcısı yok; `crates/refine/examples/geometry_pipeline.rs` içinde yerel çözüm var, `facemodel::densify`'a taşınmalı.
+10. **Entegrasyon örneği:** `cargo run --release -p naso-refine --example geometry_pipeline -- <çıkış>` → GLB + rig + ölçümler + rapor (worker için referans).
+11. **Ortam:** bu makinede bozuk MinGW `dlltool` (bkz. `CLAUDE.md`).
 
 ## Kalite kapısı
 
