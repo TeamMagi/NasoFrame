@@ -35,7 +35,7 @@ Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.
 4. **Silüet terimi yanlılığı:** gürültüsüz durumda ~0.1 mm. İşaretli DT denendi, yanlılığı azaltmadı (olası neden: rasterizasyonun dışbükey kontur uçlarını kırpması); seçenek olarak duruyor, varsayılan işaretsiz. Alt-piksel kontur modeli ileride.
 5. **Sentetik model:** dışa sargılı hale getirildi (2026-12-10, FLAME ile tutarlı). Kaba olduğu için ölçümler (özellikle rig ve burun) gerçek modelde yeniden ayarlanmalı.
 6. **Entegrasyon:** `worker` (Samet) Stage arayüzüne bağlama; `perceive` (M1, Görkem) çıktısının `fit::DensePrior`'a verilmesi; UV sözleşmesi M1 ile ortak (silindirik dikiş v0).
-7. **NICP hızı:** debug'da 3.5k köşe ~2 dk; release optimizasyonu sürüyor (hedef 5k şablon / 40k hedef < 5 s).
+7. **NICP hızı:** çözüldü — 5k şablon → 40k hedef release 1.2 s (`cargo run --release -p naso-mesh --example nicp_bench`).
 8. **Ortam:** bu makinede bozuk MinGW `dlltool` (bkz. `CLAUDE.md`).
 
 ## Kalite kapısı
