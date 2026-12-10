@@ -575,6 +575,14 @@ version = "0.1.0"
 [[package]]
 name = "naso-refine"
 version = "0.1.0"
+dependencies = [
+ "nalgebra",
+ "naso-facemodel",
+ "naso-fit",
+ "naso-mesh",
+ "naso-render",
+ "thiserror",
+]
 
 [[package]]
 name = "naso-render"
