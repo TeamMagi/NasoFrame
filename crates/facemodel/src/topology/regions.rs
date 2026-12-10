@@ -300,14 +300,34 @@ impl RegionSpec {
         regions.insert("left_eye".to_owned(), eye(anatomy.eye_center_left));
         regions.insert("right_eye".to_owned(), eye(anatomy.eye_center_right));
 
-        // Saçlı deri: alnın üst kısmından yukarısı.
+        // Saçlı deri: alın saç çizgisinden kafa tepesi, arka kafa ve şakaklar
+        // üzerinden ense hizasına inen bölge; boyun ve omuzların üstünde biter.
+        //
+        // Saç çizgisi düzlemi: alın tarafında glabella'nın ~0.55 ölçek yukarısından
+        // (yaklaşık 45–60 mm) geçer, arkada z azaldıkça y eşiği düşer (ense).
+        // Elipsoit saçlı deri hacmini sarar; boyun, omuz ve yüz yüzeyini dışarıda
+        // bırakır. Böylece `face ∩ scalp = ∅` olur (yüz bölgesi `z` eşiğinin önünde).
+        // Modelde ayrı kulak bölgesi/landmark olmadığından "kulak üstü" sınırı
+        // saç çizgisi düzleminin şakak hizasıyla yaklaşıklanır.
+        let hairline_slope = 0.85;
+        let hairline_y = anatomy.glabella[1] + 0.55 * scale;
+        let hairline_z = nasion[2] - 0.18 * scale;
+        let skull_top = anatomy.head_top_y + 0.03 * scale;
+        let skull_bottom = anatomy.menton[1] + 0.5 * scale;
         regions.insert(
             "scalp".to_owned(),
             RegionRule {
-                ellipsoids: Vec::new(),
+                ellipsoids: vec![ellipsoid(
+                    [0.0, 0.5 * (skull_top + skull_bottom), -0.45 * scale],
+                    [
+                        0.58 * anatomy.head_width,
+                        0.5 * (skull_top - skull_bottom).max(0.1 * scale),
+                        1.25 * scale,
+                    ],
+                )],
                 halfspace: Some(HalfSpace {
-                    normal: [0.0, 1.0, 0.0],
-                    offset: nasion[1] + 0.55 * scale,
+                    normal: [0.0, hairline_slope, -1.0],
+                    offset: hairline_slope * hairline_y - hairline_z,
                 }),
             },
         );

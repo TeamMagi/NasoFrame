@@ -4,7 +4,7 @@ Bu dizin, şablon yüz modelinin topolojisini (eksenler, bölgeler, UV bölmesi,
 
 ## Durum
 
-Gerçek FLAME 2023 Open dosyası henüz repoda yok. `synthetic_tiny42.topology.json`, `tiny_model(42)` için üretilmiş örnek fikstürdür. Gerçek model eklenince aynı araçlarla (`regions_from_geometry`, `cylindrical_uv_split`, `TopologyFile::build`) gerçek dosya üretilir; bölgeler elle düzeltilir.
+Gerçek FLAME 2023 Open **model dosyası** (`models/flame/flame2023_open.nfm`) repoda yok (Git dışı). Bu dizindeki `flame2023_open.topology.json`, o modelden üretilmiş gerçek sözleşmedir; `synthetic_tiny42.topology.json` ise `tiny_model(42)` için üretilmiş örnek fikstürdür.
 
 Fikstürü yeniden üretmek için:
 
@@ -13,6 +13,21 @@ cargo run -p naso-facemodel --example write_topology -- docs/contracts/topology/
 ```
 
 `tests/topology.rs` fikstürün bu çıktıyla birebir aynı olduğunu doğrular (determinizm).
+
+## Gerçek model: FLAME 2023 Open
+
+`flame2023_open.topology.json`, FLAME 2023 Open şablonundan (5023 köşe, 9976 yüz) `regions_from_geometry`, `cylindrical_uv_split` ve `TopologyFile::build` ile üretilmiştir. `scalp` bölgesi alın saç çizgisinden kafa tepesi, arka kafa ve şakaklar üzerinden ense hizasına iner; yüz, göz ve boyunla örtüşmez.
+
+- **Lisans:** CC-BY-4.0. Atıf: Li, Bolkart, Black, Li, Romero, "Learning a model of facial shape and expression from 4D scans", SIGGRAPH Asia 2017; <https://flame.is.tue.mpg.de>.
+- **Yeniden üretim:**
+
+  ```
+  cargo run --release -p naso-facemodel --example flame_report -- models/flame/flame2023_open.nfm --out <dizin>
+  ```
+
+  Ardından `<dizin>/topology.json` bu dizine `flame2023_open.topology.json` olarak kopyalanır.
+- **Doğrulama:** `model.template_hash` (`632527ca26eb64ae`) modelin şablonunu doğrular; model değişirse dosya geçersizdir ve yeniden üretilmelidir. Model dosyasının kendisi repoda yoktur.
+- `tests/flame_contracts.rs` dosyayı her zaman okur; model varsa `validate_against` ve aynı içeriğin yeniden üretildiğini (determinizm) denetler.
 
 ## Eksen kuralı
 

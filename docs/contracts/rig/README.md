@@ -4,7 +4,7 @@ Bu dizin, burun araçlarının (kontrol köşeleri, ağırlıklar, pivotlar, eks
 
 ## Durum
 
-Gerçek FLAME 2023 Open dosyası henüz repoda yok. `synthetic_tiny42.rig.json`, `tiny_model(42)` ve `synthetic_tiny42.topology.json` için üretilmiş örnek fikstürdür. **Gerçek model eklenince rig yeniden üretilir** (ölçüm noktaları ve ağırlıklar gerçek şablona göre seçilir/elle düzeltilir, `template_hash` değişir); sentetik dosya gerçek model için geçerli değildir.
+Gerçek FLAME 2023 Open **model dosyası** (`models/flame/flame2023_open.nfm`) repoda yok (Git dışı). Bu dizindeki `flame2023_open.rig.json`, o modelden üretilmiş gerçek sözleşmedir; `synthetic_tiny42.rig.json` ise `tiny_model(42)` ve `synthetic_tiny42.topology.json` için üretilmiş örnek fikstürdür. Sentetik dosya gerçek model için geçerli değildir.
 
 Fikstürü yeniden üretmek için:
 
@@ -13,6 +13,21 @@ cargo run -p naso-facemodel --example write_rig -- docs/contracts/rig/synthetic_
 ```
 
 `tests/rig.rs` fikstürün bu çıktıyla birebir aynı olduğunu doğrular (determinizm).
+
+## Gerçek model: FLAME 2023 Open
+
+`flame2023_open.rig.json`, FLAME 2023 Open şablonundan (5023 köşe, 9976 yüz) `Rig::build_from_anatomy` ile üretilmiştir; ölçüm noktaları ve araç ağırlıkları gerçek şablona göre seçilir.
+
+- **Lisans:** CC-BY-4.0. Atıf: Li, Bolkart, Black, Li, Romero, "Learning a model of facial shape and expression from 4D scans", SIGGRAPH Asia 2017; <https://flame.is.tue.mpg.de>.
+- **Yeniden üretim:**
+
+  ```
+  cargo run --release -p naso-facemodel --example flame_report -- models/flame/flame2023_open.nfm --out <dizin>
+  ```
+
+  Ardından `<dizin>/rig.json` bu dizine `flame2023_open.rig.json` olarak kopyalanır. Rig, aynı çalıştırmada üretilen `flame2023_open.topology.json` ile eşleşir.
+- **Doğrulama:** `template_hash` (`632527ca26eb64ae`) modelin şablonunu doğrular; model değişirse dosya geçersizdir ve yeniden üretilmelidir. Model dosyasının kendisi repoda yoktur.
+- `tests/flame_contracts.rs` dosyayı her zaman okur; model varsa `validate_against` ve aynı içeriğin yeniden üretildiğini (determinizm) denetler.
 
 ## Birimler ve eksen kuralı
 
