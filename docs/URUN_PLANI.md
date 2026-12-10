@@ -471,7 +471,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 
 | Durum | Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
 |---|---|---|---|---|---|
-| ⬜ | SAM-1 | Monorepo iskeleti + CI (fmt, clippy, test, `cargo-deny`, web build) | PR'da CI yeşil | 1 | — |
+| ✅ | SAM-1 | Monorepo iskeleti + CI (fmt, clippy, test, `cargo-deny`, web build) | PR'da CI yeşil | 1 | — |
 | ⬜ | SAM-2 | `contracts` crate + TS tip üretimi | Tipler web'de kullanılabilir | 2 | ORT-2 |
 | ⬜ | SAM-3 | Yerel API iskeleti: health, iş oluştur/durum/canlı ilerleme; **sahte pipeline fikstür GLB döndürür**; OpenAPI | Uçtan uca sahte iş | 3 | SAM-2 |
 | ⬜ | SAM-4 | `store`: SQLite (şifreli) + migration, iş kalıcılığı; anahtar OS anahtar deposunda | Yeniden başlatmada iş kaybolmaz | 4 | SAM-3 |
