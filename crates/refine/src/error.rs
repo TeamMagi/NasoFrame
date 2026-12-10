@@ -60,6 +60,48 @@ pub enum RefineError {
     #[error("geçersiz yapılandırma: {0}")]
     InvalidConfig(&'static str),
 
+    /// Derinlik haritasının uzunluğu kamera boyutuyla uyuşmuyor.
+    #[error("görüntü {view}: derinlik haritası uzunluğu {got}, beklenen {expected}")]
+    DepthMapSize {
+        /// Hatalı görüntünün sırası.
+        view: usize,
+        /// Beklenen uzunluk (`width·height`).
+        expected: usize,
+        /// Bulunan uzunluk.
+        got: usize,
+    },
+
+    /// Güven haritasının uzunluğu kamera boyutuyla uyuşmuyor.
+    #[error("görüntü {view}: güven haritası uzunluğu {got}, beklenen {expected}")]
+    ConfidenceMapSize {
+        /// Hatalı görüntünün sırası.
+        view: usize,
+        /// Beklenen uzunluk (`width·height`).
+        expected: usize,
+        /// Bulunan uzunluk.
+        got: usize,
+    },
+
+    /// İstenen bölge yok veya serbest köşe kümesi boş.
+    #[error("bölge yok veya serbest köşe kalmadı: {0}")]
+    EmptyRegion(String),
+
+    /// Derinlik hizalaması için yeterli güvenilir ortak piksel yok.
+    #[error("yetersiz ortak derinlik pikseli: {got} (en az {needed} gerekli)")]
+    InsufficientDepthPixels {
+        /// Bulunan güvenilir ortak piksel sayısı.
+        got: usize,
+        /// Gereken en az sayı.
+        needed: usize,
+    },
+
+    /// Hizalanan ölçek `a` pozitif değil (ağ çıktısı mesh derinliğiyle ters ilişkili).
+    #[error("derinlik hizalama ölçeği pozitif değil: a = {a}")]
+    InvalidDepthScale {
+        /// Bulunan ölçek.
+        a: f64,
+    },
+
     /// Çözücü ilerleyemedi (normal denklemler çözülemedi).
     #[error("doğrusal çözüm başarısız")]
     SolveFailed,
