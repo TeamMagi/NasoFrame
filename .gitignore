@@ -21,6 +21,7 @@ mlruns/
 /models/**/
 !/models/README.md
 /data/
+/ml/data/
 
 # Gizli bilgiler
 .env
