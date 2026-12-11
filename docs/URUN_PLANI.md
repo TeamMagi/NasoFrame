@@ -352,6 +352,8 @@ Kendi modellerimiz hazır olana kadar ürün, ticari kullanıma açık bileşenl
 - **Müşteri verisi bize gelmez** (yerel model) ve eğitimde kullanılmaz; ileride ancak ayrı ve açık bir rıza/sözleşmeyle. Destek sırasında da hasta verisi istenmez.
 - **Kod asistanları ve dış servisler:** gerçek yüz verisi hiçbir dış LLM'e, kodlama asistanına veya SaaS deney takip aracına gönderilmez.
 
+[GOR-2 gönüllü pilotu](gonullu/README.md) aydınlatma ve rıza taslaklarını, envanteri ve tarama hizmeti kabul akışını içerir.
+
 ---
 
 ## 8. Ürün özellikleri
