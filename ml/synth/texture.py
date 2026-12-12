@@ -15,6 +15,15 @@ class ProceduralTexture:
     roughness: np.ndarray  # (H, W), float32 in [0.25, 0.85]
 
 
+@dataclass(frozen=True)
+class HairTexture:
+    """Directional linear RGB hair texture with per-texel coverage alpha."""
+
+    albedo_linear: np.ndarray  # (H, W, 3), float32 in [0, 1]
+    alpha: np.ndarray  # (H, W), float32 in [0, 1]
+    roughness: np.ndarray  # (H, W), float32 in [0.2, 0.9]
+
+
 _PARAM_RANGES = {
     "melanin": (0.0, 1.0),
     "hemoglobin": (0.0, 1.0),
@@ -185,3 +194,165 @@ def sample_texture_bilinear(
         return np.asarray(top * (1.0 - wy_expanded) + bottom * wy_expanded, dtype=np.float32)
 
     return interpolate(albedo_map, True), interpolate(roughness_map, False)
+
+
+def _positive_tex_size(tex_size: int) -> int:
+    if isinstance(tex_size, bool) or not isinstance(tex_size, (int, np.integer)) or tex_size < 1:
+        raise ValueError("tex_size must be a positive integer")
+    return int(tex_size)
+
+
+def _brow_value(params: dict[str, float], name: str, default: float) -> float:
+    value = float(params.get(name, default))
+    if not np.isfinite(value):
+        raise ValueError(f"{name} must be finite")
+    return value
+
+
+def generate_eyebrow_uv_mask(
+    tex_size: int,
+    brow_params: dict[str, float],
+    eye_uv_centers: tuple | None = None,
+) -> np.ndarray:
+    """Create a boolean UV mask for two curved brows and their broken strands.
+
+    UV ``v`` increases down the image, so each arch rises (toward smaller v)
+    at its center. ``density`` controls the coverage of the strand-like breaks;
+    a value of zero always returns an empty mask.
+    """
+    size = _positive_tex_size(tex_size)
+    if not isinstance(brow_params, dict):
+        raise TypeError("brow_params must be a dict")
+    density = _brow_value(brow_params, "density", 0.8)
+    thickness = _brow_value(brow_params, "thickness", 0.025)
+    arch = _brow_value(brow_params, "arch", 0.025)
+    if density < 0.0 or thickness < 0.0:
+        raise ValueError("density and thickness must be non-negative")
+    result = np.zeros((size, size), dtype=bool)
+    if density == 0.0 or thickness == 0.0:
+        return result
+
+    if eye_uv_centers is None:
+        centers = ((0.37, 0.39), (0.63, 0.39))
+    else:
+        centers = np.asarray(eye_uv_centers, dtype=np.float32)
+        if centers.shape != (2, 2) or not np.isfinite(centers).all():
+            raise ValueError("eye_uv_centers must contain two finite (u, v) centers")
+
+    u = (np.arange(size, dtype=np.float32) + 0.5) / np.float32(size)
+    v = (np.arange(size, dtype=np.float32) + 0.5) / np.float32(size)
+    uu, vv = np.meshgrid(u, v)
+    base = np.zeros((size, size), dtype=bool)
+    half_width = 0.085
+    for eye_u, eye_v in centers:
+        x = (uu - eye_u) / half_width
+        within = np.abs(x) <= 1.0
+        # Gentle quadratic arch, lifted above the eye's center.
+        curve = eye_v - 0.055 - arch * (1.0 - np.square(np.clip(x, -1.0, 1.0)))
+        base |= within & (np.abs(vv - curve) <= thickness * 0.5)
+
+    # Deterministic fine streaks break the solid band into hair-like marks.
+    strand_phase = (
+        np.sin(uu * np.float32(size * 2.17) + np.sin(vv * np.float32(size * 0.31)) * 2.0)
+        + 0.35 * np.sin(vv * np.float32(size * 1.73) + uu * np.float32(size * 0.43))
+    )
+    coverage = np.clip(density, 0.0, 1.0)
+    cutoff = np.float32(1.0 - 2.0 * coverage)
+    return base & (strand_phase >= cutoff)
+
+
+def apply_brows(
+    tex: ProceduralTexture,
+    brow_mask: np.ndarray,
+    rng: np.random.Generator,
+    brow_params: dict[str, float],
+) -> ProceduralTexture:
+    """Blend dark brow pigment and slightly higher roughness inside a mask."""
+    if not isinstance(brow_params, dict):
+        raise TypeError("brow_params must be a dict")
+    albedo = np.asarray(tex.albedo_linear)
+    roughness = np.asarray(tex.roughness)
+    mask = np.asarray(brow_mask)
+    if albedo.ndim != 3 or albedo.shape[-1] != 3 or roughness.shape != albedo.shape[:2]:
+        raise ValueError("texture maps must have shapes (H, W, 3) and (H, W)")
+    if mask.shape != roughness.shape or mask.dtype != np.bool_:
+        raise ValueError("brow_mask must be a bool array matching the texture size")
+    if not np.isfinite(albedo).all() or not np.isfinite(roughness).all():
+        raise ValueError("texture maps must be finite")
+
+    color = np.array(
+        [_brow_value(brow_params, key, default) for key, default in
+         (("color_r", 0.12), ("color_g", 0.065), ("color_b", 0.045))],
+        dtype=np.float32,
+    )
+    color = np.clip(color, 0.0, 1.0)
+    density = np.clip(_brow_value(brow_params, "density", 0.8), 0.0, 1.0)
+    out_albedo = np.array(albedo, dtype=np.float32, copy=True)
+    # Small RNG variation suggests individual hairs without changing unmasked texels.
+    variation = rng.uniform(0.78, 1.0, size=roughness.shape).astype(np.float32)
+    pigment = color[None, None, :] * variation[..., None]
+    blend = (0.78 * density) * mask.astype(np.float32)
+    out_albedo[mask] = (
+        out_albedo[mask] * (1.0 - blend[mask, None])
+        + pigment[mask] * blend[mask, None]
+    )
+    out_roughness = np.array(roughness, dtype=np.float32, copy=True)
+    out_roughness[mask] = np.clip(
+        out_roughness[mask] * 0.55 + 0.34, 0.25, 0.85
+    )
+    return ProceduralTexture(
+        albedo_linear=np.clip(out_albedo, 0.0, 1.0).astype(np.float32),
+        roughness=out_roughness.astype(np.float32),
+    )
+
+
+def generate_hair_texture(
+    rng: np.random.Generator,
+    tex_size: int = 512,
+    params: dict[str, float] | None = None,
+) -> HairTexture:
+    """Generate directional strand coverage, color variation, and roughness.
+
+    Strands run along the image's vertical axis. Parameter colors (when present)
+    take precedence; otherwise a dark-to-light brown color is sampled from rng.
+    """
+    size = _positive_tex_size(tex_size)
+    if params is not None and not isinstance(params, dict):
+        raise TypeError("params must be a dict or None")
+    supplied = {} if params is None else params
+    density = _brow_value(supplied, "density", 0.75)
+    if density < 0.0:
+        raise ValueError("density must be non-negative")
+    if all(key in supplied for key in ("color_r", "color_g", "color_b")):
+        color = np.array(
+            [_brow_value(supplied, key, 0.0) for key in ("color_r", "color_g", "color_b")],
+            dtype=np.float32,
+        )
+    else:
+        base = float(rng.uniform(0.035, 0.22))
+        color = np.array([base * 1.28, base, base * 0.78], dtype=np.float32)
+    if np.any(color < 0.0) or np.any(color > 1.0):
+        raise ValueError("hair color channels must be in [0, 1]")
+
+    # Narrow, vertically coherent noise gives anisotropic strand structure.
+    nx = max(2, min(size, round(size * 0.22)))
+    ny = max(2, min(size, round(size * 0.035)))
+    grid = rng.uniform(0.0, 1.0, size=(ny, nx)).astype(np.float32)
+    grid_x = np.linspace(0.0, 1.0, nx, dtype=np.float32)
+    grid_y = np.linspace(0.0, 1.0, ny, dtype=np.float32)
+    target = np.linspace(0.0, 1.0, size, dtype=np.float32)
+    horizontal = np.stack([np.interp(target, grid_x, row) for row in grid])
+    noise = np.stack([np.interp(target, grid_y, horizontal[:, col]) for col in range(size)], axis=1)
+    strand_freq = max(1, round(size * (0.10 + min(density, 1.5) * 0.22)))
+    x = np.arange(size, dtype=np.float32)[None, :]
+    y = np.arange(size, dtype=np.float32)[:, None]
+    wiggle = 1.5 * np.sin(y * np.float32(0.035))
+    strand_signal = 0.5 + 0.5 * np.sin((x + wiggle) * np.float32(2.0 * np.pi * strand_freq / size))
+    coverage = np.clip((strand_signal * 0.68 + noise * 0.32 - 0.40) * 3.2, 0.0, 1.0)
+    tip_fade = np.clip(np.minimum((y + 1.0) / max(1.0, size * 0.10),
+                                  (size - y) / max(1.0, size * 0.10)), 0.0, 1.0)
+    alpha = (coverage * tip_fade * np.float32(min(density, 1.0))).astype(np.float32)
+    shade = np.clip(0.78 + 0.38 * noise, 0.0, 1.0).astype(np.float32)
+    albedo = np.clip(shade[..., None] * color[None, None, :], 0.0, 1.0).astype(np.float32)
+    roughness = np.clip(0.48 + 0.22 * (1.0 - noise), 0.2, 0.9).astype(np.float32)
+    return HairTexture(albedo_linear=albedo, alpha=alpha, roughness=roughness)

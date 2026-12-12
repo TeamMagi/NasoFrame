@@ -7,7 +7,8 @@ import json
 import os
 import struct
 import zipfile
-from dataclasses import asdict, dataclass
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -16,20 +17,29 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 import numpy as np
 from PIL import Image
 
+from ml.synth.accessories import assemble_scene
 from ml.synth.camera import build_phone_camera
-from ml.synth.labels import render_and_label
+from ml.synth.labels import render_and_label, render_and_label_v2
 from ml.synth.lighting import (
     EnvLighting,
     envmap_to_sh,
     read_hdr_rgbe,
+    sample_lighting_rig,
     sample_procedural_sh,
 )
 from ml.synth.model import apply_nose_variation, evaluate_mesh, load_face_asset
-from ml.synth.sampling import sample_generator, sample_params
-from ml.synth.texture import generate_skin_texture
+from ml.synth.sampling import sample_generator, sample_params, sample_params_v2
+from ml.synth.scene import SEG_CLASSES
+from ml.synth.texture import (
+    generate_eyebrow_uv_mask,
+    generate_hair_texture,
+    generate_skin_texture,
+)
 
 _GENERATOR = "nasoframe.gor4.synth.v1"
+_GENERATOR_V2 = "nasoframe.gor5.synth.v2"
 _LABELS = ("cam_normal", "uv", "depth", "mask", "region_seg")
+_LABELS_V2 = (*_LABELS, "seg", "occlusion")
 
 
 @dataclass(frozen=True)
@@ -43,14 +53,22 @@ class SynthConfig:
     tex_size: int = 512
     val_modulus: int = 5
     hdr_paths: tuple[Path, ...] = ()
+    version: int = 1
+    workers: int = 1
+    shard_size: int = 1000
 
     def __post_init__(self):
-        for name in ("width", "height", "samples", "tex_size", "val_modulus"):
+        for name in (
+            "width", "height", "samples", "tex_size", "val_modulus",
+            "workers", "shard_size",
+        ):
             value = getattr(self, name)
             if type(value) is not int or value < (2 if name == "val_modulus" else 1):
                 raise ValueError(f"{name}: pozitif tamsayı gerekli (val_modulus >= 2)")
         if type(self.seed) is not int:
             raise ValueError("seed tamsayı olmalı")
+        if type(self.version) is not int or self.version not in (1, 2):
+            raise ValueError("version 1 veya 2 olmalı")
         object.__setattr__(self, "nfm_path", Path(self.nfm_path))
         object.__setattr__(self, "topology_path", Path(self.topology_path))
         object.__setattr__(self, "hdr_paths", tuple(Path(p) for p in self.hdr_paths))
@@ -106,9 +124,9 @@ def _metadata(config, asset) -> dict:
     }
 
 
-def _write_labels(path, rendered):
+def _write_labels(path, rendered, names=_LABELS):
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
-        for name in _LABELS:
+        for name in names:
             with BytesIO() as array_file:
                 np.lib.format.write_array(
                     array_file,
@@ -214,6 +232,8 @@ def _check_links(path):
 
 def generate_dataset(store: Path, config: SynthConfig) -> Path:
     """Render into same-filesystem staging and atomically publish by digest."""
+    if config.version == 2:
+        return _generate_dataset_v2(store, config)
     store = Path(store)
     _check_links(store)
     asset = load_face_asset(config.nfm_path, config.topology_path)
@@ -274,6 +294,185 @@ def generate_dataset(store: Path, config: SynthConfig) -> Path:
     return destination
 
 
+def _metadata_v2(config, asset):
+    return {
+        **_metadata(config, asset),
+        "schema_version": 2,
+        "generator": _GENERATOR_V2,
+        "shard_size": config.shard_size,
+        "seg_classes": list(SEG_CLASSES),
+    }
+
+
+def _render_sample_v2(config, asset, environments, index):
+    rng = sample_generator(config.seed, index)
+    arrays = asset.nfm.arrays
+    params = sample_params_v2(
+        rng, index, arrays["shapedirs"].shape[2], arrays["exprdirs"].shape[2],
+        len(arrays["parents"]), config,
+    )
+    params = replace(params, sample_id=f"synthetic-{index:06d}")
+    mesh = evaluate_mesh(
+        asset, params.shape, params.expression, params.pose, params.translation
+    )
+    mesh = apply_nose_variation(asset, mesh, params.nose_params)
+    center = (mesh.vertices_world.min(axis=0) + mesh.vertices_world.max(axis=0)) / 2
+    target = center + params.target_world
+    eye = target + (params.eye_world - params.target_world)
+    cam = build_phone_camera(
+        eye, target, params.up_world, config.width, config.height,
+        params.focal_eq_mm, *params.distortion_k1_k2,
+    )
+    skin = generate_skin_texture(
+        sample_generator(params.sh_seed, 0), config.tex_size, params.skin_tone_params
+    )
+    light_rng = sample_generator(params.sh_seed, 1)
+    env = (
+        environments[int(light_rng.integers(len(environments)))]
+        if environments and index % 2 == 1
+        else sample_procedural_sh(light_rng)
+    )
+    rig = sample_lighting_rig(
+        light_rng, eye, cam.rotation[2], env, params.light_params
+    )
+    scene = assemble_scene(asset, mesh, sample_generator(params.sh_seed, 2), params)
+    hair = generate_hair_texture(
+        sample_generator(params.sh_seed, 3), config.tex_size, params.hair_params
+    )
+    brows = generate_eyebrow_uv_mask(config.tex_size, params.brow_params)
+    # render_and_label_v2 applies apply_brows exactly once to the supplied skin.
+    rendered = render_and_label_v2(
+        scene, cam, skin, hair, rig, params, rng,
+        region_names=asset.region_names, eyebrow_mask=brows,
+        ref_points_world=mesh.ref_points_world,
+    )
+    return params, cam, rig, rendered, [mesh.name for mesh in scene[1:]]
+
+
+def _plain_json(value):
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, dict):
+        return {key: _plain_json(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_plain_json(item) for item in value]
+    return value
+
+
+def _write_shard_v2(task):
+    """Spawn-safe worker: only paths, configuration and indices cross processes."""
+    content, config, shard_index = task
+    asset = load_face_asset(config.nfm_path, config.topology_path)
+    environments = [
+        EnvLighting(envmap_to_sh(read_hdr_rgbe(p)), p.name) for p in config.hdr_paths
+    ]
+    shard_id = f"s{shard_index:04d}"
+    folder = content / "shards" / shard_id
+    folder.mkdir(parents=True)
+    start = shard_index * config.shard_size
+    stop = min(start + config.shard_size, config.samples)
+    files = []
+    # Sidecar stays outside published content and is streamed into the root index.
+    with (content.parent / f"{shard_id}.jsonl").open("wb") as index_file:
+        for index in range(start, stop):
+            params, cam, rig, rendered, meshes = _render_sample_v2(
+                config, asset, environments, index
+            )
+            (folder / params.sample_id).mkdir()
+            paths = {
+                "rgb": f"shards/{shard_id}/{params.sample_id}/rgb.jpg",
+                "labels": f"shards/{shard_id}/{params.sample_id}/labels.npz",
+            }
+            (content / paths["rgb"]).write_bytes(rendered.jpeg_bytes)
+            _write_labels(content / paths["labels"], rendered, _LABELS_V2)
+            digests = {key: _digest(content / path) for key, path in paths.items()}
+            files.extend({"path": path, **digests[key]} for key, path in paths.items())
+            row = _sample_row(params, cam, rig.env, rendered, paths, digests)
+            row["params"].update(pitch_deg=params.pitch_deg, yaw_deg=params.yaw_deg)
+            row["accessories"] = {
+                "meshes": meshes, "hair": params.hair_params,
+                "glasses": params.glasses_params, "hat": params.hat_params,
+                "brows": params.brow_params, "clothing": params.clothing_enabled,
+            }
+            row["lighting"].update(
+                lights=[_plain_json(asdict(light)) for light in rig.lights],
+                flash=_plain_json(asdict(rig.flash)),
+                params=params.light_params,
+            )
+            row["augment"] = params.aug_params
+            index_file.write(_json_bytes(row))
+    shard_manifest = {
+        "shard_id": shard_id, "sample_count": stop - start,
+        "files": sorted(files, key=lambda item: item["path"]),
+    }
+    manifest_path = folder / "shard_manifest.json"
+    manifest_path.write_bytes(_json_bytes(shard_manifest))
+    return {
+        "shard_id": shard_id, "path": manifest_path.relative_to(content).as_posix(),
+        "sample_count": stop - start, **_digest(manifest_path),
+    }
+
+
+def _generate_dataset_v2(store, config):
+    store = Path(store)
+    _check_links(store)
+    metadata = _metadata_v2(
+        config, load_face_asset(config.nfm_path, config.topology_path)
+    )
+    store.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".synth-", dir=store) as staging:
+        content = Path(staging) / "content"
+        content.mkdir()
+        shard_count = (config.samples + config.shard_size - 1) // config.shard_size
+        tasks = ((content, config, index) for index in range(shard_count))
+        shards = []
+
+        def merge(results):
+            with (content / "samples.jsonl").open("wb") as index_file:
+                for shard in results:
+                    shards.append(shard)
+                    sidecar = content.parent / f"{shard['shard_id']}.jsonl"
+                    with sidecar.open("rb") as source:
+                        while block := source.read(1024 * 1024):
+                            index_file.write(block)
+                    sidecar.unlink()
+
+        if config.workers == 1:
+            merge(map(_write_shard_v2, tasks))
+        else:
+            with ProcessPoolExecutor(max_workers=config.workers) as executor:
+                # map yields in submission order, regardless of completion order.
+                merge(executor.map(_write_shard_v2, tasks))
+        samples_digest = _digest(content / "samples.jsonl")
+        # Keep the existing training reader compatible without duplicating the
+        # per-sample inventory: it hashes these entries, then each row's payloads.
+        files = [{"path": "samples.jsonl", **samples_digest}] + [
+            {key: shard[key] for key in ("path", "sha256", "bytes")}
+            for shard in shards
+        ]
+        manifest = {
+            **metadata, "shards": shards, "samples_sha256": samples_digest["sha256"],
+            "files": sorted(files, key=lambda item: item["path"]),
+        }
+        manifest["version"] = sha256(_json_bytes(manifest)).hexdigest()
+        (content / "manifest.json").write_bytes(_json_bytes(manifest))
+        destination = store / manifest["version"]
+        if destination.exists() or destination.is_symlink():
+            if verify_dataset(destination, config) != manifest:
+                raise ValueError("Veri sürümü çakışması")
+        else:
+            try:
+                content.rename(destination)
+            except OSError:
+                if not destination.exists():
+                    raise
+                if verify_dataset(destination, config) != manifest:
+                    raise ValueError("Veri sürümü çakışması")
+    return destination
+
+
 def _relative_path(value):
     if (
         not isinstance(value, str)
@@ -297,6 +496,8 @@ def _verify_snapshot(snapshot):
     manifest = json.loads(raw)
     if not isinstance(manifest, dict):
         raise TypeError("Manifest bir JSON nesnesi olmalı")
+    if manifest.get("schema_version") == 2:
+        return _verify_snapshot_v2(snapshot, manifest, raw)
     unsigned = {key: value for key, value in manifest.items() if key != "version"}
     if (
         raw != _json_bytes(manifest)
@@ -371,15 +572,139 @@ def _verify_snapshot(snapshot):
     return manifest, rows
 
 
+def _verify_files_v2(snapshot, entries, tracked):
+    if entries != sorted(entries, key=lambda entry: entry["path"]):
+        raise ValueError("Dosya listesi sıralı olmalı")
+    for entry in entries:
+        path = _relative_path(entry["path"])
+        if path in tracked or path == "manifest.json":
+            raise ValueError("Tekrarlanan veya geçersiz dosya kaydı")
+        _check_links(snapshot / path)
+        if _digest(snapshot / path) != {
+            "sha256": entry["sha256"], "bytes": entry["bytes"],
+        }:
+            raise ValueError(f"Dosya özeti uyuşmuyor: {path}")
+        tracked[path] = entry
+
+
+def _verify_snapshot_v2(snapshot, manifest, raw):
+    unsigned = {key: value for key, value in manifest.items() if key != "version"}
+    if (
+        raw != _json_bytes(manifest)
+        or manifest["generator"] != _GENERATOR_V2
+        or manifest["version"] != sha256(_json_bytes(unsigned)).hexdigest()
+        or snapshot.name != manifest["version"]
+        or manifest["seg_classes"] != list(SEG_CLASSES)
+    ):
+        raise ValueError("Manifest veya sürüm özeti uyuşmuyor")
+    samples, shard_size = manifest["sample_count"], manifest["shard_size"]
+    modulus = manifest["config"]["val_modulus"]
+    if (
+        type(samples) is not int or samples < 1
+        or type(shard_size) is not int or shard_size < 1
+        or type(modulus) is not int or modulus < 2
+    ):
+        raise ValueError("Geçersiz örnek veya shard yapılandırması")
+    shards = manifest["shards"]
+    if len(shards) != (samples + shard_size - 1) // shard_size:
+        raise ValueError("Shard sayısı uyuşmuyor")
+    root_files = [{
+        "path": "samples.jsonl", "sha256": manifest["samples_sha256"],
+        "bytes": (snapshot / "samples.jsonl").stat().st_size,
+    }]
+    root_files.extend(
+        {key: shard[key] for key in ("path", "sha256", "bytes")} for shard in shards
+    )
+    if manifest["files"] != sorted(root_files, key=lambda entry: entry["path"]):
+        raise ValueError("Kök dosya envanteri uyuşmuyor")
+    tracked = {}
+    _verify_files_v2(snapshot, manifest["files"], tracked)
+    for index, summary in enumerate(shards):
+        shard_id = f"s{index:04d}"
+        prefix = f"shards/{shard_id}/"
+        count = min(shard_size, samples - index * shard_size)
+        if (
+            summary["shard_id"] != shard_id
+            or summary["path"] != prefix + "shard_manifest.json"
+            or summary["sample_count"] != count
+        ):
+            raise ValueError("Shard özeti uyuşmuyor")
+        shard_raw = (snapshot / summary["path"]).read_bytes()
+        shard = json.loads(shard_raw)
+        if (
+            shard_raw != _json_bytes(shard)
+            or shard["shard_id"] != shard_id
+            or shard["sample_count"] != count
+            or len(shard["files"]) != 2 * count
+            or any(not entry["path"].startswith(prefix) for entry in shard["files"])
+        ):
+            raise ValueError("Shard manifesti uyuşmuyor")
+        _verify_files_v2(snapshot, shard["files"], tracked)
+    expected = {"manifest.json", *tracked}
+    for path in tuple(expected):
+        expected.update(
+            parent.as_posix() for parent in PurePosixPath(path).parents
+            if str(parent) != "."
+        )
+    actual = set()
+    pending = [snapshot]
+    while pending:
+        for entry in pending.pop().iterdir():
+            _check_links(entry)
+            actual.add(entry.relative_to(snapshot).as_posix())
+            if entry.is_dir():
+                pending.append(entry)
+    if actual != expected:
+        raise ValueError("Veri sürümünde eksik veya kayıtsız dosya var")
+    index_raw = (snapshot / "samples.jsonl").read_bytes()
+    rows = [json.loads(line) for line in index_raw.splitlines()]
+    if (
+        sha256(index_raw).hexdigest() != manifest["samples_sha256"]
+        or index_raw != b"".join(_json_bytes(row) for row in rows)
+        or len(rows) != samples
+    ):
+        raise ValueError("Örnek dizini uyuşmuyor")
+    counts = {"train": 0, "validation": 0}
+    payloads = {entry["path"] for entry in root_files}
+    for index, row in enumerate(rows):
+        sample_id = f"synthetic-{index:06d}"
+        prefix = f"shards/s{index // shard_size:04d}/{sample_id}"
+        paths = {"rgb": prefix + "/rgb.jpg", "labels": prefix + "/labels.npz"}
+        split = "validation" if index % modulus == 0 else "train"
+        if (
+            row["sample_id"] != sample_id or row["split"] != split
+            or row["source"] != "synthetic" or row["consent_ref"] is not None
+            or row["paths"] != paths
+            or row["sha256"] != {
+                key: tracked[path]["sha256"] for key, path in paths.items()
+            }
+            or not isinstance(row["accessories"], dict)
+            or not isinstance(row["lighting"]["lights"], list)
+            or not isinstance(row["lighting"]["flash"], dict)
+            or not isinstance(row["augment"], dict)
+        ):
+            raise ValueError("Örnek kaydı uyuşmuyor")
+        counts[split] += 1
+        payloads.update(paths.values())
+    if counts != manifest["splits"] or payloads != set(tracked):
+        raise ValueError("Örnek bölmeleri veya dosya listesi uyuşmuyor")
+    return manifest, rows
+
+
 def verify_dataset(snapshot: Path, config: SynthConfig) -> dict:
     """Verify canonical manifest, inventory, hashes, provenance and input config."""
     try:
         manifest, _ = _verify_snapshot(snapshot)
-        expected = _metadata(
+        metadata = _metadata_v2 if config.version == 2 else _metadata
+        expected = metadata(
             config, load_face_asset(config.nfm_path, config.topology_path)
         )
+        inventory_keys = {"version", "files"}
+        if config.version == 2:
+            inventory_keys.update(("shards", "samples_sha256"))
         if {
-            k: v for k, v in manifest.items() if k not in ("version", "files")
+            k: v for k, v in manifest.items()
+            if k not in inventory_keys
         } != expected:
             raise ValueError("Veri sürümü yapılandırmayla uyuşmuyor")
         return manifest
@@ -468,6 +793,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--width", type=int, default=256, help="Piksel genişliği")
     parser.add_argument("--height", type=int, default=256, help="Piksel yüksekliği")
     parser.add_argument(
+        "--synth-version", "--version-v", type=int, choices=(1, 2), default=1,
+        help="Sentetik üretim sürümü (varsayılan: 1)",
+    )
+    parser.add_argument("--workers", type=int, default=1, help="İşçi süreç sayısı")
+    parser.add_argument(
+        "--shard-size", type=int, default=1000, help="Shard başına örnek sayısı (v2)"
+    )
+    parser.add_argument(
         "--hdr",
         type=Path,
         nargs="+",
@@ -487,6 +820,9 @@ def main(argv: list[str] | None = None) -> int:
             samples=args.samples,
             seed=args.seed,
             hdr_paths=tuple(args.hdr),
+            version=args.synth_version,
+            workers=args.workers,
+            shard_size=args.shard_size,
         )
         snapshot = generate_dataset(args.store, config)
         if args.verify:

@@ -150,3 +150,123 @@ def sample_procedural_sh(rng) -> EnvLighting:
     mean = float(np.mean(sh[0])) / np.sqrt(4*np.pi)
     sh *= np.float32(rng.uniform(0.6, 1.4) / mean)
     return EnvLighting(sh, "procedural-sh")
+
+@dataclass(frozen=True)
+class PointAreaLight:
+    position_world: np.ndarray
+    color_rgb: np.ndarray
+    radius_m: float
+
+
+@dataclass(frozen=True)
+class FlashLight:
+    enabled: bool
+    intensity: float
+    color_rgb: np.ndarray
+    beam_cos_exp: float
+    position_world: np.ndarray = None
+    forward_world: np.ndarray = None
+
+
+@dataclass(frozen=True)
+class LightingRig:
+    env: EnvLighting
+    lights: tuple[PointAreaLight, ...]
+    flash: FlashLight
+
+
+def _unit(vector):
+    vector = np.asarray(vector, dtype=np.float64)
+    return vector / np.maximum(np.linalg.norm(vector, axis=-1, keepdims=True), 1e-12)
+
+
+def sample_lighting_rig(rng, cam_position_world, cam_forward_world, env=None, light_params=None) -> LightingRig:
+    """Sample a camera-relative rig around a face at the world origin.
+
+    Light RGB includes intensity; the finite radius softens near-field falloff.
+    """
+    params = {} if light_params is None else light_params
+    cam_position = np.asarray(cam_position_world, dtype=np.float64).copy()
+    forward = _unit(cam_forward_world)
+    if cam_position.shape != (3,) or forward.shape != (3,) or np.linalg.norm(forward) < 1e-12:
+        raise ValueError("Expected a camera position and nonzero forward vector of shape (3,)")
+    base_env = sample_procedural_sh(rng) if env is None else env
+    count = int(params.get("n_lights", rng.integers(1, 4)))
+    if count < 0:
+        raise ValueError("n_lights must be nonnegative")
+    flash_enabled = bool(params.get("flash_enabled", False))
+    flash_intensity = float(params.get("flash_intensity", 0.0))
+    # Keep an average direct-light budget relative to the v1 environment.
+    mean_env = max(float(np.mean(base_env.sh_coeffs[0])) / np.sqrt(4*np.pi), 0.0)
+    target = rng.uniform(0.7, 1.5)
+    env_fraction = min(target, 0.85) if count else target
+    sampled_env = EnvLighting(np.asarray(base_env.sh_coeffs) * env_fraction, base_env.source)
+    budget = max(target - env_fraction, 0.0) * mean_env
+    front = -forward
+    up = np.array([0.0, 1.0, 0.0])
+    right = np.cross(up, front)
+    if np.linalg.norm(right) < 1e-12:
+        right = np.cross(np.array([1.0, 0.0, 0.0]), front)
+    right = _unit(right)
+    lights = []
+    for _ in range(count):
+        azimuth = rng.uniform(-np.pi/2, np.pi/2) if rng.random() < 0.8 else rng.uniform(-np.pi, np.pi)
+        elevation = rng.uniform(0.1, 1.1)
+        direction = _unit(np.cos(elevation) * (np.cos(azimuth)*front + np.sin(azimuth)*right)
+                          + np.sin(elevation)*up)
+        distance = rng.uniform(0.5, 2.0)
+        color = _temperature_rgb(rng.uniform(3000, 7500))
+        color *= budget * distance**2 / (count * max(float(np.mean(color)), 1e-12))
+        lights.append(PointAreaLight(direction * distance, color, rng.uniform(0, 0.2)))
+    flash = FlashLight(flash_enabled, flash_intensity, np.ones(3), 8.0, cam_position, forward.copy())
+    return LightingRig(sampled_env, tuple(lights), flash)
+
+
+def shade_surface(pts_world, normals_world, view_dir, albedo, roughness, rig, shadow_vis=None) -> np.ndarray:
+    """Shade world-space surfaces with v1 SH and direct Blinn–Phong lighting.
+
+    Visibility's last axis corresponds to rig.lights; flash is unshadowed.
+    Area lights use a softened point approximation, without stochastic sampling.
+    """
+    pts = np.asarray(pts_world, dtype=np.float64)
+    normals = _unit(normals_world)
+    view = _unit(view_dir)
+    albedo = np.asarray(albedo, dtype=np.float64)
+    roughness = np.asarray(roughness, dtype=np.float64)
+    exponent = np.maximum(2.0 / np.maximum(roughness, 1e-6)**4 - 2.0, 1.0)
+    result = albedo * eval_sh_irradiance(normals, rig.env.sh_coeffs)
+    luminance = np.asarray(rig.env.sh_coeffs) @ [0.2126, 0.7152, 0.0722]
+    key = luminance[[3, 1, 2]].astype(np.float64)
+    key = _unit(key) if np.linalg.norm(key) > 1e-12 else np.array([0., 0., 1.])
+
+    def specular(direction):
+        half = _unit(view + direction)
+        return (np.maximum(np.sum(normals * half, axis=-1), 0.0)**exponent
+                * np.maximum(np.sum(normals * direction, axis=-1), 0.0))
+
+    result = result + 0.035 * specular(key)[..., None] * eval_sh_irradiance(key, rig.env.sh_coeffs)
+    visibility = None if shadow_vis is None else np.asarray(shadow_vis, dtype=np.float64)
+    if visibility is not None and visibility.shape != pts.shape[:-1] + (len(rig.lights),):
+        raise ValueError("shadow_vis must have shape (..., number of lights)")
+    for index, light in enumerate(rig.lights):
+        delta = np.asarray(light.position_world) - pts
+        distance_sq = np.sum(delta * delta, axis=-1)
+        direction = _unit(delta)
+        irradiance = np.asarray(light.color_rgb) / np.maximum(distance_sq[..., None] + light.radius_m**2, 1e-12)
+        if visibility is not None:
+            irradiance = irradiance * np.clip(visibility[..., index, None], 0, 1)
+        cosine = np.maximum(np.sum(normals * direction, axis=-1), 0.0)
+        result = result + (albedo * cosine[..., None] + 0.035 * specular(direction)[..., None]) * irradiance
+    flash = rig.flash
+    if flash.enabled:
+        if flash.position_world is None or flash.forward_world is None:
+            raise ValueError("Enabled flash requires camera position and forward direction")
+        delta = np.asarray(flash.position_world) - pts
+        distance_sq = np.sum(delta * delta, axis=-1)
+        direction = _unit(delta)
+        beam = np.maximum(np.sum(-direction * _unit(flash.forward_world), axis=-1), 0.0)**flash.beam_cos_exp
+        irradiance = (flash.intensity * np.asarray(flash.color_rgb) * beam[..., None]
+                      / np.maximum(distance_sq[..., None], 1e-12))
+        cosine = np.maximum(np.sum(normals * direction, axis=-1), 0.0)
+        result = result + (albedo * cosine[..., None] + 0.035 * specular(direction)[..., None]) * irradiance
+    return np.maximum(result, 0.0)

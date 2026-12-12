@@ -111,6 +111,115 @@ python -m ruff check ml/synth
 Testler `tiny42.nfm` fikstürü ve geçici topoloji kullanır; yerel fotoğraf veya
 geliştirme verisi klasörlerine bağımlı değildir.
 
+## GOR-5: v2, aksesuarlar ve shard üretimi
+
+V2, [SPEC_V2.md](SPEC_V2.md) sözleşmesini uygular. API'de
+`SynthConfig(..., version=2, workers=8, shard_size=1000)`, CLI'da
+`--synth-version 2` (eşdeğeri `--version-v 2`) seçilir. Varsayılanlar
+`version=1`, `workers=1`, `shard_size=1000`dir. V1'in çıktı biçimi ve baytları
+korunur; işçi sayısı ve shard boyutu v1 çıktısını etkilemez. Tiny42 geliştirme
+modeli/topolojisi, varsayılan boyut/doku, 64 örnek ve seed 42 için v1 sürümü:
+`1738dc70acd6df629ed81f2ea9484a2f0c0f30afa09e120450d116bd31a8f3bc`.
+
+Sahneler prosedürel saç kabuğu/tel dokusu, gözlük çerçevesi ve saydam cam,
+şapka/bere/bant, kaş/kirpik dokusu ve kıyafet içerir. Nokta/alan ışıkları,
+kamera konumunda flaş ve gölgeler; prosedürel arka plan, pozlama/renk,
+hareket bulanıklığı ve 2B örtücüler örneklenir. Kamera pitch aralığı
+[-50°, 25°], yaw aralığı [-60°, 60°]dir; yaklaşık %25 bazal görünüm üretilir.
+`samples.jsonl`, v1 alanlarına ek olarak `accessories`, `lighting.lights`,
+`lighting.flash`, `augment` ve pitch/yaw değerlerini taşır. Landmarklar
+değerlendirilmiş yüzün referans noktalarından hesaplanır.
+
+`labels.npz`, v1 kanallarına `seg` ve `occlusion` ekler; ikisi de H×W uint8'dir.
+`seg` sınıfları kök manifestin `seg_classes` listesinde aynı sırada bulunur:
+
+| Kimlik | Sınıf | İçerik |
+|---|---|---|
+| 0 | background | Arka plan |
+| 1 | skin | Diğer yüz/cilt pikselleri |
+| 2 | nose | Burun |
+| 3 | lips | Dudaklar |
+| 4 | eye | Sol/sağ göz |
+| 5 | eyebrow | Kaş/kirpik UV maskesi |
+| 6 | hair | Saç ve baş aksesuarları |
+| 7 | ear | Topolojide varsa sol/sağ kulak |
+| 8 | glasses | Çerçeve ve cam |
+| 9 | clothing | Kıyafet |
+| 10 | occluder | 2B örtücü; M2 eğitiminde ignore |
+
+`occlusion = face_raw_mask & ~face_visible`: aksesuar ve 2B örtücülerden sonra
+görünmeyen yüz pikselleri 1'dir. Bu piksellerde `mask`, normal, UV, derinlik
+ve `region_seg` sıfırlanır. Saç alfası < 0.35 ise piksel elenir. Cam alfası
+≤ 0.5 olduğunda arkasındaki yüz etiketleri korunur; > 0.5 olduğunda yüz
+örtülmüş sayılır. Her iki durumda cam `seg=8`dir. Landmark görünürlüğü sahne
+derinliği ve 2B örtücülerle sınanır. Geometri haritaları RGB ile aynı radyal
+bozulmayı izler; hareket bulanıklığı yalnız RGB'ye uygulanır.
+
+```text
+<store>/<version>/
+  manifest.json
+  samples.jsonl
+  shards/
+    s0000/
+      shard_manifest.json
+      synthetic-000000/{rgb.jpg, labels.npz}
+      ...
+    s0001/
+      shard_manifest.json
+      ...
+```
+
+Örnek kimlikleri en az altı hanelidir. Shard manifestlerinin `files` listeleri,
+köke göre dosya yollarını, SHA-256 ve bayt uzunluklarını tutar. Kök manifest
+`schema_version=2`, `generator="nasoframe.gor5.synth.v2"`, `shard_size`,
+`shards` özetleri (`shard_id`, `path`, `sample_count`, `sha256`, `bytes`) ve
+`samples_sha256` içerir. Mevcut eğitim okuyucusuyla uyum için kök `files`
+alanında yalnız `samples.jsonl` ve shard manifestleri listelenir; görüntü/etiket
+envanteri burada tekrarlanmaz. `verify_dataset` tüm shard manifestlerini,
+dosya özetlerini, örnek dizinini, bölmeleri ve eksik/fazladan dosyaları denetler.
+`ml.train.synth_dataset.load_synth_snapshot` v2'yi mevcut API ile okur.
+`export_m1_fixture`, ek kanalları dışa katmadan aynı 9 M1 kanalını üretir.
+
+Her shard bir `ProcessPoolExecutor` görevidir. Windows spawn için işçi modül
+düzeyindedir; yalnız yollar/yapılandırma/indeks taşınır, model işçide yüklenir.
+Ana süreç shard sonuçlarını indeks sırasıyla birleştirir. Her örneğin akışı
+`sample_generator(seed, index)`, doku/ışık/aksesuar/saç alt akışları ise örneğin
+`sh_seed` değerinden türetilir. İşçi sayısı manifeste girmez: aynı ortamda
+`workers=1` ve `workers=2` aynı sürümü ve bütün dosyalarda aynı baytları üretir.
+Shard boyutu düzeni değiştirdiğinden sürümü değiştirir. Kanonik JSON,
+deterministik NPZ, ilk JPEG baytları ve atomik yayın v1 yardımcılarını kullanır.
+
+100 bin örnek için, 8 işçi ve 100 shard ile:
+
+```powershell
+python -m ml.synth.pipeline --nfm data/synth-model/tiny42.nfm --topology data/synth-model/tiny42.topology.json --store data/synth-v2 --samples 100000 --seed 1 --synth-version 2 --workers 8 --shard-size 1000 --verify
+```
+
+300 bin örnek için `--samples 300000` kullanın (300 shard). Aynı anda en fazla
+`min(workers, shard_sayısı)` üretim görevi çalışır.
+
+### Ölçülen hız
+
+Ölçüm komutu (256×256 görüntü, 512×512 doku):
+
+```powershell
+python -m ml.synth.pipeline --nfm data/synth-model/tiny42.nfm --topology data/synth-model/tiny42.topology.json --store C:/Users/user/AppData/Local/Temp/synthv2 --samples 200 --seed 1 --synth-version 2 --workers 8
+```
+
+12 Aralık 2026 ölçümü: **200 örnek / 65,29 saniye = 3,06 örnek/sn**.
+Süre, CLI başlangıcından atomik yayının tamamlanmasına kadar duvar saatidir.
+Ortam: Windows, 16 mantıksal CPU, Python 3.11.8, NumPy 1.26.4,
+SciPy 1.15.3, Pillow 12.1.1; sentetik tiny42 modeli.
+
+Varsayılan `shard_size=1000` nedeniyle bu komut yalnız **bir shard** oluşturur;
+`workers=8` verilse de üretim tek işçide gerçekleşir. Bu hızın doğrusal
+uzatımıyla, paralel hızlanma varsaymadan **100 bin ≈ 9,1 saat,
+300 bin ≈ 27,2 saat** tahmin edilir. Yukarıdaki büyük üretim komutu 100–300
+shard ile sekiz işçiyi kullanabilir; paralel hızlanma bu ölçümde sınanmadığından
+bu komut için daha kısa bir süre garantisi verilmez. SPEC'teki 16 çekirdek için
+0,3–0,6 saat hedefi bu ölçümün sonucu değildir. Gerçek FLAME üçgen sayısı,
+disk ve CPU yükü süreyi değiştirir.
+
 ## Lisans ve sınırlar
 
 FLAME doku uzayı kullanılmaz; cilt dokusu bütünüyle prosedüreldir. Gerçek model
@@ -119,7 +228,7 @@ için yalnız lisansı onaylanmış FLAME 2023 Open girdileri kullanılmalıdır
 [lisans kaydına](../../docs/LISANS_KAYDI.md) girilmelidir. Dosya adı ve özeti
 manifeste girer; CLI lisansı dosyadan otomatik doğrulamaz. Test HDR'si sentetiktir.
 
-v1'de saç, gözlük ve aksesuar yoktur; bunlar GOR-5 kapsamındadır. Rasterizer
+V1'de saç, gözlük ve aksesuar yoktur; v2 bunları GOR-5 kapsamında ekler. Rasterizer
 yakın düzlemi kesen üçgenleri kırpmak yerine eler. NumPy CPU çizicisinin süresi
 üçgen sayısıyla artar; küçük geliştirme modelinin ölçümü gerçek FLAME hızını
 temsil etmez. Bu veri hattı gerçek fotoğraftaki geometri doğruluğunu kanıtlamaz.
