@@ -88,6 +88,21 @@ impl SqliteJobQueue {
         }
     }
 
+    /// Terminal işi ve sonucunu kalıcı depodan siler; etkin işleri reddeder.
+    pub fn delete(&self, job_id: &JobId) -> Result<bool, QueueError> {
+        let mut inner = self.lock();
+        if let Some(record) = inner.store.status(job_id)?
+            && matches!(record.status.state, JobState::Queued | JobState::Running)
+        {
+            return Err(QueueError::InvalidState {
+                state: record.status.state,
+            });
+        }
+        let deleted = inner.store.delete(job_id)?;
+        inner.active.remove(job_id);
+        Ok(deleted)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner
             .lock()

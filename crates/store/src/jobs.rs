@@ -63,7 +63,10 @@ impl JobStore {
         let path = directory.join("jobs.sqlite3");
         let exists = path.try_exists()?;
         let cipher = {
-            let key = load_key(&directory, exists)?;
+            let key = load_key(
+                &directory,
+                exists || directory.join("files.sqlite3").try_exists()?,
+            )?;
             RecordCipher::new(&key)
         };
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -75,7 +78,7 @@ impl JobStore {
                 flags | OpenFlags::SQLITE_OPEN_CREATE
             },
         )?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        crate::configure(&conn)?;
         let mut store = Self {
             conn,
             cipher,
@@ -153,6 +156,21 @@ impl JobStore {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Yalnız terminal işi, isteğini ve GLB sonucunu siler; WAL kaydını boşaltır.
+    pub fn delete(&self, job_id: &JobId) -> Result<bool, StoreError> {
+        let Some(record) = self.status(job_id)? else {
+            return Ok(false);
+        };
+        if matches!(record.status.state, JobState::Queued | JobState::Running) {
+            return Err(StoreError::ActiveJob);
+        }
+        let deleted = self
+            .conn
+            .execute("DELETE FROM jobs WHERE job_id = ?1", [&job_id.0])?;
+        crate::checkpoint(&self.conn);
+        Ok(deleted != 0)
     }
 
     /// Bekleyen ve çalışan işlerin toplam sayısını verir.

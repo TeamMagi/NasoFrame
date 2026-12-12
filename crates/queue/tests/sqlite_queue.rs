@@ -116,3 +116,39 @@ async fn subscription_observes_committed_progress_and_failure() {
         })
     );
 }
+
+#[test]
+fn deleting_terminal_jobs_preserves_active_queue_rules() {
+    let directory = tempfile::tempdir().unwrap();
+    let queue = SqliteJobQueue::new(JobStore::open_with_key(directory.path(), &[45; 32]).unwrap());
+    let missing = naso_contracts::JobId("sentetik-bilinmeyen".into());
+    assert!(!queue.delete(&missing).unwrap());
+    let id = queue.submit(request("sentetik-silme")).unwrap().job_id;
+    assert_eq!(
+        queue.delete(&id),
+        Err(QueueError::InvalidState {
+            state: JobState::Queued
+        })
+    );
+    assert_eq!(queue.try_claim().unwrap().job_id, id);
+    assert_eq!(
+        queue.delete(&id),
+        Err(QueueError::InvalidState {
+            state: JobState::Running
+        })
+    );
+    queue.mark_cancelled(&id).unwrap();
+    assert!(queue.delete(&id).unwrap());
+    assert!(!queue.delete(&id).unwrap());
+    assert_eq!(queue.status(&id), Err(QueueError::NotFound));
+    assert!(matches!(queue.subscribe(&id), Err(QueueError::NotFound)));
+    assert_eq!(queue.result_glb(&id), Err(QueueError::NotFound));
+
+    let id = queue
+        .submit(request("sentetik-bekleyen-iptal"))
+        .unwrap()
+        .job_id;
+    queue.request_cancel(&id).unwrap();
+    assert!(queue.delete(&id).unwrap());
+    assert!(queue.try_claim().is_none());
+}

@@ -126,3 +126,46 @@ fn ciphertext_cannot_be_copied_between_fields() {
     let store = JobStore::open_with_key(directory.path(), &KEY).unwrap();
     assert!(matches!(store.status(&id), Err(StoreError::Authentication)));
 }
+
+#[test]
+fn delete_rejects_active_jobs_and_removes_all_terminal_payloads() {
+    let directory = tempfile::tempdir().unwrap();
+    let request: JobRequest = serde_json::from_str(include_str!(
+        "../../../docs/contracts/job_request/example.json"
+    ))
+    .unwrap();
+    let store = JobStore::open_with_key(directory.path(), &KEY).unwrap();
+    let missing = naso_contracts::JobId("sentetik-bilinmeyen".into());
+    assert!(!store.delete(&missing).unwrap());
+    for (index, terminal) in [JobState::Succeeded, JobState::Failed, JobState::Cancelled]
+        .into_iter()
+        .enumerate()
+    {
+        let mut status = queued_status();
+        status.job_id = naso_contracts::JobId(format!("sentetik-silme-{index}"));
+        let id = status.job_id.clone();
+        store.insert(&request, status).unwrap();
+        assert!(matches!(store.delete(&id), Err(StoreError::ActiveJob)));
+        let mut record = store.status(&id).unwrap().unwrap();
+        record.status.state = JobState::Running;
+        store.save_status(&record, None).unwrap();
+        assert!(matches!(store.delete(&id), Err(StoreError::ActiveJob)));
+        record.status.state = terminal;
+        let glb = (terminal == JobState::Succeeded).then_some(b"sentetik-glb".as_slice());
+        store.save_status(&record, glb).unwrap();
+        assert!(store.delete(&id).unwrap());
+        assert!(!store.delete(&id).unwrap());
+        assert!(store.status(&id).unwrap().is_none());
+        assert!(store.glb(&id).unwrap().is_none());
+        assert_eq!(
+            std::fs::metadata(directory.path().join("jobs.sqlite3-wal"))
+                .unwrap()
+                .len(),
+            0
+        );
+    }
+    drop(store);
+    let store = JobStore::open_with_key(directory.path(), &KEY).unwrap();
+    assert_eq!(store.active_count().unwrap(), 0);
+    assert!(store.oldest_queued().unwrap().is_none());
+}
