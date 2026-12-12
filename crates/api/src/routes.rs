@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{DefaultBodyLimit, Path, State, rejection::PathRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{from_fn, from_fn_with_state, map_response},
@@ -9,7 +10,7 @@ use axum::{
     routing::{get, post},
 };
 use naso_contracts::{ErrorCode, JOB_SCHEMA_VERSION, JobId, JobRequest, JobStatusResponse};
-use naso_queue::JobQueue;
+use naso_queue::{JobQueue, QueueError};
 use serde::Serialize;
 
 use crate::{
@@ -88,7 +89,7 @@ async fn create_job(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<JobRequest>,
 ) -> Result<Response, ApiError> {
-    let status = state.queue.submit(request)?;
+    let status = queue_call(state.queue, move |queue| queue.submit(request)).await?;
     let location =
         HeaderValue::from_str(&format!("/v1/jobs/{}", status.job_id.0)).map_err(|_| {
             ApiError::new(
@@ -111,7 +112,9 @@ async fn job_status(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<JobStatusResponse>, ApiError> {
     let Path(job_id) = path?;
-    Ok(Json(state.queue.status(&JobId(job_id))?))
+    Ok(Json(
+        queue_call(state.queue, move |queue| queue.status(&JobId(job_id))).await?,
+    ))
 }
 
 async fn cancel_job(
@@ -119,7 +122,12 @@ async fn cancel_job(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<JobStatusResponse>, ApiError> {
     let Path(job_id) = path?;
-    Ok(Json(state.queue.request_cancel(&JobId(job_id))?))
+    Ok(Json(
+        queue_call(state.queue, move |queue| {
+            queue.request_cancel(&JobId(job_id))
+        })
+        .await?,
+    ))
 }
 
 async fn job_glb(
@@ -127,10 +135,10 @@ async fn job_glb(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let Path(job_id) = path?;
-    let bytes = state.queue.result_glb(&JobId(job_id))?;
+    let bytes = queue_call(state.queue, move |queue| queue.result_glb(&JobId(job_id))).await?;
     Ok((
         [(header::CONTENT_TYPE, "model/gltf-binary")],
-        bytes.to_vec(),
+        Bytes::from_owner(bytes),
     )
         .into_response())
 }
@@ -142,11 +150,22 @@ async fn job_events(
 ) -> Result<Response, ApiError> {
     let Path(job_id) = path?;
     let job_id = JobId(job_id);
-    let subscription = state.queue.subscribe(&job_id)?;
+    let id = job_id.clone();
+    let subscription =
+        queue_call(Arc::clone(&state.queue), move |queue| queue.subscribe(&id)).await?;
     if headers.contains_key("last-event-id") && sse::terminal(subscription.snapshot.state) {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     Ok(sse::response(state.queue, job_id, subscription))
+}
+
+pub(crate) async fn queue_call<T: Send + 'static>(
+    queue: Arc<dyn JobQueue>,
+    call: impl FnOnce(&dyn JobQueue) -> Result<T, QueueError> + Send + 'static,
+) -> Result<T, ApiError> {
+    Ok(tokio::task::spawn_blocking(move || call(queue.as_ref()))
+        .await
+        .map_err(|_| QueueError::Storage)??)
 }
 
 async fn unknown_route() -> ApiError {

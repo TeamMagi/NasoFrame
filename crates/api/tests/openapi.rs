@@ -9,10 +9,10 @@ use common::*;
 use http_body_util::BodyExt;
 use naso_api::{AppState, FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, MAX_BODY_BYTES, router};
 use naso_contracts::{
-    ErrorCode, ErrorInfo, GeometryResult, JobRequest, JobState, JobStatusResponse, MediaKind,
-    ProgressEvent, QualityMode, ScaleSource, StageKind, ViewLabel,
+    ErrorCode, ErrorInfo, GeometryResult, JobId, JobRequest, JobState, JobStatusResponse,
+    MediaKind, ProgressEvent, QualityMode, ScaleSource, StageKind, ViewLabel,
 };
-use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, QueueLimits};
+use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, QueueError, QueueLimits, Subscription};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 use tower::ServiceExt;
@@ -396,6 +396,30 @@ fn assert_error(response: &RawResponse, code: &str, message: &str, retryable: bo
     );
 }
 
+struct UnavailableStore;
+
+impl JobQueue for UnavailableStore {
+    fn submit(&self, _: JobRequest) -> Result<JobStatusResponse, QueueError> {
+        Err(QueueError::Storage)
+    }
+
+    fn status(&self, _: &JobId) -> Result<JobStatusResponse, QueueError> {
+        Err(QueueError::Storage)
+    }
+
+    fn subscribe(&self, _: &JobId) -> Result<Subscription, QueueError> {
+        Err(QueueError::Storage)
+    }
+
+    fn result_glb(&self, _: &JobId) -> Result<Arc<[u8]>, QueueError> {
+        Err(QueueError::Storage)
+    }
+
+    fn request_cancel(&self, _: &JobId) -> Result<JobStatusResponse, QueueError> {
+        Err(QueueError::Storage)
+    }
+}
+
 #[tokio::test]
 async fn conformance_matches_documentation() {
     let doc = openapi();
@@ -420,6 +444,28 @@ async fn conformance_matches_documentation() {
             "invalid_input",
             "Bu kaynaktan erişime izin verilmiyor.",
             false,
+        );
+    }
+    let unavailable = router(AppState::new(Arc::new(UnavailableStore)));
+    for (path, method, id, _) in TABLE.iter().copied().filter(|row| row.2 != "getHealth") {
+        let response = send(
+            &unavailable,
+            request(
+                &method.to_ascii_uppercase(),
+                &path.replace("{job_id}", "sentetik"),
+                serde_json::to_vec(&job_request()).unwrap(),
+                "application/json",
+                false,
+            ),
+        )
+        .await;
+        let response = observe(&doc, &mut seen, id, response).await;
+        assert_eq!(response.status, 503);
+        assert_error(
+            &response,
+            "internal",
+            "İş deposuna erişilemedi, biraz sonra yeniden deneyin.",
+            true,
         );
     }
     let health = app(&Arc::new(MemoryJobQueue::new()));

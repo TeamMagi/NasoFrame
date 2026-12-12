@@ -1,12 +1,13 @@
 //! Geliştirme sunucusu; sahte işleme hattıyla yerel API'yi loopback'te açar, üretimde kullanılmaz.
 
-use std::{env, sync::Arc, time::Duration};
+use std::{env, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
 use naso_api::{
     AppState, DEFAULT_ADDR, FakeConfig, FakeRunner, SecurityPolicy, bind, parse_listen_addr, serve,
 };
-use naso_queue::MemoryJobQueue;
+use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, SqliteJobQueue};
+use naso_store::JobStore;
 use tokio::sync::oneshot;
 use tracing::Level;
 
@@ -44,12 +45,20 @@ async fn main() -> anyhow::Result<()> {
                 .context("NASO_FAKE_STEP_MS negatif olmayan bir tam sayı olmalı.")?,
         );
     }
-    let queue = Arc::new(MemoryJobQueue::new());
-    let runner = FakeRunner::spawn(queue.clone(), config);
-    let state = AppState::new(queue.clone()).with_security(policy);
     let listener = bind(addr)
         .await
         .context("Yerel API dinleyicisi açılamadı.")?;
+    let (queue, source): (Arc<dyn JobQueue>, Arc<dyn JobWorkSource>) =
+        if let Some(dir) = job_store_dir()? {
+            let store = JobStore::open(dir).context("Kalıcı iş deposu açılamadı.")?;
+            let queue = Arc::new(SqliteJobQueue::new(store));
+            (queue.clone(), queue)
+        } else {
+            let queue = Arc::new(MemoryJobQueue::new());
+            (queue.clone(), queue)
+        };
+    let runner = FakeRunner::spawn(source, config);
+    let state = AppState::new(queue).with_security(policy);
     tracing::info!(
         addr = %listener.local_addr().context("Dinleme adresi okunamadı.")?,
         "Geliştirme API'si hazır; GET /v1/health; yüz bulunamadı denemesi: fake:no_face"
@@ -74,6 +83,23 @@ async fn main() -> anyhow::Result<()> {
     };
     runner.abort();
     result
+}
+
+fn job_store_dir() -> anyhow::Result<Option<PathBuf>> {
+    if let Some(path) = env::var_os("NASO_JOB_STORE_DIR") {
+        return Ok(Some(PathBuf::from(path)));
+    }
+    if cfg!(windows) {
+        let app_data = env::var_os("LOCALAPPDATA").context("LOCALAPPDATA bulunamadı.")?;
+        Ok(Some(PathBuf::from(app_data).join("NasoFrame").join("dev")))
+    } else if cfg!(target_os = "macos") {
+        let home = env::var_os("HOME").context("HOME bulunamadı.")?;
+        Ok(Some(
+            PathBuf::from(home).join("Library/Application Support/NasoFrame/dev"),
+        ))
+    } else {
+        Ok(None)
+    }
 }
 
 fn optional_env(name: &str) -> anyhow::Result<Option<String>> {

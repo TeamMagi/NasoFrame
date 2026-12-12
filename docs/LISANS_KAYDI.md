@@ -25,9 +25,21 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | uuid (Rust crate, `queue`, rastgele iş kimliği) | 1.x | https://crates.io/crates/uuid | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
 | anyhow (Rust crate, `api` ikilisi) | 1.x | https://crates.io/crates/anyhow | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
 | jsonschema (Rust crate, `api`, yalnız test: OpenAPI belgesine karşı yanıt doğrulaması) | 0.65.x | https://crates.io/crates/jsonschema | MIT | — | — | Evet | Hayır (yalnız geliştirme; ürüne girmez) | Samet | 2026-12-12 |
+| getrandom (Rust crate, `store`, işletim sisteminden anahtar üretimi) | 0.4.x | https://crates.io/crates/getrandom | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| sha2 (Rust crate, `store`, yerel anahtar kaydının kimliği) | 0.11.x | https://crates.io/crates/sha2 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| zeroize (Rust crate, `store`, anahtar tamponu) | 1.9.x | https://crates.io/crates/zeroize | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| keyring-core (Rust crate, `store`) | 1.1.x | https://crates.io/crates/keyring-core | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| windows-native-keyring-store (`store`, Windows Credential Manager) | 1.1.x | https://crates.io/crates/windows-native-keyring-store | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| apple-native-keyring-store (`store`, macOS Keychain) | 1.0.x | https://crates.io/crates/apple-native-keyring-store | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| rusqlite + libsqlite3-sys (`store`, SQLite bağlayıcısı) | 0.44.x / 0.41.x | https://github.com/rusqlite/rusqlite | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| SQLite (`rusqlite` bundled) | 3.55.0 (`libsqlite3-sys` 0.41.0 ile) | https://www.sqlite.org/copyright.html | Kamu malı | — | — | Evet | Hayır | Codex | 2026-12-12 |
+| chacha20poly1305 (`store`, kimlik doğrulamalı şifreleme) | 0.11.x | https://crates.io/crates/chacha20poly1305 | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| tempfile (Rust crate, yalnız sentetik depo testleri) | 3.27.x | https://crates.io/crates/tempfile | MIT OR Apache-2.0 | — | — | Evet | Hayır (yalnız geliştirme; ürüne girmez) | Codex | 2026-12-12 |
 | PyTorch (`ml/train`, çevrimdışı) | 2.12.0.dev20260408, `6b1da8d` | https://github.com/pytorch/pytorch/blob/6b1da8db53541ea06a7d5d6ca508938485bf1660/LICENSE | BSD-3-Clause | — | — | Evet | [Lisans metni](lisanslar/pytorch-2026-12-10.txt) | Codex | 2026-12-10 |
 | ONNX (`ml/export`, çevrimdışı) | 1.21.0 | https://github.com/onnx/onnx/blob/v1.21.0/LICENSE | Apache-2.0 | — | — | Evet | [Lisans metni](lisanslar/onnx-2026-12-10.txt) | Codex | 2026-12-10 |
 | ONNX Runtime Python (`ml/export`, çevrimdışı parite) | 1.27.0 | https://github.com/microsoft/onnxruntime/blob/v1.27.0/LICENSE | MIT | — | — | Evet | [Lisans metni](lisanslar/onnxruntime-2026-12-10.txt) | Codex | 2026-12-10 |
+
+SAM-4'te eklenen Rust bağımlılıklarının MIT lisans metinleri kayda eklendi. [Lisans metinleri](lisanslar/sam4-2026-12-12.txt)
 
 ## Notlar
 

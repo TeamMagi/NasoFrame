@@ -16,6 +16,8 @@ cargo run -p naso-api
 
 Varsayılan adres `http://127.0.0.1:48080`'dir; sunucu yalnız loopback adreslerini kabul eder. Ek tarayıcı kaynakları `NASO_API_ORIGINS` içinde virgülle ayrılır. Kimlik doğrulama SAM-15'te eklenecektir.
 
+Windows'ta iş deposu `%LOCALAPPDATA%\NasoFrame\dev`, macOS'ta `~/Library/Application Support/NasoFrame/dev` altındadır. Başka bir depo dizini için `NASO_JOB_STORE_DIR` ayarlanabilir. İşler ve GLB sonuçları yeniden açılışta aynı iş kimlikleriyle erişilebilir. Kesintiyle yarım kalan işler baştan işlenir ve kaydedilmiş iptal istekleri tamamlanır. Linux ve WSL'de geliştirme sunucusu bellek içi kuyruğu kullanır. Depo ayrıntıları [ADR 0007](../adr/0007-kalici-is-deposu.md) içinde yer alır.
+
 Sağlık, iş oluşturma ve SSE örnekleri (sh/WSL; Windows'ta `curl.exe` kullanın):
 
 ```sh

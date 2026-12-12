@@ -1,5 +1,7 @@
 # 0006 — Yerel HTTP API (SAM-3)
 
+SAM-4'te eklenen kalıcı kuyruk ve yeniden başlatma davranışı [ADR 0007](0007-kalici-is-deposu.md) içinde belgelenmiştir.
+
 - Durum: önerildi — web tarafının açık maddelere yanıtıyla kabul edilecek
 - Tarih: 2026-12-12
 - Karar verenler: Samet (SAM-3)

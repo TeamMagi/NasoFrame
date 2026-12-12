@@ -44,7 +44,7 @@ pub trait JobQueue: Send + Sync {
     fn result_glb(&self, job_id: &JobId) -> Result<std::sync::Arc<[u8]>, QueueError>;
 
     /// Bekleyen işi hemen iptal eder ve kuyruktan çıkarıp terminal olay yayımlar.
-    /// Çalışan işin yalnız belirtecini iptal eder; durum çalışan sonlandırana dek `Running` kalır.
+    /// Çalışan işin belirtecini iptal eder; durum çalışan sonlandırana dek `Running` kalır.
     /// Çalışan işte yineleme zararsızdır; terminal işte `InvalidState`, yoksa `NotFound` döner.
     fn request_cancel(&self, job_id: &JobId) -> Result<JobStatusResponse, QueueError>;
 }
@@ -53,9 +53,10 @@ pub trait JobQueue: Send + Sync {
 pub trait JobWorkSource: Send + Sync {
     /// En eski bekleyen işi alır, `Running` yapar ve olay yayımlar; gerekirse iş bekler.
     /// İptal edilmiş işler verilmez; gelecek bırakılırsa hiçbir iş kaybolmaz.
+    /// Kalıcı depoya erişim hatasında iş alımını gecikmeli tekrar dener.
     fn next_job(&self) -> BoxFuture<'_, ClaimedJob>;
 
-    /// Beklemeden sıradaki işi alır; bekleyen iş yoksa `None` döner.
+    /// İş beklemeden sıradaki işi alır; bekleyen iş yoksa veya depoya erişilemiyorsa `None` döner.
     fn try_claim(&self) -> Option<ClaimedJob>;
 
     /// Yalnız çalışan işin aşamasını ve ilerlemesini güncelleyip verilen mesajla olay yayımlar.

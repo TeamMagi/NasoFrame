@@ -115,7 +115,8 @@
             }
           },
           "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"}
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/StoreUnavailable"}
         }
       }
     },
@@ -164,7 +165,8 @@
             }
           },
           "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"}
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/StoreUnavailable"}
         }
       }
     },
@@ -193,7 +195,8 @@
           },
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
-          "409": {"$ref": "#/components/responses/Conflict"}
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "503": {"$ref": "#/components/responses/StoreUnavailable"}
         }
       }
     },
@@ -204,7 +207,7 @@
       "post": {
         "operationId": "cancelJob",
         "summary": "İşin iptalini ister",
-        "description": "queued iş hemen cancelled olur, bekleyen kuyruktan çıkarılır ve terminal olay yayımlanır. running işte yalnız ortak iptal belirteci işaretlenir; yanıt running olarak o anki durumu taşır. Çalışan sonlandırana kadar durum running kalır; son durum SSE veya durum sorgusuyla izlenir. running durumunda yinelenen iptal zararsızdır ve 200 döner. Terminal işe iptal 409 üretir. İptal isteği gövde gerektirmez.",
+        "description": "queued iş hemen cancelled olur, bekleyen kuyruktan çıkarılır ve terminal olay yayımlanır. running işte ortak iptal belirteci işaretlenir ve kalıcı depoda iptal isteği kaydedilir. Yanıt o anki running durumunu taşır. Çalışan sonlandırana kadar durum running kalır; son durum SSE veya durum sorgusuyla izlenir. running durumunda yinelenen iptal zararsızdır ve 200 döner. Terminal işe iptal 409 üretir. İptal isteği gövde gerektirmez.",
         "tags": ["jobs"],
         "responses": {
           "200": {
@@ -222,7 +225,8 @@
           },
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
-          "409": {"$ref": "#/components/responses/Conflict"}
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "503": {"$ref": "#/components/responses/StoreUnavailable"}
         }
       }
     }
@@ -658,7 +662,7 @@
         }
       },
       "ServiceUnavailable": {
-        "description": "Kuyruk dolu: internal, 'Kuyruk dolu, biraz sonra yeniden deneyin.', retryable true. Retry-After: 5 saniye.",
+        "description": "Kuyruk dolduğunda veya iş deposuna erişilemediğinde internal. İstemci beş saniye sonra tekrar deneyebilir.",
         "headers": {
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
           "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
@@ -669,6 +673,21 @@
           "application/json": {
             "schema": {"$ref": "#/components/schemas/ErrorInfo"},
             "example": {"code": "internal", "message": "Kuyruk dolu, biraz sonra yeniden deneyin.", "stage": null, "file_id": null, "view": null, "retryable": true}
+          }
+        }
+      },
+      "StoreUnavailable": {
+        "description": "İş deposuna erişilemediğinde internal. İstemci beş saniye sonra tekrar deneyebilir.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+          "Retry-After": {"$ref": "#/components/headers/RetryAfter"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "internal", "message": "İş deposuna erişilemedi, biraz sonra yeniden deneyin.", "stage": null, "file_id": null, "view": null, "retryable": true}
           }
         }
       }

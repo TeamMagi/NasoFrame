@@ -20,24 +20,24 @@ pub const TABLE: &[(&str, &str, &str, &[u16])] = &[
         "createJob",
         &[202, 400, 403, 413, 415, 503],
     ),
-    ("/v1/jobs/{job_id}", "get", "getJob", &[200, 403, 404]),
+    ("/v1/jobs/{job_id}", "get", "getJob", &[200, 403, 404, 503]),
     (
         "/v1/jobs/{job_id}/events",
         "get",
         "streamJobEvents",
-        &[200, 204, 403, 404],
+        &[200, 204, 403, 404, 503],
     ),
     (
         "/v1/jobs/{job_id}/glb",
         "get",
         "getJobGlb",
-        &[200, 403, 404, 409],
+        &[200, 403, 404, 409, 503],
     ),
     (
         "/v1/jobs/{job_id}/cancel",
         "post",
         "cancelJob",
-        &[200, 403, 404, 409],
+        &[200, 403, 404, 409, 503],
     ),
 ];
 

@@ -1,0 +1,128 @@
+//! Şema, anahtar doğrulaması ve disk üzerindeki iş kayıtları.
+
+use naso_contracts::{GeometryResult, JobRequest, JobState, JobStatusResponse};
+use naso_store::{JobStore, StoreError};
+use rusqlite::Connection;
+
+const KEY: [u8; 32] = [58; 32];
+
+fn queued_status() -> JobStatusResponse {
+    let mut status: JobStatusResponse = serde_json::from_str(include_str!(
+        "../../../docs/contracts/job_status/example.json"
+    ))
+    .unwrap();
+    status.state = JobState::Queued;
+    status.stage = None;
+    status.stage_progress = None;
+    status.error = None;
+    status.result = None;
+    status
+}
+
+#[test]
+fn job_payloads_are_encrypted_and_completion_is_atomic() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut request: JobRequest = serde_json::from_str(include_str!(
+        "../../../docs/contracts/job_request/example.json"
+    ))
+    .unwrap();
+    request.media[0].file_id = "sentetik-istek-disk-isareti".into();
+    let status = queued_status();
+    let id = status.job_id.clone();
+
+    let store = JobStore::open_with_key(directory.path(), &KEY).unwrap();
+    store.insert(&request, status).unwrap();
+    assert_eq!(store.oldest_queued().unwrap().unwrap().1, request);
+    let mut record = store.status(&id).unwrap().unwrap();
+    record.status.state = JobState::Running;
+    store.save_status(&record, None).unwrap();
+
+    let mut result: GeometryResult = serde_json::from_str(include_str!(
+        "../../../docs/contracts/geometry_result/example.json"
+    ))
+    .unwrap();
+    result.job_id = id.clone();
+    result.rig_file_id = "sentetik-sonuc-disk-isareti".into();
+    record.status.state = JobState::Succeeded;
+    record.status.stage_progress = Some(1.0);
+    record.status.result = Some(result.clone());
+    assert!(store.save_status(&record, None).is_err());
+    assert_eq!(
+        store.status(&id).unwrap().unwrap().status.state,
+        JobState::Running
+    );
+    assert!(store.glb(&id).unwrap().is_none());
+    let glb = b"glTF-sentetik-glb-disk-isareti";
+    store.save_status(&record, Some(glb)).unwrap();
+    drop(store);
+
+    let database = std::fs::read(directory.path().join("jobs.sqlite3")).unwrap();
+    for marker in [
+        request.media[0].file_id.as_bytes(),
+        result.rig_file_id.as_bytes(),
+        glb,
+    ] {
+        assert!(
+            !database
+                .windows(marker.len())
+                .any(|window| window == marker)
+        );
+    }
+    assert!(matches!(
+        JobStore::open_with_key(directory.path(), &[59; 32]),
+        Err(StoreError::Authentication)
+    ));
+    let store = JobStore::open_with_key(directory.path(), &KEY).unwrap();
+    assert_eq!(
+        store.status(&id).unwrap().unwrap().status.result,
+        Some(result)
+    );
+    assert_eq!(store.glb(&id).unwrap().as_deref(), Some(glb.as_slice()));
+}
+
+#[test]
+fn open_is_exclusive_and_rejects_newer_schema() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = JobStore::open_with_key(directory.path(), &KEY).unwrap();
+    assert!(matches!(
+        JobStore::open_with_key(directory.path(), &KEY),
+        Err(StoreError::InUse)
+    ));
+    drop(store);
+
+    let conn = Connection::open(directory.path().join("jobs.sqlite3")).unwrap();
+    let version: u32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+    conn.pragma_update(None, "user_version", 2_u32).unwrap();
+    drop(conn);
+    assert!(matches!(
+        JobStore::open_with_key(directory.path(), &KEY),
+        Err(StoreError::SchemaVersion(2))
+    ));
+}
+
+#[test]
+fn ciphertext_cannot_be_copied_between_fields() {
+    let directory = tempfile::tempdir().unwrap();
+    let request: JobRequest = serde_json::from_str(include_str!(
+        "../../../docs/contracts/job_request/example.json"
+    ))
+    .unwrap();
+    let status = queued_status();
+    let id = status.job_id.clone();
+    let store = JobStore::open_with_key(directory.path(), &KEY).unwrap();
+    store.insert(&request, status).unwrap();
+    drop(store);
+
+    let conn = Connection::open(directory.path().join("jobs.sqlite3")).unwrap();
+    assert_eq!(
+        conn.execute("UPDATE jobs SET status = request", [])
+            .unwrap(),
+        1
+    );
+    drop(conn);
+    let store = JobStore::open_with_key(directory.path(), &KEY).unwrap();
+    assert!(matches!(store.status(&id), Err(StoreError::Authentication)));
+}
