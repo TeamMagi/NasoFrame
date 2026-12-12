@@ -35,6 +35,17 @@ impl ApiError {
             retry_after: None,
         }
     }
+
+    fn unavailable(message: &'static str) -> Self {
+        let mut error = Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::Internal,
+            message,
+            true,
+        );
+        error.retry_after = Some(5);
+        error
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -76,15 +87,9 @@ impl From<QueueError> for ApiError {
                 "İş sonucu henüz hazır değil.",
                 true,
             ),
-            QueueError::Full => {
-                let mut error = Self::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    ErrorCode::Internal,
-                    "Kuyruk dolu, biraz sonra yeniden deneyin.",
-                    true,
-                );
-                error.retry_after = Some(5);
-                error
+            QueueError::Full => Self::unavailable("Kuyruk dolu, biraz sonra yeniden deneyin."),
+            QueueError::Storage => {
+                Self::unavailable("İş deposuna erişilemedi, biraz sonra yeniden deneyin.")
             }
         }
     }

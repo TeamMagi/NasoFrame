@@ -3,7 +3,7 @@
   "info": {
     "title": "NasoFrame Yerel API",
     "version": "1",
-    "description": "Yerel API varsayılan olarak yalnız loopback üzerinde `127.0.0.1:48080` adresinde dinler; `NASO_API_ADDR` ile yalnız başka bir sayısal loopback adresi seçilebilir. Host sunucusu yalnız `localhost`, `127.0.0.1` veya `[::1]` olabilir; isteğe bağlı port 1–65535 aralığında ve başında sıfır olmadan yazılır. Eksik/geçersiz/çoklu Host veya izin dışı/geçersiz/çoklu Origin 403 üretir.\n\nİzinli Origin listesi: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, `http://127.0.0.1:4173`, `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`. Eşleşme ASCII büyük/küçük harf duyarsız tam eşleşmedir. `NASO_API_ORIGINS` virgülle ayrılmış ek kaynakları kabul eder. Origin başlığı olmayan yerel istemciler Host denetimiyle erişebilir. Reddedilen istekte `access-control-*` başlıkları bulunmaz. CORS kimlik bilgisi veya joker kullanmaz; GET/POST/OPTIONS yöntemlerini, Content-Type/Last-Event-ID istek başlıklarını kabul eder, Location/Retry-After yanıt başlıklarını tarayıcıya açar; ön kontrol önbelleği 600 saniyedir. Kimlik doğrulama henüz yoktur; SAM-15'te eklenecektir.\n\nGeometri metre, burun ölçümleri mm/derece birimindedir; +Y yukarı, +Z ileri, +X kişinin soludur. Yol sürümü `/v1`, gövde sözleşme sürümü `schema_version: 1`'dir. Hatalar application/json türünde ErrorInfo taşır: code, message, stage, file_id, view, retryable. Null alınabilen alanlar da JSON çıktısında bulunur. Her yanıtta X-Content-Type-Options: nosniff ve Referrer-Policy: no-referrer vardır; Cache-Control yalnız SSE 200 için no-cache, diğerlerinde no-store olur.\n\nBilinmeyen yol 404/not_found ve `Yol bulunamadı.`, desteklenmeyen yöntem 405/invalid_input ve `Bu yol bu yöntemi desteklemiyor.`, çözümlenemeyen yol parametresi 400/invalid_input ve `Geçersiz yol parametresi.` döndürür; bu hatalarda retryable false olur. Bu genel yönlendirici davranışları işlem yanıt tablolarına eklenmemiştir. İstisnalar: `OPTIONS` her yolda (bilinmeyen yollar dahil) CORS ön kontrolü sayılır ve gövdesiz 200 döner, Origin izinliyse CORS başlıkları eklenir; `HEAD`, `GET` yollarında gövdesiz yanıtlanır.\n\nSSE için `new EventSource(base + '/v1/jobs/' + jobId + '/events')` ve onmessage içinde JSON.parse(event.data) kullanılabilir; terminal durumda istemci close() çağırmalıdır. fetch ile gövde artımlı okunmalı, UTF-8 ve boş satırla ayrılan olay sınırları korunmalıdır. Olaylar adsızdır (message); data bir ProgressEvent JSON'udur. İlk olay anlık durumdur, id bağlantı başına 1'den artar; geçmiş olayları yeniden oynatma yoktur. İş terminal olduğunda son olayın ardından sunucu akışı kapatır; Last-Event-ID bulunan yeniden bağlantı terminal iş için 204 döndürür. Yaklaşık 15 saniyelik boşluklarda `: canlı` yorumları gönderilir. Yavaş alıcıda kaçan ara olayların yerine güncel durum gönderilir.\n\nGeliştirme sunucusu `naso-api-dev` sahte hat ve sentetik geometri kullanır; depo kökünden `cargo run -p naso-api` ile başlatılır. `file_id: fake:no_face`, perceive aşamasında no_face / `Yüz bulunamadı.` hatasını tetikler. Örneklerde gerçek hasta verisi yoktur."
+    "description": "Yerel API varsayılan olarak yalnız loopback üzerinde `127.0.0.1:48080` adresinde dinler; `NASO_API_ADDR` ile yalnız başka bir sayısal loopback adresi seçilebilir. Host sunucusu yalnız `localhost`, `127.0.0.1` veya `[::1]` olabilir; isteğe bağlı port 1–65535 aralığında ve başında sıfır olmadan yazılır. Eksik/geçersiz/çoklu Host veya izin dışı/geçersiz/çoklu Origin 403 üretir.\n\nİzinli Origin listesi: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, `http://127.0.0.1:4173`, `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`. Eşleşme ASCII büyük/küçük harf duyarsız tam eşleşmedir. `NASO_API_ORIGINS` virgülle ayrılmış ek kaynakları kabul eder. Origin başlığı olmayan yerel istemciler Host denetimiyle erişebilir. Host/Origin denetiminde reddedilen istekte `access-control-*` başlıkları bulunmaz; izinli Origin ile alınan 401 yanıtı CORS başlıklarını taşır. CORS kimlik bilgisi veya joker kullanmaz; GET/POST/OPTIONS yöntemlerini, Authorization/Content-Type/Last-Event-ID istek başlıklarını kabul eder, Location/Retry-After yanıt başlıklarını tarayıcıya açar; ön kontrol önbelleği 600 saniyedir. Oturum belirteci yapılandırılmışsa ön kontrol dışındaki bütün istekler `Authorization: Bearer <belirteç>` ister; eksik veya geçersiz kimlik bilgisi 401 döndürür. Geliştirme sunucusunda `NASO_API_TOKEN` ile açılır, ayarlanmamışsa kapalıdır. Kullanıcılar ve roller SAM-15'te gelecektir.\n\nGeometri metre, burun ölçümleri mm/derece birimindedir; +Y yukarı, +Z ileri, +X kişinin soludur. Yol sürümü `/v1`, gövde sözleşme sürümü `schema_version: 1`'dir. Hatalar application/json türünde ErrorInfo taşır: code, message, stage, file_id, view, retryable. Null alınabilen alanlar da JSON çıktısında bulunur. Her yanıtta X-Content-Type-Options: nosniff ve Referrer-Policy: no-referrer vardır; Cache-Control yalnız SSE 200 için no-cache, diğerlerinde no-store olur.\n\nBilinmeyen yol 404/not_found ve `Yol bulunamadı.`, desteklenmeyen yöntem 405/invalid_input ve `Bu yol bu yöntemi desteklemiyor.`, çözümlenemeyen yol parametresi 400/invalid_input ve `Geçersiz yol parametresi.` döndürür; bu hatalarda retryable false olur. Bu genel yönlendirici davranışları işlem yanıt tablolarına eklenmemiştir. İstisnalar: `OPTIONS` her yolda (bilinmeyen yollar dahil) CORS ön kontrolü sayılır ve gövdesiz 200 döner, Origin izinliyse CORS başlıkları eklenir; `HEAD`, `GET` yollarında gövdesiz yanıtlanır.\n\nBelirteç açıkken `EventSource` başlık gönderemediği için akış `fetch` ile okunur. Kimlik doğrulama kapalıyken SSE için `new EventSource(base + '/v1/jobs/' + jobId + '/events')` ve onmessage içinde JSON.parse(event.data) kullanılabilir; terminal durumda istemci close() çağırmalıdır. fetch ile gövde artımlı okunmalı, UTF-8 ve boş satırla ayrılan olay sınırları korunmalıdır. Olaylar adsızdır (message); data bir ProgressEvent JSON'udur. İlk olay anlık durumdur, id bağlantı başına 1'den artar; geçmiş olayları yeniden oynatma yoktur. İş terminal olduğunda son olayın ardından sunucu akışı kapatır; Last-Event-ID bulunan yeniden bağlantı terminal iş için 204 döndürür. Yaklaşık 15 saniyelik boşluklarda `: canlı` yorumları gönderilir. Yavaş alıcıda kaçan ara olayların yerine güncel durum gönderilir.\n\nGeliştirme sunucusu `naso-api-dev` sahte hat ve sentetik geometri kullanır; depo kökünden `cargo run -p naso-api` ile başlatılır. `file_id: fake:no_face`, perceive aşamasında no_face / `Yüz bulunamadı.` hatasını tetikler. Örneklerde gerçek hasta verisi yoktur."
   },
   "servers": [
     {
@@ -21,6 +21,7 @@
       "description": "İş oluşturma, izleme, sonuç ve iptal."
     }
   ],
+  "security": [{"oturumBelirteci": []}, {}],
   "paths": {
     "/v1/health": {
       "get": {
@@ -41,6 +42,7 @@
               }
             }
           },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"}
         }
       }
@@ -85,6 +87,7 @@
             }
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "413": {"$ref": "#/components/responses/PayloadTooLarge"},
           "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
@@ -114,8 +117,10 @@
               }
             }
           },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"}
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/StoreUnavailable"}
         }
       }
     },
@@ -163,8 +168,10 @@
               "Cache-Control": {"$ref": "#/components/headers/NoStore"}
             }
           },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"}
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/StoreUnavailable"}
         }
       }
     },
@@ -191,9 +198,11 @@
               }
             }
           },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
-          "409": {"$ref": "#/components/responses/Conflict"}
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "503": {"$ref": "#/components/responses/StoreUnavailable"}
         }
       }
     },
@@ -204,7 +213,7 @@
       "post": {
         "operationId": "cancelJob",
         "summary": "İşin iptalini ister",
-        "description": "queued iş hemen cancelled olur, bekleyen kuyruktan çıkarılır ve terminal olay yayımlanır. running işte yalnız ortak iptal belirteci işaretlenir; yanıt running olarak o anki durumu taşır. Çalışan sonlandırana kadar durum running kalır; son durum SSE veya durum sorgusuyla izlenir. running durumunda yinelenen iptal zararsızdır ve 200 döner. Terminal işe iptal 409 üretir. İptal isteği gövde gerektirmez.",
+        "description": "queued iş hemen cancelled olur, bekleyen kuyruktan çıkarılır ve terminal olay yayımlanır. running işte ortak iptal belirteci işaretlenir ve kalıcı depoda iptal isteği kaydedilir. Yanıt o anki running durumunu taşır. Çalışan sonlandırana kadar durum running kalır; son durum SSE veya durum sorgusuyla izlenir. running durumunda yinelenen iptal zararsızdır ve 200 döner. Terminal işe iptal 409 üretir. İptal isteği gövde gerektirmez.",
         "tags": ["jobs"],
         "responses": {
           "200": {
@@ -220,14 +229,23 @@
               }
             }
           },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
-          "409": {"$ref": "#/components/responses/Conflict"}
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "503": {"$ref": "#/components/responses/StoreUnavailable"}
         }
       }
     }
   },
   "components": {
+    "securitySchemes": {
+      "oturumBelirteci": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Yapılandırıldığında ön kontrol dışındaki bütün isteklerde Authorization: Bearer <belirteç> gerektiren oturum belirteci."
+      }
+    },
     "schemas": {
       "HealthResponse": {
         "type": "object",
@@ -522,6 +540,11 @@
       }
     },
     "headers": {
+      "WwwAuthenticate": {
+        "required": true,
+        "description": "Oturum belirteci için gereken kimlik doğrulama şeması.",
+        "schema": {"type": "string", "const": "Bearer"}
+      },
       "NoSniff": {
         "required": true,
         "description": "İçerik türü kestirimini engeller.",
@@ -555,6 +578,21 @@
       }
     },
     "responses": {
+      "Unauthorized": {
+        "description": "Oturum belirteci eksik veya geçersiz: invalid_input, retryable false.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+          "WWW-Authenticate": {"$ref": "#/components/headers/WwwAuthenticate"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "invalid_input", "message": "Oturum belirteci eksik ya da geçersiz.", "stage": null, "file_id": null, "view": null, "retryable": false}
+          }
+        }
+      },
       "BadRequest": {
         "description": "invalid_input, retryable false. Bozuk JSON veya çözümlenemeyen gövde: 'Geçersiz istek gövdesi.'; sözleşme doğrulaması reddi: 'Geçersiz iş isteği.'.",
         "headers": {
@@ -658,7 +696,7 @@
         }
       },
       "ServiceUnavailable": {
-        "description": "Kuyruk dolu: internal, 'Kuyruk dolu, biraz sonra yeniden deneyin.', retryable true. Retry-After: 5 saniye.",
+        "description": "Kuyruk dolduğunda veya iş deposuna erişilemediğinde internal. İstemci beş saniye sonra tekrar deneyebilir.",
         "headers": {
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
           "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
@@ -669,6 +707,21 @@
           "application/json": {
             "schema": {"$ref": "#/components/schemas/ErrorInfo"},
             "example": {"code": "internal", "message": "Kuyruk dolu, biraz sonra yeniden deneyin.", "stage": null, "file_id": null, "view": null, "retryable": true}
+          }
+        }
+      },
+      "StoreUnavailable": {
+        "description": "İş deposuna erişilemediğinde internal. İstemci beş saniye sonra tekrar deneyebilir.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+          "Retry-After": {"$ref": "#/components/headers/RetryAfter"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "internal", "message": "İş deposuna erişilemedi, biraz sonra yeniden deneyin.", "stage": null, "file_id": null, "view": null, "retryable": true}
           }
         }
       }
