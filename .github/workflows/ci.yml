@@ -74,6 +74,10 @@ jobs:
       - run: npm ci
         if: hashFiles('web/package.json') != ''
         working-directory: web
+      # İzin listesi dışında lisanslı bir npm paketi gelirse CI kırılır (cargo deny'ın web karşılığı).
+      - run: npm run licenses
+        if: hashFiles('web/package.json') != ''
+        working-directory: web
       - run: npm run build --if-present
         if: hashFiles('web/package.json') != ''
         working-directory: web
