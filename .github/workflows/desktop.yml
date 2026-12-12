@@ -1,0 +1,148 @@
+name: Masaüstü paketleri
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - desktop/**
+      - crates/host/**
+      - .github/workflows/desktop.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: msi
+            archive: onnxruntime-win-x64-1.31.0.zip
+            sha256: 3958d8a44984160692c1b4ffd0de3cb48f8c39f9d34bb31e433db06e30b82195
+            library: onnxruntime.dll
+          - os: macos-latest
+            bundles: dmg,app
+            archive: onnxruntime-osx-arm64-1.31.0.tgz
+            sha256: 1031b36dd3bdaa8d976a6130d9cf2a05e9be320b93ae804f8427b91dc3432afc
+            library: libonnxruntime.dylib
+    runs-on: ${{ matrix.os }}
+    env:
+      HAS_APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+      HAS_WINDOWS_SIGNING: ${{ secrets.WINDOWS_CERTIFICATE != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
+      NASO_MODEL_PUBLIC_KEY: ${{ vars.NASO_MODEL_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            desktop/package-lock.json
+      - name: Cargo.lock sürümünde wasm-bindgen-cli kur
+        shell: bash
+        run: |
+          version=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const entry = readFileSync("Cargo.lock", "utf8").split(/^\[\[package\]\]\s*$/m).find(block => /^name = "wasm-bindgen"\s*$/m.test(block)); const version = entry?.match(/^version = "([^"]+)"\s*$/m)?.[1]; if (!version) throw new Error("Cargo.lock içinde wasm-bindgen sürümü bulunamadı."); console.log(version);')
+          if [ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $version" ]; then
+            cargo install --locked wasm-bindgen-cli --version "$version" --force
+          fi
+      - run: npm ci
+        working-directory: web
+      - run: npm ci
+        working-directory: desktop
+      - name: ONNX Runtime indir, doğrula ve paket kaynaklarını hazırla
+        shell: bash
+        env:
+          ORT_ARCHIVE: ${{ matrix.archive }}
+          ORT_SHA256: ${{ matrix.sha256 }}
+          ORT_LIBRARY: ${{ matrix.library }}
+        run: |
+          archive="$RUNNER_TEMP/$ORT_ARCHIVE"
+          curl --fail --location --retry 3 -o "$archive" "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/$ORT_ARCHIVE"
+          echo "$ORT_SHA256  $archive" | shasum -a 256 -c
+          extracted="$RUNNER_TEMP/desktop-ort"
+          mkdir -p "$extracted"
+          if [[ "$ORT_ARCHIVE" == *.zip ]]; then
+            unzip -q "$archive" -d "$extracted"
+          else
+            tar -xzf "$archive" -C "$extracted"
+          fi
+          root="$extracted/${ORT_ARCHIVE%.tgz}"
+          root="${root%.zip}"
+          destination=desktop/src-tauri/resources/onnxruntime
+          mkdir -p "$destination"
+          cp -L "$root/lib/$ORT_LIBRARY" "$destination/$ORT_LIBRARY"
+          # Sağlayıcı yardımcı kitaplıkları da aynı doğrulanmış paketten gelir.
+          for library in "$root"/lib/*.dll "$root"/lib/*.dylib; do
+            if [[ -f "$library" ]]; then cp -L "$library" "$destination/"; fi
+          done
+          cp "$root/LICENSE" "$root/ThirdPartyNotices.txt" "$destination/"
+      - name: İmzasız paket oluştur
+        if: (runner.os == 'macOS' && env.HAS_APPLE_SIGNING != 'true') || (runner.os == 'Windows' && env.HAS_WINDOWS_SIGNING != 'true')
+        working-directory: desktop
+        shell: bash
+        run: |
+          echo "::warning::İmzalama sırları eksik; imzasız masaüstü paketi üretiliyor."
+          npx tauri build --config src-tauri/tauri.release.conf.json --bundles '${{ matrix.bundles }}'
+      - name: macOS paketini imzala ve noter onayına gönder
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+        working-directory: desktop
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx tauri build --config src-tauri/tauri.release.conf.json --bundles dmg,app
+      - name: Windows sertifikasını aktar ve MSI paketini imzala
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_SIGNING == 'true'
+        working-directory: desktop
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $certificatePath = Join-Path $env:RUNNER_TEMP 'nasoframe-signing.pfx'
+          $signingConfig = Join-Path $env:RUNNER_TEMP 'nasoframe-signing.json'
+          $imported = @()
+          try {
+            [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $imported = @(Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password)
+            $certificate = $imported | Where-Object HasPrivateKey | Select-Object -First 1
+            if (-not $certificate) { throw 'İmzalama sertifikasının özel anahtarı bulunamadı.' }
+            @{ bundle = @{ windows = @{ certificateThumbprint = $certificate.Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $signingConfig -Encoding utf8
+            npx tauri build --config src-tauri/tauri.release.conf.json --config $signingConfig --bundles msi
+            if ($LASTEXITCODE -ne 0) { throw 'İmzalı MSI paketi oluşturulamadı.' }
+          } finally {
+            foreach ($certificate in $imported) {
+              Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
+            }
+            Remove-Item -LiteralPath $certificatePath, $signingConfig -ErrorAction SilentlyContinue
+          }
+      - name: macOS uygulamasının izinlerini ve bağlantılarını koru
+        if: runner.os == 'macOS'
+        shell: bash
+        run: tar -czf target/release/bundle/NasoFrame.app.tar.gz -C target/release/bundle/macos NasoFrame.app
+      - name: Kurulum paketlerini yükle
+        uses: actions/upload-artifact@v6
+        with:
+          name: NasoFrame-${{ runner.os }}-${{ runner.arch }}
+          if-no-files-found: error
+          path: |
+            target/release/bundle/msi/*.msi
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/*.app.tar.gz

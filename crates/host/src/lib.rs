@@ -1,0 +1,200 @@
+//! Masaüstü kabuğunun şifreli depolarını, çalışanını ve yerel API'sini yönetir.
+
+mod pipeline;
+
+use std::{fmt, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+
+use naso_api::{AppState, SecurityPolicy, SessionToken};
+use naso_queue::{GpuSemaphore, SqliteJobQueue};
+use naso_store::{FileStore, JobStore, StoreError};
+use naso_worker::{Worker, WorkerConfig, WorkerHandle};
+use tokio::{sync::oneshot, task::JoinHandle};
+
+/// Şifreli depoların anahtar kaynağı.
+pub enum StoreKey {
+    /// Üretimde işletim sisteminin anahtar deposunu kullanır.
+    Keychain,
+    /// Sentetik testlerde çağıranın sağladığı anahtarı kullanır.
+    Fixed([u8; 32]),
+}
+
+impl fmt::Debug for StoreKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Keychain => "StoreKey::Keychain",
+            Self::Fixed(_) => "StoreKey::Fixed([gizli])",
+        })
+    }
+}
+
+/// Masaüstü ana sürecinin depolama ve imzalı model ayarları.
+pub struct HostConfig {
+    /// İş ve medya depolarının ortak üst dizini.
+    pub data_dir: PathBuf,
+    /// Depolar açılırken kullanılacak anahtar kaynağı.
+    pub store_key: StoreKey,
+    /// ONNX Runtime kitaplığı; yoksa ORT_DYLIB_PATH kullanılır.
+    pub ort_library: Option<PathBuf>,
+    /// İmzalı algılama modellerinin kök dizini.
+    pub models_root: Option<PathBuf>,
+    /// Onaltılık kodlanmış güvenilen model imza açık anahtarları.
+    pub trusted_model_keys: Vec<String>,
+}
+
+/// Ana süreç açılış hatası; belirteç veya hasta verisi içermez.
+#[derive(Debug, thiserror::Error)]
+pub enum HostError {
+    /// Aynı depoyu başka bir ana süreç açık tutuyor.
+    #[error("Uygulama zaten açık olabilir.")]
+    AlreadyRunning,
+    /// Şifreli depolardan biri açılamadı.
+    #[error("Uygulama deposu açılamadı: {0}")]
+    Store(StoreError),
+    /// Güvenli oturum belirteci oluşturulamadı.
+    #[error("Güvenli oturum belirteci oluşturulamadı.")]
+    Token,
+    /// Loopback dinleyicisi açılamadı veya adresi okunamadı.
+    #[error("Yerel API başlatılamadı.")]
+    Listener,
+    /// İşleme hattının aşama sırası veya politikası geçersiz.
+    #[error("İşleme hattı kurulamadı.")]
+    Pipeline,
+}
+
+impl From<StoreError> for HostError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::InUse => Self::AlreadyRunning,
+            error => Self::Store(error),
+        }
+    }
+}
+
+/// Yerel API, iş çalışanı ve medya deposunun sahibi.
+///
+/// Depo kilitlerini bırakmadan önce [`Self::shutdown`] çağrılmalıdır.
+pub struct Host {
+    base_url: String,
+    token: String,
+    files: Arc<FileStore>,
+    stop: Option<oneshot::Sender<()>>,
+    server: Option<JoinHandle<std::io::Result<()>>>,
+    worker: Option<WorkerHandle>,
+}
+
+impl fmt::Debug for Host {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Host")
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Host {
+    /// Tokio içinde depoları, gerçek işleme hattını ve kimlik denetimli API'yi açar.
+    /// Algılama modeli yoksa API açılır, işler açık bir model hatasıyla sonlanır.
+    pub async fn start(config: HostConfig) -> Result<Self, HostError> {
+        let jobs_dir = config.data_dir.join("jobs");
+        let files_dir = config.data_dir.join("files");
+        let (jobs, files) = match &config.store_key {
+            StoreKey::Keychain => (JobStore::open(jobs_dir)?, FileStore::open(files_dir)?),
+            StoreKey::Fixed(key) => (
+                JobStore::open_with_key(jobs_dir, key)?,
+                FileStore::open_with_key(files_dir, key)?,
+            ),
+        };
+        let files = Arc::new(files);
+        let pipeline = Arc::new(pipeline::build(&config, Arc::clone(&files))?);
+        let token = new_token()?;
+        let session_token = SessionToken::new(&token).map_err(|_| HostError::Token)?;
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let listener = naso_api::bind(address)
+            .await
+            .map_err(|_| HostError::Listener)?;
+        let address = listener.local_addr().map_err(|_| HostError::Listener)?;
+        let queue = Arc::new(SqliteJobQueue::new(jobs));
+        let state = AppState::new(queue.clone())
+            .with_token(session_token)
+            .with_security(SecurityPolicy::local_default());
+        let worker = Worker::spawn(
+            queue,
+            pipeline,
+            GpuSemaphore::default(),
+            WorkerConfig::default(),
+        );
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(naso_api::serve(listener, state, async move {
+            let _ = stopped.await;
+        }));
+        Ok(Self {
+            base_url: format!("http://{address}"),
+            token,
+            files,
+            stop: Some(stop),
+            server: Some(server),
+            worker: Some(worker),
+        })
+    }
+
+    /// Loopback API'nin port dahil kök adresini verir.
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// 32 rastgele bayttan üretilen 64 onaltılık karakterli oturum belirtecini verir.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// İş girdilerinin yazılabileceği şifreli medya deposunu verir.
+    pub fn files(&self) -> &Arc<FileStore> {
+        &self.files
+    }
+
+    /// API'ye nazik kapanış bildirir, çalışanı durdurur ve depo sahipliğini bırakır.
+    /// Açık kalan HTTP bağlantıları için en fazla beş saniye bekler.
+    /// Çağıranın klonladığı medya deposu, son Arc bırakılana kadar açık kalır.
+    pub async fn shutdown(mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(worker) = self.worker.take() {
+            worker.shutdown().await;
+        }
+        if let Some(mut server) = self.server.take() {
+            match tokio::time::timeout(Duration::from_secs(5), &mut server).await {
+                Ok(Ok(Ok(()))) => {}
+                Ok(_) => tracing::warn!("Yerel API kapanırken hata oluştu."),
+                Err(_) => {
+                    tracing::warn!("Yerel API kapanış süresi doldu.");
+                    server.abort();
+                    let _ = server.await;
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(server) = self.server.take() {
+            server.abort();
+        }
+        // WorkerHandle bırakılınca yeni iş alımı durdurulur.
+    }
+}
+
+fn new_token() -> Result<String, HostError> {
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| HostError::Token)?;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut token = String::with_capacity(64);
+    for byte in bytes {
+        token.push(char::from(HEX[usize::from(byte >> 4)]));
+        token.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+    Ok(token)
+}

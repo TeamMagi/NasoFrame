@@ -11,7 +11,8 @@ alt katman üst katmanı bilmez. Crate'ler arası bağımlılık, gerçekten kul
 | 3 — Algı / görüntü | `imaging`, `perceive` | 0–2 |
 | 4 — Rekonstrüksiyon | `fit` → `refine` | 0–3 |
 | 5 — Uygulama çekirdeği | `worker`, `api` | 0–4 |
-| 6 — Uygulamalar | `desktop/` (Tauri, klinik bilgisayarı) | 0–5 |
+| 6 — Masaüstü ana süreci | `host` (depolar, işleme hattı ve yerel API) | 0–5 |
+| 7 — Uygulamalar | `desktop/` (Tauri, klinik bilgisayarı) | 0–6 |
 
 Çekim uygulaması (`mobile/`, React Native) Rust crate'lerine bağlanmaz; yalnız `link`'in LAN protokolüyle ve `contracts`'tan üretilen TS tipleriyle konuşur.
 

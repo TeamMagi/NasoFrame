@@ -1,0 +1,29 @@
+[package]
+name = "naso-host"
+description = "Masaüstü ana süreci: şifreli depolar, işleme hattı ve yerel API."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+naso-api = { path = "../api" }
+naso-contracts = { path = "../contracts" }
+naso-imaging = { path = "../imaging" }
+naso-license = { path = "../license" }
+naso-perceive = { path = "../perceive" }
+naso-queue = { path = "../queue" }
+naso-store = { path = "../store" }
+naso-worker = { path = "../worker" }
+getrandom = "0.4"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3.27"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[lints]
+workspace = true

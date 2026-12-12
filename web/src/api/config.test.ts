@@ -3,9 +3,31 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApi } from './index';
 import { readApiConfig } from './config';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('API yapılandırması', () => {
+  it('masaüstü kabuğunun adresini ve belirtecini ortamdan öncelikli okur', () => {
+    vi.stubGlobal('window', {
+      __NASOFRAME_API__: { baseUrl: 'http://127.0.0.1:54321/', token: 'sentetik-masaustu-belirteci' },
+    });
+    expect(readApiConfig({ VITE_API_MODE: 'mock', VITE_API_URL: 'http://localhost:48080', VITE_API_TOKEN: 'sentetik-ortam' }))
+      .toEqual({ mode: 'real', baseUrl: 'http://127.0.0.1:54321', token: 'sentetik-masaustu-belirteci' });
+  });
+
+  it('masaüstü bilgisi olmayan tarayıcıda mevcut ortam davranışını korur', () => {
+    vi.stubGlobal('window', {});
+    expect(readApiConfig({ VITE_API_MODE: 'real', VITE_API_TOKEN: 'sentetik-ortam' }))
+      .toEqual({ mode: 'real', baseUrl: 'http://127.0.0.1:48080', token: 'sentetik-ortam' });
+  });
+
+  it('window bulunmayan ortamda varsayılan davranışı korur', () => {
+    vi.stubGlobal('window', undefined);
+    expect(readApiConfig({})).toEqual({ mode: 'mock', baseUrl: 'http://127.0.0.1:48080', token: null });
+  });
+
   it('varsayılan olarak backend gerektirmeyen mock modunu seçer', () => {
     expect(readApiConfig({})).toEqual({ mode: 'mock', baseUrl: 'http://127.0.0.1:48080', token: null });
   });

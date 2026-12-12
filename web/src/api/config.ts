@@ -4,9 +4,19 @@ interface ApiEnvironment {
   readonly VITE_API_TOKEN?: string;
 }
 
+declare global {
+  interface Window {
+    readonly __NASOFRAME_API__?: Readonly<{ baseUrl: string; token: string }>;
+  }
+}
+
 export function readApiConfig(env: ApiEnvironment = import.meta.env): {
   mode: 'mock' | 'real'; baseUrl: string; token: string | null;
 } {
+  const desktop = typeof window === 'undefined' ? undefined : window.__NASOFRAME_API__;
+  if (desktop) {
+    return { mode: 'real', baseUrl: desktop.baseUrl.replace(/\/+$/, ''), token: desktop.token };
+  }
   let mode: 'mock' | 'real' = 'mock';
   if (env.VITE_API_MODE === 'real') mode = 'real';
   else if (env.VITE_API_MODE !== undefined && env.VITE_API_MODE !== 'mock') {

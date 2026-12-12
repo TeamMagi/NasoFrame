@@ -6,6 +6,9 @@ allow = [
 ]
 confidence-threshold = 0.9
 private = { ignore = true }
+# target-lexicon yalnız Linux'ta Tauri'nin GTK derleme bağımlılığıdır (ürüne girmez);
+# LLVM istisnası Apache-2.0'a yalnız ek izin verir (docs/LISANS_KAYDI.md).
+exceptions = [{ crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] }]
 
 [bans]
 multiple-versions = "warn"
