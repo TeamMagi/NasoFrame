@@ -140,7 +140,7 @@ def export_onnx_with_parity(
     test_inputs: Iterable,
     dynamic_axes=None,
     fp16: bool = False,
-    atol: float = 1e-4,
+    atol: float | Mapping[str, float] = 1e-4,
     *,
     warmup: int = 5,
     repeats: int = 30,
@@ -152,6 +152,7 @@ def export_onnx_with_parity(
     ``latency_ms`` is keyed by provider, with median/p95, warmup and repeat counts;
     session.run includes host/device transfers. Use a batch-one example, or a
     dynamic batch axis, for the latency probe. FP16's default tolerance is 1e-2.
+    A tolerance mapping must contain exactly one finite nonnegative value per output.
     The caller's module, device, dtype and training flags are never changed.
     ``parity`` reports checked/skipped status and the PyTorch reference device;
     missing half kernels may skip parity, but never produce a false zero error.
@@ -167,12 +168,18 @@ def export_onnx_with_parity(
         or any(len(set(names)) != len(names) for names in (input_names, output_names))
     ):
         raise ValueError("input and output names must be nonempty and unique")
-    if not math.isfinite(atol) or atol < 0:
+    if isinstance(atol, Mapping):
+        if set(atol) != set(output_names):
+            raise ValueError("atol mapping must match output_names")
+        tolerances = dict(atol)
+    else:
+        if fp16 and atol == 1e-4:
+            atol = 1e-2
+        tolerances = dict.fromkeys(output_names, atol)
+    if any(not math.isfinite(value) or value < 0 for value in tolerances.values()):
         raise ValueError("atol must be finite and nonnegative")
     if warmup < 0 or repeats < 1:
         raise ValueError("warmup must be nonnegative and repeats must be positive")
-    if fp16 and atol == 1e-4:
-        atol = 1e-2
     example = _inputs(example_input, input_names)
     model = copy.deepcopy(module).cpu().float().eval()
     if fp16:
@@ -267,9 +274,10 @@ def export_onnx_with_parity(
                                 initial=0.0,
                             )
                         )
-                        if error > atol:
+                        tolerance = tolerances[name]
+                        if error > tolerance:
                             raise ValueError(
-                                f"ONNX parity failed: {provider}/{name}: {error} > {atol}"
+                                f"ONNX parity failed: {provider}/{name}: {error} > {tolerance}"
                             )
                         errors[name] = max(errors[name], error)
                         provider_errors[provider][name] = max(

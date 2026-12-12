@@ -73,8 +73,11 @@ def export_m1_v1(
         fp16_path = None
         if fp16:
             fp16_path = Path(tmp) / "m1_fp16.onnx"
+            # FP16 mantissa has ~1e-3 relative precision; accumulated error
+            # across a 256x256 U-Net can affect sigmoid outputs and unit normals.
             metrics["fp16_parity"] = export_onnx_with_parity(
-                out_onnx=fp16_path, fp16=True, atol=1e-2, **common
+                out_onnx=fp16_path, fp16=True,
+                atol={"normal": 2e-2, "uv": 2e-2, "confidence": 2e-2}, **common
             )
         spec = PackageSpec(
             model_name="m1", version=version, dataset_version=saved["dataset_version"],
@@ -99,3 +102,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

@@ -2,10 +2,12 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 
 from ml.export.m1_v1 import export_m1_v1
+from ml.export.package import export_onnx_with_parity
 from ml.train.m1_v1_core import M1UNet
 
 
@@ -33,6 +35,17 @@ class M1V1ExportTest(unittest.TestCase):
                 metrics = json.loads((package / "metrics.json").read_text(encoding="utf-8"))
                 self.assertEqual(metrics["loss"], 0.5)
                 self.assertLess(max(metrics["parity"]["max_abs_error"].values()), 1e-4)
+                with patch("ml.export.m1_v1.export_onnx_with_parity", wraps=export_onnx_with_parity) as export:
+                    half_package = export_m1_v1(
+                        checkpoint, root / "models", "1.0.0-half", parity_samples=1, fp16=True
+                    )
+                self.assertEqual(export.call_args_list[1].kwargs["atol"], {
+                    "normal": 0.02, "uv": 0.02, "confidence": 0.02,
+                })
+                half_metrics = json.loads((half_package / "metrics.json").read_text(encoding="utf-8"))
+                self.assertFalse(half_metrics["parity"]["fp16"])
+                self.assertTrue(half_metrics["fp16_parity"]["fp16"])
+                self.assertTrue((half_package / "m1_fp16.onnx").exists())
                 saved["arch"] = "wrong"
                 torch.save(saved, checkpoint)
                 with self.assertRaisesRegex(ValueError, "arch"):

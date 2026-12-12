@@ -84,6 +84,22 @@ class ExportTests(unittest.TestCase):
         for name, tensor in self.model.state_dict().items():
             torch.testing.assert_close(tensor, before[name], rtol=0, atol=0)
 
+    def test_per_output_tolerances(self):
+        def shifted_reference(*args):
+            outputs, device, reason = _reference(*args)
+            return (outputs[0] + 0.015, outputs[1] + 0.005), device, reason
+
+        with patch("ml.export.package._reference", side_effect=shifted_reference):
+            result = self.export(atol={"features": 0.02, "mean": 0.01})
+            self.assertGreater(result["max_abs_error"]["features"], 0.01)
+            with self.assertRaisesRegex(ValueError, "features"):
+                self.export(atol={"features": 0.01, "mean": 0.02})
+            with self.assertRaisesRegex(ValueError, "mean"):
+                self.export(atol={"features": 0.02, "mean": 0.001})
+        for invalid in ({"features": 0.1}, {"features": 0.1, "mean": float("nan")}):
+            with self.subTest(atol=invalid), self.assertRaises(ValueError):
+                self.export(atol=invalid)
+
     def test_dynamic_batches_and_mapping_inputs(self):
         dynamic = {name: {0: "batch"} for name in ("rgb", "features", "mean")}
         result = self.export(
