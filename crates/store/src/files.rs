@@ -62,7 +62,9 @@ impl FileStore {
         let exists = path.try_exists()?;
         let key = load_key(
             &directory,
-            exists || directory.join("jobs.sqlite3").try_exists()?,
+            exists
+                || directory.join("jobs.sqlite3").try_exists()?
+                || directory.join("link.sqlite3").try_exists()?,
         )?;
         let blobs = directory.join("blobs");
         fs::create_dir_all(&blobs)?;

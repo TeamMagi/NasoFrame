@@ -68,7 +68,9 @@ impl JobStore {
         let cipher = {
             let key = load_key(
                 &directory,
-                exists || directory.join("files.sqlite3").try_exists()?,
+                exists
+                    || directory.join("files.sqlite3").try_exists()?
+                    || directory.join("link.sqlite3").try_exists()?,
             )?;
             RecordCipher::new(&key)
         };

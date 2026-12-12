@@ -6,13 +6,13 @@ alt katman üst katmanı bilmez. Crate'ler arası bağımlılık, gerçekten kul
 | Katman | Crate'ler | Bağımlı olabileceği katmanlar |
 |---|---|---|
 | 0 — Sözleşme | `contracts` | — |
-| 1 — Temel | `mesh`, `queue`, `store`, `license`, `link` | 0. `queue`, kalıcı gerçekleme için `store`'u da kullanır |
+| 1 — Temel | `mesh`, `queue`, `store`, `license`, `auth` | 0. `queue` ve `auth`, kalıcılık için `store`'u da kullanır |
 | 2 — Biçim / model | `glb`, `facemodel`, `render`, `nose` | 0–1 |
 | 3 — Algı / görüntü | `imaging`, `perceive` | 0–2 |
 | 4 — Rekonstrüksiyon | `fit` → `refine` | 0–3 |
-| 5 — Uygulama çekirdeği | `worker`, `api` | 0–4 |
-| 6 — Masaüstü ana süreci | `host` (depolar, işleme hattı ve yerel API) | 0–5 |
-| 7 — Uygulamalar | `desktop/` (Tauri, klinik bilgisayarı) | 0–6 |
+| 5 — Uygulama çekirdeği | `worker`, `link`, `api` (`api`, telefon yönetimi için `link`'i kullanır) | 0–4 |
+| 6 — Masaüstü ana süreci | `host` (depolar, işleme hattı, yerel API ve telefon sunucusu) | 0–5 |
+| 7 — Uygulamalar | `desktop/` (Tauri, klinik bilgisayarı), `license-server` (bulut; yalnız `contracts` ve `license`) | 0–6 |
 
 Çekim uygulaması (`mobile/`, React Native) Rust crate'lerine bağlanmaz; yalnız `link`'in LAN protokolüyle ve `contracts`'tan üretilen TS tipleriyle konuşur.
 

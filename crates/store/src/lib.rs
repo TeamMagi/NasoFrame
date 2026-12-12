@@ -6,6 +6,7 @@ mod error;
 mod files;
 mod jobs;
 mod keys;
+mod link;
 
 pub use backup::{
     BackupReport, RecoveryKey, RestoreReport, destroy, destroy_with, restore, restore_with,
@@ -13,8 +14,11 @@ pub use backup::{
 pub use error::StoreError;
 pub use files::{FileReader, FileStore};
 pub use jobs::{JobStore, StoredJobStatus};
+pub use link::{
+    DevicePlatform, DeviceState, LinkDevice, LinkServerIdentity, LinkStore, LinkUpload, UploadState,
+};
 
-// SQLite ayarları iki deponun da dayanıklı yazım ve silme politikasını korur.
+// SQLite ayarları tüm depoların dayanıklı yazım ve silme politikasını korur.
 fn configure(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     let mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
