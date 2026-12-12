@@ -1,0 +1,677 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "NasoFrame Yerel API",
+    "version": "1",
+    "description": "Yerel API varsayılan olarak yalnız loopback üzerinde `127.0.0.1:48080` adresinde dinler; `NASO_API_ADDR` ile yalnız başka bir sayısal loopback adresi seçilebilir. Host sunucusu yalnız `localhost`, `127.0.0.1` veya `[::1]` olabilir; isteğe bağlı port 1–65535 aralığında ve başında sıfır olmadan yazılır. Eksik/geçersiz/çoklu Host veya izin dışı/geçersiz/çoklu Origin 403 üretir.\n\nİzinli Origin listesi: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, `http://127.0.0.1:4173`, `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`. Eşleşme ASCII büyük/küçük harf duyarsız tam eşleşmedir. `NASO_API_ORIGINS` virgülle ayrılmış ek kaynakları kabul eder. Origin başlığı olmayan yerel istemciler Host denetimiyle erişebilir. Reddedilen istekte `access-control-*` başlıkları bulunmaz. CORS kimlik bilgisi veya joker kullanmaz; GET/POST/OPTIONS yöntemlerini, Content-Type/Last-Event-ID istek başlıklarını kabul eder, Location/Retry-After yanıt başlıklarını tarayıcıya açar; ön kontrol önbelleği 600 saniyedir. Kimlik doğrulama henüz yoktur; SAM-15'te eklenecektir.\n\nGeometri metre, burun ölçümleri mm/derece birimindedir; +Y yukarı, +Z ileri, +X kişinin soludur. Yol sürümü `/v1`, gövde sözleşme sürümü `schema_version: 1`'dir. Hatalar application/json türünde ErrorInfo taşır: code, message, stage, file_id, view, retryable. Null alınabilen alanlar da JSON çıktısında bulunur. Her yanıtta X-Content-Type-Options: nosniff ve Referrer-Policy: no-referrer vardır; Cache-Control yalnız SSE 200 için no-cache, diğerlerinde no-store olur.\n\nBilinmeyen yol 404/not_found ve `Yol bulunamadı.`, desteklenmeyen yöntem 405/invalid_input ve `Bu yol bu yöntemi desteklemiyor.`, çözümlenemeyen yol parametresi 400/invalid_input ve `Geçersiz yol parametresi.` döndürür; bu hatalarda retryable false olur. Bu genel yönlendirici davranışları işlem yanıt tablolarına eklenmemiştir. İstisnalar: `OPTIONS` her yolda (bilinmeyen yollar dahil) CORS ön kontrolü sayılır ve gövdesiz 200 döner, Origin izinliyse CORS başlıkları eklenir; `HEAD`, `GET` yollarında gövdesiz yanıtlanır.\n\nSSE için `new EventSource(base + '/v1/jobs/' + jobId + '/events')` ve onmessage içinde JSON.parse(event.data) kullanılabilir; terminal durumda istemci close() çağırmalıdır. fetch ile gövde artımlı okunmalı, UTF-8 ve boş satırla ayrılan olay sınırları korunmalıdır. Olaylar adsızdır (message); data bir ProgressEvent JSON'udur. İlk olay anlık durumdur, id bağlantı başına 1'den artar; geçmiş olayları yeniden oynatma yoktur. İş terminal olduğunda son olayın ardından sunucu akışı kapatır; Last-Event-ID bulunan yeniden bağlantı terminal iş için 204 döndürür. Yaklaşık 15 saniyelik boşluklarda `: canlı` yorumları gönderilir. Yavaş alıcıda kaçan ara olayların yerine güncel durum gönderilir.\n\nGeliştirme sunucusu `naso-api-dev` sahte hat ve sentetik geometri kullanır; depo kökünden `cargo run -p naso-api` ile başlatılır. `file_id: fake:no_face`, perceive aşamasında no_face / `Yüz bulunamadı.` hatasını tetikler. Örneklerde gerçek hasta verisi yoktur."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:48080",
+      "description": "Varsayılan loopback geliştirme sunucusu."
+    }
+  ],
+  "tags": [
+    {
+      "name": "health",
+      "description": "Sunucu sağlığı ve sürümler."
+    },
+    {
+      "name": "jobs",
+      "description": "İş oluşturma, izleme, sonuç ve iptal."
+    }
+  ],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Sunucu sağlığını ve sürümleri getirir",
+        "tags": ["health"],
+        "responses": {
+          "200": {
+            "description": "Sunucu hazırdır.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/HealthResponse"}
+              }
+            }
+          },
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/v1/jobs": {
+      "post": {
+        "operationId": "createJob",
+        "summary": "Yeni işi kuyruğa alır",
+        "description": "Gövde en çok 1048576 bayt (1 MiB) olmalıdır. Content-Type application/json olmalıdır. Sürüm 1, en az bir medya ve boş olmayan her file_id doğrulanır. Kabul yanıtının state alanı queued olur; Location göreli durum yoludur.",
+        "tags": ["jobs"],
+        "requestBody": {
+          "required": true,
+          "description": "Dosya deposundaki sentetik medya kimlikleriyle iş isteği.",
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/JobRequest"}
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "İş queued durumunda kabul edildi.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+              "Location": {"$ref": "#/components/headers/JobLocation"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/JobStatusResponse"},
+                "example": {
+                  "schema_version": 1,
+                  "job_id": "sentetik-is-1",
+                  "state": "queued",
+                  "stage": null,
+                  "stage_progress": null,
+                  "error": null,
+                  "result": null
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+        }
+      }
+    },
+    "/v1/jobs/{job_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/JobIdPath"}
+      ],
+      "get": {
+        "operationId": "getJob",
+        "summary": "İşin güncel durumunu getirir",
+        "tags": ["jobs"],
+        "responses": {
+          "200": {
+            "description": "Güncel durum; başarılı işte result, başarısız işte error doludur.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/JobStatusResponse"}
+              }
+            }
+          },
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/v1/jobs/{job_id}/events": {
+      "parameters": [
+        {"$ref": "#/components/parameters/JobIdPath"}
+      ],
+      "get": {
+        "operationId": "streamJobEvents",
+        "summary": "İşin ilerlemesini SSE ile izler",
+        "description": "İlk olay anlık durumdur; her adsız message olayında id ve ProgressEvent JSON'u taşıyan data vardır. id her bağlantıda 1'den başlar. succeeded/failed/cancelled son olayından sonra akış kapanır. 15 saniyede bir boşta canlılık yorumu gönderilir; yavaş alıcıda ara olaylar atlanıp güncel durum gönderilebilir. Last-Event-ID bir geçmiş imleci değildir; yalnız bitmiş işte yeniden bağlantıyı 204 ile durdurur.",
+        "tags": ["jobs"],
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "Başlığın bulunması yeterlidir; değeri yorumlanmaz. İş bitmişse 204 döner, sürüyorsa yeni anlık görüntüyle 200 akışı başlar.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "UTF-8 SSE akışı; data alanları ProgressEvent şemasına uyar. Gövdenin bütünü JSON değildir.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoCache"}
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Her data değeri components.schemas.ProgressEvent ile tanımlanan JSON nesnesidir."
+                },
+                "example": "id: 1\ndata: {\"schema_version\":1,\"job_id\":\"sentetik-is-1\",\"state\":\"cancelled\",\"stage\":null,\"stage_progress\":null,\"message\":null,\"error\":null,\"at_unix_ms\":1000}\n\n"
+              }
+            }
+          },
+          "204": {
+            "description": "Last-Event-ID başlığı vardır ve iş bitmiştir; gövde ve Content-Type yoktur. EventSource yeniden bağlanmayı bırakır.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            }
+          },
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/v1/jobs/{job_id}/glb": {
+      "parameters": [
+        {"$ref": "#/components/parameters/JobIdPath"}
+      ],
+      "get": {
+        "operationId": "getJobGlb",
+        "summary": "Başarılı işin GLB sonucunu getirir",
+        "description": "queued/running işte 409 conflict, 'İş sonucu henüz hazır değil.' ve retryable true; failed/cancelled işte 409 conflict, 'İşin durumu bu işleme izin vermiyor.' ve retryable false döner.",
+        "tags": ["jobs"],
+        "responses": {
+          "200": {
+            "description": "glTF sihirli baytlarıyla başlayan ikili GLB; geometri metre birimindedir.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "model/gltf-binary": {
+                "schema": {"type": "string", "format": "binary"}
+              }
+            }
+          },
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/v1/jobs/{job_id}/cancel": {
+      "parameters": [
+        {"$ref": "#/components/parameters/JobIdPath"}
+      ],
+      "post": {
+        "operationId": "cancelJob",
+        "summary": "İşin iptalini ister",
+        "description": "queued iş hemen cancelled olur, bekleyen kuyruktan çıkarılır ve terminal olay yayımlanır. running işte yalnız ortak iptal belirteci işaretlenir; yanıt running olarak o anki durumu taşır. Çalışan sonlandırana kadar durum running kalır; son durum SSE veya durum sorgusuyla izlenir. running durumunda yinelenen iptal zararsızdır ve 200 döner. Terminal işe iptal 409 üretir. İptal isteği gövde gerektirmez.",
+        "tags": ["jobs"],
+        "responses": {
+          "200": {
+            "description": "Bekleyen iş cancelled, çalışan iş running durumuyla döner.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/JobStatusResponse"}
+              }
+            }
+          },
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HealthResponse": {
+        "type": "object",
+        "required": ["status", "api_version", "schema_version"],
+        "additionalProperties": false,
+        "properties": {
+          "status": {"type": "string", "const": "ok"},
+          "api_version": {"type": "integer", "const": 1},
+          "schema_version": {"type": "integer", "const": 1}
+        },
+        "example": {"status": "ok", "api_version": 1, "schema_version": 1}
+      },
+      "JobId": {
+        "type": "string",
+        "description": "Opak iş kimliği; UUID biçimi zorunlu tutulmaz.",
+        "example": "sentetik-is-1"
+      },
+      "JobRequest": {
+        "type": "object",
+        "description": "İstemciler yalnız burada tanımlı alanları göndermelidir; sunucu bilinmeyen alanları reddetmez, yok sayar. MediaInput.view her zaman gönderilmelidir (null olabilir); sunucu bu alanı hiç içermeyen isteği de null sayarak kabul eder.",
+        "required": ["schema_version", "quality", "media"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "quality": {"$ref": "#/components/schemas/QualityMode"},
+          "media": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"$ref": "#/components/schemas/MediaInput"}
+          }
+        },
+        "example": {
+          "schema_version": 1,
+          "quality": "fast",
+          "media": [
+            {"file_id": "dosya-1", "kind": "photo", "view": "front"}
+          ]
+        }
+      },
+      "MediaInput": {
+        "type": "object",
+        "required": ["file_id", "kind", "view"],
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {"type": "string", "minLength": 1},
+          "kind": {"$ref": "#/components/schemas/MediaKind"},
+          "view": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/ViewLabel"},
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "MediaKind": {
+        "type": "string",
+        "enum": ["photo", "video"]
+      },
+      "QualityMode": {
+        "type": "string",
+        "enum": ["fast", "high"]
+      },
+      "ViewLabel": {
+        "type": "string",
+        "enum": ["front", "left_oblique", "right_oblique", "left_profile", "right_profile", "basal"]
+      },
+      "JobState": {
+        "type": "string",
+        "enum": ["queued", "running", "succeeded", "failed", "cancelled"]
+      },
+      "JobStatusResponse": {
+        "type": "object",
+        "required": ["schema_version", "job_id", "state", "stage", "stage_progress", "error", "result"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "job_id": {"$ref": "#/components/schemas/JobId"},
+          "state": {"$ref": "#/components/schemas/JobState"},
+          "stage": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/StageKind"},
+              {"type": "null"}
+            ]
+          },
+          "stage_progress": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "error": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/ErrorInfo"},
+              {"type": "null"}
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/GeometryResult"},
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "ProgressEvent": {
+        "type": "object",
+        "required": ["schema_version", "job_id", "state", "stage", "stage_progress", "message", "error", "at_unix_ms"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "job_id": {"$ref": "#/components/schemas/JobId"},
+          "state": {"$ref": "#/components/schemas/JobState"},
+          "stage": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/StageKind"},
+              {"type": "null"}
+            ]
+          },
+          "stage_progress": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "message": {"type": ["string", "null"]},
+          "error": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/ErrorInfo"},
+              {"type": "null"}
+            ]
+          },
+          "at_unix_ms": {"type": "integer", "minimum": 0}
+        },
+        "example": {
+          "schema_version": 1,
+          "job_id": "sentetik-is-1",
+          "state": "running",
+          "stage": "fit",
+          "stage_progress": 0.5,
+          "message": "Sentetik model oturtuluyor.",
+          "error": null,
+          "at_unix_ms": 1000
+        }
+      },
+      "StageKind": {
+        "type": "string",
+        "enum": ["ingest", "perceive", "fit", "refine", "texture", "package"]
+      },
+      "ErrorCode": {
+        "type": "string",
+        "enum": ["invalid_input", "no_face", "missing_view", "model_unavailable", "gpu_unavailable", "timeout", "cancelled", "not_found", "conflict", "internal"]
+      },
+      "ErrorInfo": {
+        "type": "object",
+        "required": ["code", "message", "stage", "file_id", "view", "retryable"],
+        "additionalProperties": false,
+        "properties": {
+          "code": {"$ref": "#/components/schemas/ErrorCode"},
+          "message": {"type": "string", "description": "Hasta verisi içermeyen arayüz mesajı."},
+          "stage": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/StageKind"},
+              {"type": "null"}
+            ]
+          },
+          "file_id": {"type": ["string", "null"]},
+          "view": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/ViewLabel"},
+              {"type": "null"}
+            ]
+          },
+          "retryable": {"type": "boolean"}
+        },
+        "example": {
+          "code": "not_found",
+          "message": "İş bulunamadı.",
+          "stage": null,
+          "file_id": null,
+          "view": null,
+          "retryable": false
+        }
+      },
+      "GeometryResult": {
+        "type": "object",
+        "description": "Metre birimli geometri dosyaları ve köşe eşlemesi. glb_to_rig_vertex[j], GLB köşesi j'nin rig indeksidir; uzunluğu GLB köşe sayısıdır, rig_vertex_count ile eşit olmak zorunda değildir. Her indeks rig_vertex_count değerinden küçüktür; köşeler yeniden sıralanmaz veya birleştirilmez.",
+        "required": ["schema_version", "job_id", "template_hash", "glb_file_id", "rig_file_id", "rig_vertex_count", "glb_to_rig_vertex", "scale", "measurements", "used_views", "skipped_views"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "job_id": {"$ref": "#/components/schemas/JobId"},
+          "template_hash": {"type": "string"},
+          "glb_file_id": {"type": "string"},
+          "rig_file_id": {"type": "string"},
+          "rig_vertex_count": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+          "glb_to_rig_vertex": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 0, "maximum": 4294967295}
+          },
+          "scale": {"$ref": "#/components/schemas/ScaleInfo"},
+          "measurements": {"$ref": "#/components/schemas/NoseMeasurements"},
+          "used_views": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/ViewUse"}
+          },
+          "skipped_views": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/SkippedView"}
+          }
+        },
+        "example": {
+          "schema_version": 1,
+          "job_id": "synthetic-job-001",
+          "template_hash": "synthetic-template-v0",
+          "glb_file_id": "synthetic-glb",
+          "rig_file_id": "synthetic-rig",
+          "rig_vertex_count": 3,
+          "glb_to_rig_vertex": [2, 0, 1, 2],
+          "scale": {"factor": 1.0, "sigma_rel": 0.05, "source": "combined", "estimated": true},
+          "measurements": {
+            "nose_length_mm": 45.0,
+            "tip_projection_mm": 18.0,
+            "alar_width_mm": 30.0,
+            "nasofrontal_angle_deg": 130.0,
+            "nasolabial_angle_deg": 95.0,
+            "dorsal_deviation_mm": null
+          },
+          "used_views": [
+            {"file_id": "synthetic-photo-front", "view": "front"}
+          ],
+          "skipped_views": [
+            {"file_id": "synthetic-photo-side", "view": "left_profile", "reason": "Sentetik bulanıklık örneği."}
+          ]
+        }
+      },
+      "ScaleInfo": {
+        "type": "object",
+        "required": ["factor", "sigma_rel", "source", "estimated"],
+        "additionalProperties": false,
+        "properties": {
+          "factor": {"type": "number", "exclusiveMinimum": 0},
+          "sigma_rel": {"type": "number", "minimum": 0},
+          "source": {"$ref": "#/components/schemas/ScaleSource"},
+          "estimated": {"type": "boolean"}
+        }
+      },
+      "ScaleSource": {
+        "type": "string",
+        "enum": ["known_ipd", "iris", "ipd_prior", "combined"]
+      },
+      "NoseMeasurements": {
+        "type": "object",
+        "description": "Uzunluklar mm, açılar derece; bulunamayan ölçümler null olur.",
+        "required": ["nose_length_mm", "tip_projection_mm", "alar_width_mm", "nasofrontal_angle_deg", "nasolabial_angle_deg", "dorsal_deviation_mm"],
+        "additionalProperties": false,
+        "properties": {
+          "nose_length_mm": {"type": ["number", "null"]},
+          "tip_projection_mm": {"type": ["number", "null"]},
+          "alar_width_mm": {"type": ["number", "null"]},
+          "nasofrontal_angle_deg": {"type": ["number", "null"]},
+          "nasolabial_angle_deg": {"type": ["number", "null"]},
+          "dorsal_deviation_mm": {"type": ["number", "null"]}
+        }
+      },
+      "ViewUse": {
+        "type": "object",
+        "required": ["file_id", "view"],
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {"type": "string"},
+          "view": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/ViewLabel"},
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "SkippedView": {
+        "type": "object",
+        "required": ["file_id", "view", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {"type": "string"},
+          "view": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/ViewLabel"},
+              {"type": "null"}
+            ]
+          },
+          "reason": {"type": "string", "description": "Hasta verisi içermeyen atlama nedeni."}
+        }
+      }
+    },
+    "parameters": {
+      "JobIdPath": {
+        "name": "job_id",
+        "in": "path",
+        "required": true,
+        "description": "İşin opak kimliği.",
+        "schema": {"$ref": "#/components/schemas/JobId"}
+      }
+    },
+    "headers": {
+      "NoSniff": {
+        "required": true,
+        "description": "İçerik türü kestirimini engeller.",
+        "schema": {"type": "string", "const": "nosniff"}
+      },
+      "NoReferrer": {
+        "required": true,
+        "description": "Yönlendiren bilgisinin iletilmesini engeller.",
+        "schema": {"type": "string", "const": "no-referrer"}
+      },
+      "NoStore": {
+        "required": true,
+        "description": "SSE 200 dışındaki yanıtlar saklanmaz.",
+        "schema": {"type": "string", "const": "no-store"}
+      },
+      "NoCache": {
+        "required": true,
+        "description": "SSE 200 yanıtının önbellek ilkesi.",
+        "schema": {"type": "string", "const": "no-cache"}
+      },
+      "JobLocation": {
+        "required": true,
+        "description": "Oluşturulan işin göreli durum yolu: /v1/jobs/{job_id}.",
+        "schema": {"type": "string"},
+        "example": "/v1/jobs/sentetik-is-1"
+      },
+      "RetryAfter": {
+        "required": true,
+        "description": "Yeniden denemeden önce beklenecek saniye sayısı: 5.",
+        "schema": {"type": "string", "const": "5"}
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "invalid_input, retryable false. Bozuk JSON veya çözümlenemeyen gövde: 'Geçersiz istek gövdesi.'; sözleşme doğrulaması reddi: 'Geçersiz iş isteği.'.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "examples": {
+              "invalidBody": {
+                "summary": "Bozuk JSON veya alan türü",
+                "value": {"code": "invalid_input", "message": "Geçersiz istek gövdesi.", "stage": null, "file_id": null, "view": null, "retryable": false}
+              },
+              "invalidRequest": {
+                "summary": "Sözleşme doğrulaması reddi",
+                "value": {"code": "invalid_input", "message": "Geçersiz iş isteği.", "stage": null, "file_id": null, "view": null, "retryable": false}
+              }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "İzinli olmayan Host veya Origin: invalid_input, 'Bu kaynaktan erişime izin verilmiyor.', retryable false. access-control-* başlıkları yoktur.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "invalid_input", "message": "Bu kaynaktan erişime izin verilmiyor.", "stage": null, "file_id": null, "view": null, "retryable": false}
+          }
+        }
+      },
+      "NotFound": {
+        "description": "not_found, 'İş bulunamadı.', retryable false.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "not_found", "message": "İş bulunamadı.", "stage": null, "file_id": null, "view": null, "retryable": false}
+          }
+        }
+      },
+      "Conflict": {
+        "description": "conflict. GLB için queued/running: 'İş sonucu henüz hazır değil.', retryable true. GLB için failed/cancelled veya terminal işi iptal: 'İşin durumu bu işleme izin vermiyor.', retryable false.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "examples": {
+              "resultNotReady": {
+                "summary": "GLB henüz hazır değil",
+                "value": {"code": "conflict", "message": "İş sonucu henüz hazır değil.", "stage": null, "file_id": null, "view": null, "retryable": true}
+              },
+              "invalidState": {
+                "summary": "Durum işleme izin vermiyor",
+                "value": {"code": "conflict", "message": "İşin durumu bu işleme izin vermiyor.", "stage": null, "file_id": null, "view": null, "retryable": false}
+              }
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "1 MiB üst sınırı aşıldı: invalid_input, 'İstek gövdesi çok büyük.', retryable false.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "invalid_input", "message": "İstek gövdesi çok büyük.", "stage": null, "file_id": null, "view": null, "retryable": false}
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "description": "invalid_input, 'İçerik türü application/json olmalı.', retryable false.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "invalid_input", "message": "İçerik türü application/json olmalı.", "stage": null, "file_id": null, "view": null, "retryable": false}
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "Kuyruk dolu: internal, 'Kuyruk dolu, biraz sonra yeniden deneyin.', retryable true. Retry-After: 5 saniye.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+          "Retry-After": {"$ref": "#/components/headers/RetryAfter"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "internal", "message": "Kuyruk dolu, biraz sonra yeniden deneyin.", "stage": null, "file_id": null, "view": null, "retryable": true}
+          }
+        }
+      }
+    }
+  }
+}

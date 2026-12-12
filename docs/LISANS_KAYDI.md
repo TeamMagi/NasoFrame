@@ -24,6 +24,7 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | tracing-subscriber (Rust crate, `api` ikilisi) | 0.3.x | https://crates.io/crates/tracing-subscriber | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
 | uuid (Rust crate, `queue`, rastgele iş kimliği) | 1.x | https://crates.io/crates/uuid | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
 | anyhow (Rust crate, `api` ikilisi) | 1.x | https://crates.io/crates/anyhow | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| jsonschema (Rust crate, `api`, yalnız test: OpenAPI belgesine karşı yanıt doğrulaması) | 0.65.x | https://crates.io/crates/jsonschema | MIT | — | — | Evet | Hayır (yalnız geliştirme; ürüne girmez) | Samet | 2026-12-12 |
 | PyTorch (`ml/train`, çevrimdışı) | 2.12.0.dev20260408, `6b1da8d` | https://github.com/pytorch/pytorch/blob/6b1da8db53541ea06a7d5d6ca508938485bf1660/LICENSE | BSD-3-Clause | — | — | Evet | [Lisans metni](lisanslar/pytorch-2026-12-10.txt) | Codex | 2026-12-10 |
 | ONNX (`ml/export`, çevrimdışı) | 1.21.0 | https://github.com/onnx/onnx/blob/v1.21.0/LICENSE | Apache-2.0 | — | — | Evet | [Lisans metni](lisanslar/onnx-2026-12-10.txt) | Codex | 2026-12-10 |
 | ONNX Runtime Python (`ml/export`, çevrimdışı parite) | 1.27.0 | https://github.com/microsoft/onnxruntime/blob/v1.27.0/LICENSE | MIT | — | — | Evet | [Lisans metni](lisanslar/onnxruntime-2026-12-10.txt) | Codex | 2026-12-10 |
