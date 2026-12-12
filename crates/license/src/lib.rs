@@ -1,4 +1,15 @@
-//! Model manifestlerinin alan ayrımlı Ed25519 imzaları.
+//! Ağsız lisans çekirdeği ve model manifestlerinin alan ayrımlı Ed25519 imzaları.
+
+pub mod activation;
+pub mod license_token;
+
+pub use activation::{
+    ActivateRequest, ActivationError, DeactivateRequest, InstallKey, LicenseKey, RefreshRequest,
+};
+pub use license_token::{
+    Evaluation, LicenseClaims, LicenseState, LicenseToken, LicenseTokenError, evaluate,
+    sign_license, verify_license,
+};
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
