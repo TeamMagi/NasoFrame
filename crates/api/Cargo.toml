@@ -7,6 +7,14 @@ license.workspace = true
 publish = false
 
 [dependencies]
+naso-contracts = { path = "../contracts" }
+naso-glb = { path = "../glb" }
+naso-mesh = { path = "../mesh" }
+naso-queue = { path = "../queue" }
+tokio = { version = "1", features = ["rt"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 
 [lints]
 workspace = true

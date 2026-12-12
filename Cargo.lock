@@ -515,6 +515,13 @@ dependencies = [
 [[package]]
 name = "naso-api"
 version = "0.1.0"
+dependencies = [
+ "naso-contracts",
+ "naso-glb",
+ "naso-mesh",
+ "naso-queue",
+ "tokio",
+]
 
 [[package]]
 name = "naso-contracts"
