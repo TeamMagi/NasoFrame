@@ -16,6 +16,7 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
+from ml.export.m6 import export_m6
 from ml.synth.camera import build_phone_camera
 from ml.train import m6
 from ml.train.m6_core import POSE_CLASSES, QUALITY_CLASSES, M6Net
@@ -87,8 +88,9 @@ class M6TrainTests(unittest.TestCase):
         checkpoint = torch.load(out, map_location="cpu", weights_only=True)
         self.assertEqual(set(checkpoint), {
             "schema_version", "arch", "config", "state_dict", "dataset_version", "seed",
-            "epoch", "metrics", "pose_classes", "quality_classes", "class_counts",
+            "epoch", "metrics", "pose_classes", "quality_classes", "class_counts", "model",
         })
+        self.assertEqual(checkpoint["model"], {})
         self.assertEqual(checkpoint["schema_version"], 1)
         self.assertEqual(checkpoint["arch"], M6Net.arch)
         self.assertEqual(checkpoint["config"], {"size": 64})
@@ -271,6 +273,28 @@ class M6TrainTests(unittest.TestCase):
             m6._save_checkpoint(out, {})
         self.assertEqual(out.read_bytes(), b"previous checkpoint")
         self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_flame_model_metadata_persists_through_export_without_snapshot(self):
+        manifest = copy.deepcopy(self.manifest)
+        manifest.pop("version", None)
+        manifest["model"] = {"vertex_count": 5023, "template_hash": "632527ca26eb64ae"}
+        canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        manifest["version"] = hashlib.sha256(canonical).hexdigest()
+        (self.root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+        out = self.root / "output" / "m6_flame.pt"
+        with redirect_stdout(io.StringIO()):
+            m6.train_m6(self.root, out, epochs=1, batch_size=4, size=128, device="cpu", seed=7)
+        pkg = export_m6(out, self.root / "exported", "1.0.0-flame-ckpt", snapshot=None, parity_samples=1)
+        exported_manifest = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            exported_manifest["license"]["attribution"],
+            "FLAME 2023 Open (CC-BY-4.0) şablon geometrisi üzerinde sentetik eğitim",
+        )
+        self.assertIn(
+            "FLAME 2023 Open (5023 köşe, CC-BY-4.0)",
+            (pkg / "MODEL_CARD.md").read_text(encoding="utf-8"),
+        )
 
 
 if __name__ == "__main__":

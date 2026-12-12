@@ -19,7 +19,7 @@ mlruns/
 *.npy
 *.npz
 *.pkl
-/models/**/
+/models/*
 !/models/README.md
 /data/
 /ml/data/
@@ -38,5 +38,6 @@ jobs.lock
 # Editör / OS
 .idea/
 .vscode/
+.claude/
 .DS_Store
 Thumbs.db

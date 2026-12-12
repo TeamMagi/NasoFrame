@@ -64,18 +64,19 @@ def load_synth_snapshot(snapshot: Path, verify_hashes: bool = True) -> tuple[dic
     return manifest, samples
 
 
-def compute_face_crop(landmarks_2d, mask, h, w, margin=0.25):
+def compute_face_crop(landmarks_2d, mask, h, w, margin=0.25, *, policy="landmark_first"):
+    if policy not in ("landmark_first", "mask_first"):
+        raise ValueError(f"Geçersiz kırpma politikası: {policy}")
     points = [(float(p[0]), float(p[1])) for p in landmarks_2d.values()
-              if len(p) >= 3 and p[2] and np.isfinite(p[0]) and np.isfinite(p[1])]
+              if len(p) >= 3 and bool(p[2]) and np.isfinite(p[0]) and np.isfinite(p[1])]
+    ys, xs = np.nonzero(mask)
+    landmark_box = None
     if points:
-        xs, ys = np.asarray(points).T
-        left, right, top, bottom = xs.min(), xs.max(), ys.min(), ys.max()
-    else:
-        ys, xs = np.nonzero(mask)
-        if len(xs):
-            left, right, top, bottom = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
-        else:
-            left, right, top, bottom = 0, w, 0, h
+        px, py = np.asarray(points).T
+        landmark_box = (px.min(), px.max(), py.min(), py.max())
+    mask_box = (xs.min(), xs.max() + 1, ys.min(), ys.max() + 1) if len(xs) else None
+    order = (mask_box, landmark_box) if policy == "mask_first" else (landmark_box, mask_box)
+    left, right, top, bottom = next((box for box in order if box is not None), (0, w, 0, h))
     side = max(1, math.ceil(max(right - left, bottom - top) * (1 + 2 * margin)))
     x0 = math.floor((left + right - side) / 2)
     y0 = math.floor((top + bottom - side) / 2)
@@ -122,8 +123,13 @@ class _SynthDataset(Dataset):
     def set_epoch(self, e):
         self.epoch = int(e)
 
+    def _norm_index(self, index):
+        return index % len(self.samples) if index < 0 and self.samples else index
+
     def _rng(self, index):
-        return np.random.default_rng(np.random.SeedSequence([self.seed, self.epoch, index]))
+        return np.random.default_rng(
+            np.random.SeedSequence([self.seed, self.epoch, self._norm_index(index)])
+        )
 
     def _load(self, index):
         sample = self.samples[index]
@@ -132,8 +138,7 @@ class _SynthDataset(Dataset):
         with np.load(sample.labels_path, allow_pickle=False) as data:
             labels = {key: data[key] for key in ("cam_normal", "uv", "mask", "region_seg")}
         h, w = rgb.shape[:2]
-        landmarks = {} if np.any(labels["mask"]) else sample.landmarks_2d
-        box = compute_face_crop(landmarks, labels["mask"], h, w)
+        box = compute_face_crop(sample.landmarks_2d, labels["mask"], h, w, policy="mask_first")
         return sample, crop_and_resize(rgb, labels, box, self.size)
 
 
@@ -171,14 +176,14 @@ class SynthM6Dataset(_SynthDataset):
     def _load(self, index):
         # Pose and silhouette need the whole face mask. Visible nose/eye landmarks
         # can cover just one pixel or a small surface patch, especially in profile
-        # views. Both M1 and M6 use mask-first cropping (M1 via _SynthDataset).
+        # views. Both M1 and M6 use policy="mask_first" (M1 via _SynthDataset).
         sample = self.samples[index]
         with Image.open(sample.rgb_path) as image:
             rgb = np.asarray(image.convert("RGB"))
         with np.load(sample.labels_path, allow_pickle=False) as data:
             mask = data["mask"]
-        landmarks = {} if np.any(mask) else sample.landmarks_2d
-        box = compute_face_crop(landmarks, mask, *rgb.shape[:2])
+        h, w = rgb.shape[:2]
+        box = compute_face_crop(sample.landmarks_2d, mask, h, w, policy="mask_first")
         rgb = _resize(_crop(rgb, box), self.size, Image.Resampling.BILINEAR) / 255.0
         return sample, {"rgb": rgb}
 
@@ -189,7 +194,7 @@ class SynthM6Dataset(_SynthDataset):
         # Validation corruptions depend only on seed/index, never epoch or read
         # order. Use the same 50% mixture as training, without validation flips.
         rng = (self._rng(index) if self.train else
-               np.random.default_rng(np.random.SeedSequence([self.seed, 0, index])))
+               np.random.default_rng(np.random.SeedSequence([self.seed, 0, self._norm_index(index)])))
         if self.quality_augmentation and rng.random() < 0.5:
             kind = rng.choice(["blur", "overexposed", "underexposed"])
             meta["distortion"] = str(kind)

@@ -10,6 +10,7 @@ import shutil
 import struct
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from io import BytesIO
@@ -49,6 +50,18 @@ _GENERATOR = "nasoframe.gor4.synth.v1"
 _GENERATOR_V2 = "nasoframe.gor5.synth.v2"
 _LABELS = ("cam_normal", "uv", "depth", "mask", "region_seg")
 _LABELS_V2 = (*_LABELS, "seg", "occlusion")
+_V2_CODE_MODULES = (
+    "accessories.py",
+    "augment.py",
+    "camera.py",
+    "labels.py",
+    "lighting.py",
+    "model.py",
+    "pipeline.py",
+    "raster.py",
+    "sampling.py",
+    "texture.py",
+)
 
 
 @dataclass(frozen=True)
@@ -522,17 +535,33 @@ def _validate_completed_shard(
             return None
         start = shard_index * config.shard_size
         for offset, row in enumerate(sidecar_rows):
-            sample_id = f"synthetic-{start + offset:06d}"
+            if not isinstance(row, dict):
+                return None
+            index = start + offset
+            sample_id = f"synthetic-{index:06d}"
             sample_prefix = f"{prefix}{sample_id}"
+            expected_split = (
+                "validation" if index % config.val_modulus == 0 else "train"
+            )
             expected_row_paths = {
                 "rgb": f"{sample_prefix}/rgb.jpg",
                 "labels": f"{sample_prefix}/labels.npz",
             }
+            lighting = row.get("lighting")
             if (
-                row["sample_id"] != sample_id
-                or row["paths"] != expected_row_paths
-                or row["sha256"]
+                row.get("sample_id") != sample_id
+                or row.get("split") != expected_split
+                or row.get("source") != "synthetic"
+                or "consent_ref" not in row
+                or row["consent_ref"] is not None
+                or row.get("paths") != expected_row_paths
+                or row.get("sha256")
                 != {key: tracked[path]["sha256"] for key, path in expected_row_paths.items()}
+                or not isinstance(row.get("accessories"), dict)
+                or not isinstance(lighting, dict)
+                or not isinstance(lighting.get("lights"), list)
+                or not isinstance(lighting.get("flash"), dict)
+                or not isinstance(row.get("augment"), dict)
             ):
                 return None
     except (OSError, KeyError, TypeError, ValueError, UnicodeError):
@@ -616,7 +645,12 @@ def _stage_and_build_v2(
                 if partial.exists():
                     _check_links(partial)
                     shutil.rmtree(partial)
-                (staging / f"{shard_id}.jsonl").unlink(missing_ok=True)
+                sidecar_path = staging / f"{shard_id}.jsonl"
+                _check_links(sidecar_path)
+                if sidecar_path.is_dir():
+                    shutil.rmtree(sidecar_path)
+                else:
+                    sidecar_path.unlink(missing_ok=True)
 
     pending_indices = [i for i in range(shard_count) if i not in cached]
     if pending_indices and environments is None:
@@ -671,15 +705,109 @@ def _stage_and_build_v2(
     return destination
 
 
+def _v2_code_fingerprint() -> str:
+    """Hash sorted synth module bytes so code/renderer edits invalidate resume staging."""
+    synth_dir = Path(__file__).resolve().parent
+    digest = sha256()
+    for name in sorted(_V2_CODE_MODULES):
+        path = synth_dir / name
+        if not path.is_file():
+            raise FileNotFoundError(f"Sentetik modül dosyası bulunamadı: {path}")
+        _check_links(path)
+        data = path.read_bytes()
+        digest.update(name.encode("utf-8"))
+        digest.update(b"\x00")
+        digest.update(len(data).to_bytes(8, "little"))
+        digest.update(data)
+    return digest.hexdigest()
+
+
+@contextmanager
+def _staging_lock(staging: Path):
+    """Acquire a non-blocking exclusive OS file lock on ``staging / '.lock'``."""
+    lock_path = staging / ".lock"
+    _check_links(lock_path)
+    with lock_path.open("a+b") as handle:
+        fd = handle.fileno()
+        locked = False
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"0")
+                    handle.flush()
+                handle.seek(0)
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                except OSError as error:
+                    raise RuntimeError(
+                        f"Aynı resume_dir üzerinde başka bir üretim süreci çalışıyor: {staging}"
+                    ) from error
+                locked = True
+            else:
+                import fcntl
+
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError as error:
+                    raise RuntimeError(
+                        f"Aynı resume_dir üzerinde başka bir üretim süreci çalışıyor: {staging}"
+                    ) from error
+                locked = True
+            yield
+        finally:
+            if locked:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def _prepare_resume_staging(staging: Path, resume_meta: dict) -> None:
+    """Validate ``resume_meta.json`` and purge stale staging payloads on mismatch."""
+    meta_path = staging / "resume_meta.json"
+    _check_links(meta_path)
+    meta_valid = False
+    if meta_path.is_file():
+        try:
+            meta_valid = json.loads(meta_path.read_bytes()) == resume_meta
+        except (OSError, TypeError, ValueError, UnicodeError):
+            meta_valid = False
+    if not meta_valid:
+        if meta_path.is_dir():
+            shutil.rmtree(meta_path)
+        content_dir = staging / "content"
+        if content_dir.exists() or content_dir.is_symlink():
+            _check_links(content_dir)
+            if content_dir.is_dir():
+                shutil.rmtree(content_dir)
+            else:
+                content_dir.unlink()
+        for sidecar in staging.glob("*.jsonl"):
+            _check_links(sidecar)
+            if sidecar.is_dir():
+                shutil.rmtree(sidecar)
+            else:
+                sidecar.unlink()
+        meta_path.write_bytes(_json_bytes(resume_meta))
+
+
 def _generate_dataset_v2(store, config, *, resume_dir: Path | None = None):
     store = Path(store)
     _check_links(store)
     metadata = _metadata_v2(
         config, load_face_asset(config.nfm_path, config.topology_path)
     )
-    environments = _load_environments(config)
     store.mkdir(parents=True, exist_ok=True)
     if resume_dir is None:
+        environments = _load_environments(config)
         with TemporaryDirectory(prefix=".synth-", dir=store) as staging:
             return _stage_and_build_v2(
                 store,
@@ -692,18 +820,22 @@ def _generate_dataset_v2(store, config, *, resume_dir: Path | None = None):
     resume_root = Path(resume_dir)
     _check_links(resume_root)
     resume_root.mkdir(parents=True, exist_ok=True)
-    resume_key = sha256(_json_bytes(metadata)).hexdigest()[:16]
+    code_fp = _v2_code_fingerprint()
+    resume_meta = {"metadata": metadata, "code_fingerprint": code_fp}
+    resume_key = sha256(_json_bytes(resume_meta)).hexdigest()[:16]
     staging = resume_root / f"synth-v2-{resume_key}"
     _check_links(staging)
     staging.mkdir(parents=True, exist_ok=True)
-    destination = _stage_and_build_v2(
-        store,
-        config,
-        metadata,
-        staging,
-        resumable=True,
-        environments=environments,
-    )
+    with _staging_lock(staging):
+        _prepare_resume_staging(staging, resume_meta)
+        destination = _stage_and_build_v2(
+            store,
+            config,
+            metadata,
+            staging,
+            resumable=True,
+            environments=None,
+        )
     shutil.rmtree(staging, ignore_errors=True)
     return destination
 

@@ -110,46 +110,46 @@ function Invoke-FlameZipDownload {
     $response = $null
 
     try {
-        if ($useEnvPassword) {
-            $plainPassword = $env:FLAME_PASSWORD
-        } else {
-            $ptr = [System.Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($securePassword)
-            $plainPassword = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($ptr)
+        try {
+            if ($useEnvPassword) {
+                $plainPassword = $env:FLAME_PASSWORD
+            } else {
+                $ptr = [System.Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($securePassword)
+                $plainPassword = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($ptr)
+            }
+
+            $encodedUser = [System.Net.WebUtility]::UrlEncode($username.Trim())
+            $encodedPass = [System.Net.WebUtility]::UrlEncode($plainPassword)
+            $formBody = "username=$encodedUser&password=$encodedPass"
+            $content = New-Object System.Net.Http.StringContent($formBody, [System.Text.Encoding]::UTF8, "application/x-www-form-urlencoded")
+
+            $handler = New-Object System.Net.Http.HttpClientHandler
+            $handler.AllowAutoRedirect = $true
+            $client = New-Object System.Net.Http.HttpClient($handler)
+            $client.Timeout = [TimeSpan]::FromMinutes(15)
+
+            Write-Host "[İNDİRİLİYOR] FLAME2023Open.zip <- $Url"
+            $response = $client.PostAsync($Url, $content).GetAwaiter().GetResult()
+        }
+        finally {
+            $plainPassword = $null
+            $encodedPass = $null
+            $formBody = $null
+            $encodedUser = $null
+            if ($ptr -ne [IntPtr]::Zero) {
+                [System.Runtime.InteropServices.Marshal]::ZeroFreeGlobalAllocUnicode($ptr)
+                $ptr = [IntPtr]::Zero
+            }
+            if ($null -ne $securePassword) {
+                $securePassword.Dispose()
+                $securePassword = $null
+            }
+            if ($null -ne $content) {
+                $content.Dispose()
+                $content = $null
+            }
         }
 
-        $encodedUser = [System.Net.WebUtility]::UrlEncode($username.Trim())
-        $encodedPass = [System.Net.WebUtility]::UrlEncode($plainPassword)
-        $formBody = "username=$encodedUser&password=$encodedPass"
-        $content = New-Object System.Net.Http.StringContent($formBody, [System.Text.Encoding]::UTF8, "application/x-www-form-urlencoded")
-
-        $handler = New-Object System.Net.Http.HttpClientHandler
-        $handler.AllowAutoRedirect = $true
-        $client = New-Object System.Net.Http.HttpClient($handler)
-        $client.Timeout = [TimeSpan]::FromMinutes(15)
-
-        Write-Host "[İNDİRİLİYOR] FLAME2023Open.zip <- $Url"
-        $response = $client.PostAsync($Url, $content).GetAwaiter().GetResult()
-    }
-    finally {
-        $plainPassword = $null
-        $encodedPass = $null
-        $formBody = $null
-        $encodedUser = $null
-        if ($ptr -ne [IntPtr]::Zero) {
-            [System.Runtime.InteropServices.Marshal]::ZeroFreeGlobalAllocUnicode($ptr)
-            $ptr = [IntPtr]::Zero
-        }
-        if ($null -ne $securePassword) {
-            $securePassword.Dispose()
-            $securePassword = $null
-        }
-        if ($null -ne $content) {
-            $content.Dispose()
-            $content = $null
-        }
-    }
-
-    try {
         if (-not $response.IsSuccessStatusCode) {
             $statusCode = [int]$response.StatusCode
             [Console]::Error.WriteLine("HATA: FLAME indirme isteği başarısız oldu (HTTP $statusCode).")
@@ -248,7 +248,11 @@ function Invoke-CheckedCommand {
     }
 }
 
-$ResolvedOutDirInput = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+if ([System.IO.Path]::IsPathRooted($OutDir)) {
+    $ResolvedOutDirInput = $OutDir
+} else {
+    $ResolvedOutDirInput = Join-Path $RepoRoot $OutDir
+}
 New-Item -ItemType Directory -Force -Path $ResolvedOutDirInput | Out-Null
 $ResolvedOutDir = (Resolve-Path -LiteralPath $ResolvedOutDirInput).Path
 $ResolvedPython = Resolve-PythonExecutable -Candidate $PythonExe -RootDir $RepoRoot
@@ -311,7 +315,13 @@ try {
     $verifyScript = "import sys; from pathlib import Path; from ml.synth.model import load_face_asset; asset = load_face_asset(Path(sys.argv[1]), Path(sys.argv[2])); assert asset.vertex_count == 5023 and asset.face_count == 9976 and asset.template_hash == '632527ca26eb64ae'; print('[DOGRULANDI]', asset.vertex_count, asset.face_count, asset.template_hash)"
     Invoke-CheckedCommand -FilePath $ResolvedPython -Arguments @("-c", $verifyScript, $NfmPath, $TopologyContractRelPath) -StepName "load_face_asset topoloji doğrulaması"
 
-    if (-not $SkipRustParity) {
+    $defaultFlameDir = (Join-Path $RepoRoot "models\flame").TrimEnd('\', '/')
+    $normalizedOutDir = $ResolvedOutDir.TrimEnd('\', '/')
+    if ($SkipRustParity) {
+        Write-Host "[ATLANDI] -SkipRustParity nedeniyle Rust parite testi çalıştırılmadı."
+    } elseif ($normalizedOutDir -ine $defaultFlameDir) {
+        Write-Warning "[ATLANDI] Özel -OutDir ($ResolvedOutDir) kullanıldığı için Rust parite testi atlandı: crates/facemodel/tests/parity.rs varsayılan olarak models/flame/flame2023_open.nfm yolunu sabit kodlar."
+    } else {
         Write-Host "[RUST PARİTE] cargo test -p naso-facemodel --test parity"
         $oldPath = $env:PATH
         try {
@@ -350,8 +360,6 @@ try {
         finally {
             $env:PATH = $oldPath
         }
-    } else {
-        Write-Host "[ATLANDI] -SkipRustParity nedeniyle Rust parite testi çalıştırılmadı."
     }
 }
 finally {

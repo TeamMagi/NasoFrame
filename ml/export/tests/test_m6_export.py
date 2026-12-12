@@ -6,13 +6,17 @@ import math
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 import onnxruntime as ort
 import torch
+from PIL import Image
 
 from ml.export.m6 import export_m6, main
+from ml.export.package import export_onnx_with_parity
 from ml.train.m6_core import POSE_CLASSES, QUALITY_CLASSES, M6Net
+from ml.train.synth_dataset import SynthM6Dataset, load_synth_snapshot
 
 
 def _assert_m6_contract_manifest(
@@ -94,6 +98,69 @@ def _assert_m6_contract_manifest(
     return manifest
 
 
+def _write_snapshot(root: Path, vertex_count: int) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    yy, xx = np.mgrid[:64, :64]
+    mask = ((xx - 32) ** 2 + (yy - 32) ** 2 < 24**2).astype(np.uint8)
+    normal = np.zeros((64, 64, 3), dtype=np.float32)
+    normal[..., 2] = -mask
+    uv = np.stack((xx / 63, yy / 63), axis=-1).astype(np.float32) * mask[..., None]
+    region = mask.copy()
+    frame = root / "frames" / "synthetic-00000"
+    frame.mkdir(parents=True)
+    rgb = np.stack((xx * 3, yy * 3, mask * 180), axis=-1).astype(np.uint8)
+    Image.fromarray(rgb).save(frame / "rgb.jpg")
+    np.savez(
+        frame / "labels.npz",
+        cam_normal=normal,
+        uv=uv,
+        mask=mask,
+        region_seg=region,
+        depth=mask.astype(np.float32),
+    )
+    files = []
+    paths, hashes = {}, {}
+    for key, filename in (("rgb", "rgb.jpg"), ("labels", "labels.npz")):
+        rel = (frame / filename).relative_to(root).as_posix()
+        digest = hashlib.sha256((frame / filename).read_bytes()).hexdigest()
+        files.append({"path": rel, "sha256": digest, "bytes": (frame / filename).stat().st_size})
+        paths[key], hashes[key] = rel, digest
+    row = {
+        "sample_id": "synthetic-00000",
+        "split": "validation",
+        "source": "synthetic",
+        "consent_ref": None,
+        "paths": paths,
+        "sha256": hashes,
+        "camera": {},
+        "params": {},
+        "landmarks_2d": {"a": [10, 10, True], "b": [52, 52, True]},
+    }
+    (root / "samples.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    samples_digest = hashlib.sha256((root / "samples.jsonl").read_bytes()).hexdigest()
+    files.append({"path": "samples.jsonl", "sha256": samples_digest, "bytes": (root / "samples.jsonl").stat().st_size})
+    manifest = {
+        "schema_version": 1,
+        "generator": "nasoframe.gor4.synth.v1",
+        "seed": 0,
+        "sample_count": 1,
+        "splits": {"train": 0, "validation": 1},
+        "model": {
+            "template_hash": "0000000000000000",
+            "vertex_count": vertex_count,
+            "face_count": 1,
+            "regions": ["face"],
+        },
+        "image_size": {"width": 64, "height": 64},
+        "config": {},
+        "files": sorted(files, key=lambda item: item["path"]),
+    }
+    manifest["version"] = hashlib.sha256(
+        json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
 class M6ExportTest(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
@@ -145,10 +212,15 @@ class M6ExportTest(unittest.TestCase):
                 },
             },
         )
+        preprocess = json.loads((package / "preprocess.json").read_text(encoding="utf-8"))
+        self.assertEqual(preprocess["face_crop"]["policy"], "mask_first")
+        self.assertEqual(preprocess["face_crop"]["padding"], "edge")
+        self.assertEqual(preprocess["dtype"], "float32")
+        self.assertEqual(preprocess["channel_order"], "CHW")
         card = (package / "MODEL_CARD.md").read_text(encoding="utf-8")
         self.assertIn("- Şablon geometrisi: sentetik (şablon köşe sayısı kaydedilmedi).", card)
         self.assertNotIn("FLAME 2023 Open", card)
-        self.assertIn("0.50", card)
+        self.assertIn("0.5000", card)
         self.assertNotIn("0,26", card)
         session = ort.InferenceSession(str(package / "m6.onnx"), providers=["CPUExecutionProvider"])
         outputs = session.run(None, {"rgb": np.random.default_rng(1).random((2, 3, 128, 128), dtype=np.float32)})
@@ -161,8 +233,14 @@ class M6ExportTest(unittest.TestCase):
         torch.save(self.data, self.checkpoint)
         package = export_m6(self.checkpoint, self.root, "1.0.0-acc", parity_samples=1)
         card = (package / "MODEL_CARD.md").read_text(encoding="utf-8")
-        self.assertIn("0.84", card)
+        self.assertIn("0.8400", card)
         self.assertNotIn("0,26", card)
+
+        self.data["metrics"]["pose_accuracy"] = 0.605
+        torch.save(self.data, self.checkpoint)
+        rounding_pkg = export_m6(self.checkpoint, self.root, "1.0.0-acc-605", parity_samples=1)
+        rounding_card = (rounding_pkg / "MODEL_CARD.md").read_text(encoding="utf-8")
+        self.assertIn("0.6050", rounding_card)
 
         del self.data["metrics"]["pose_accuracy"]
         torch.save(self.data, self.checkpoint)
@@ -228,6 +306,61 @@ class M6ExportTest(unittest.TestCase):
                 torch.save(bad, self.checkpoint)
                 with self.assertRaisesRegex(ValueError, "class lists"):
                     export_m6(self.checkpoint, self.root, "bad")
+
+    def test_fp16_export_and_cli(self):
+        package = export_m6(self.checkpoint, self.root, "1.0.0-fp16", parity_samples=2, fp16=True)
+        main([
+            "--checkpoint", str(self.checkpoint),
+            "--out", str(self.root),
+            "--version", "1.0.0-fp16-cli",
+            "--parity-samples", "2",
+            "--fp16",
+        ])
+        cli_package = self.root / "m6" / "1.0.0-fp16-cli"
+        for pkg in (package, cli_package):
+            self.assertTrue((pkg / "m6_fp16.onnx").is_file())
+            metrics = json.loads((pkg / "metrics.json").read_text(encoding="utf-8"))
+            self.assertIn("fp16_export", metrics)
+            self.assertTrue(metrics["fp16_export"]["fp16"])
+            session = ort.InferenceSession(str(pkg / "m6_fp16.onnx"), providers=["CPUExecutionProvider"])
+            outputs = session.run(None, {"rgb": np.random.default_rng(7).random((2, 3, 128, 128), dtype=np.float32)})
+            self.assertEqual([output.shape for output in outputs], [(2, 6), (2, 4)])
+            for output in outputs:
+                np.testing.assert_allclose(output.sum(axis=1), 1, atol=1e-2)
+
+    def test_snapshot_validation_samples_used_for_parity(self):
+        flame_snapshot = self.root / "snap-flame-full"
+        _write_snapshot(flame_snapshot, vertex_count=5023)
+        _, snapshot_samples = load_synth_snapshot(flame_snapshot)
+        expected = SynthM6Dataset(
+            snapshot_samples,
+            size=128,
+            train=False,
+            seed=self.data["seed"],
+            label_fn=lambda _s, _m: (0, 0),
+            quality_augmentation=False,
+        )[0]["rgb"].unsqueeze(0)
+        fallback_rand = torch.rand(1, 3, 128, 128, generator=torch.Generator().manual_seed(self.data["seed"]))
+
+        with patch("ml.export.m6.export_onnx_with_parity", wraps=export_onnx_with_parity) as export_spy:
+            package = export_m6(
+                self.checkpoint,
+                self.root,
+                "1.0.0-snap-val",
+                snapshot=flame_snapshot,
+                parity_samples=2,
+            )
+
+        example_input = export_spy.call_args.args[1]
+        torch.testing.assert_close(example_input, expected)
+        self.assertFalse(torch.allclose(example_input, fallback_rand))
+        _assert_m6_contract_manifest(
+            self,
+            package,
+            version="1.0.0-snap-val",
+            size=128,
+            attribution="FLAME 2023 Open (CC-BY-4.0) şablon geometrisi üzerinde sentetik eğitim",
+        )
 
 
 if __name__ == "__main__":

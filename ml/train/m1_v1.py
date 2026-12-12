@@ -116,6 +116,15 @@ def train_m1_v1(
     version = manifest.get("version")
     if not isinstance(version, str) or not version:
         raise ValueError("Snapshot manifest.version boş olmayan bir metin olmalı")
+    model_meta: dict = {}
+    raw_model = manifest.get("model")
+    if isinstance(raw_model, dict):
+        vertex_count = raw_model.get("vertex_count")
+        if type(vertex_count) is int and vertex_count > 0:
+            model_meta["vertex_count"] = vertex_count
+        template_hash = raw_model.get("template_hash")
+        if isinstance(template_hash, str) and template_hash:
+            model_meta["template_hash"] = template_hash
     regions = manifest.get("model", {}).get("regions", [])
     if not isinstance(regions, list) or not all(isinstance(name, str) for name in regions):
         raise ValueError("Snapshot model.regions bölge adlarının listesi olmalı")
@@ -179,6 +188,7 @@ def train_m1_v1(
                 "epoch": int(epoch),
                 "metrics": metrics,
                 "nose_region_id": nose_region_id,
+                "model": model_meta,
             }, out)
             best_metrics, best_epoch = metrics, epoch
         scheduler.step()

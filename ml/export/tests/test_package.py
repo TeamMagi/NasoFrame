@@ -14,6 +14,7 @@ from torch import nn
 
 from ml.export.package import (
     PackageSpec,
+    _extract_vertex_count,
     _reference,
     build_contract_manifest,
     export_onnx_with_parity,
@@ -189,6 +190,33 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(result["max_abs_error"], {"features": None, "mean": None})
         self.assertTrue(self.output.exists())
 
+    def test_skipped_half_parity_rejects_nonfinite_onnx_output(self):
+        with torch.no_grad():
+            self.model.conv.bias.fill_(float("nan"))
+        with (
+            patch(
+                "ml.export.package._reference",
+                return_value=(None, None, "half convolution not supported on CPU"),
+            ),
+            self.assertRaisesRegex(ValueError, "invalid ONNX output"),
+        ):
+            self.export(fp16=True)
+        self.assertFalse(self.output.exists())
+
+    def test_explicit_fp16_atol_is_honored_and_bool_rejected(self):
+        def shifted_reference(*args):
+            outputs, device, reason = _reference(*args)
+            return (outputs[0] + 0.002, outputs[1]), device, reason
+
+        with patch("ml.export.package._reference", side_effect=shifted_reference):
+            result = self.export(fp16=True)
+            self.assertGreater(result["max_abs_error"]["features"], 1e-4)
+            with self.assertRaisesRegex(ValueError, "ONNX parity failed"):
+                self.export(fp16=True, atol=1e-4)
+        for bad_atol in (True, False, {"features": True, "mean": 1e-4}):
+            with self.subTest(atol=bad_atol), self.assertRaises(ValueError):
+                self.export(atol=bad_atol)
+
     def test_reference_only_skips_missing_half_kernels(self):
         broken = unittest.mock.Mock(side_effect=RuntimeError("unexpected failure"))
         with self.assertRaisesRegex(RuntimeError, "unexpected"):
@@ -299,12 +327,14 @@ class ModelPackageTests(unittest.TestCase):
             "MIT",
             "tohum: 42",
             "Sentetik→gerçek",
+            "- Sentetik eğitim kapsamı, poz/ışık çeşitliliği ve örtülmeler.",
             "v1",
             "1.2",
             "1.5",
             "Ek doğrulama gerekli.",
         ):
             self.assertIn(text, card)
+        self.assertNotIn("v1 sınırları", card)
         self.assertNotIn("FLAME 2023 Open", card)
 
     def test_optional_fp16_is_omitted(self):
@@ -388,15 +418,71 @@ class ModelPackageTests(unittest.TestCase):
         self.assertIn("- Şablon geometrisi: FLAME 2023 Open (5023 köşe, CC-BY-4.0).", card)
 
     def test_contract_manifest_rejects_encrypted_or_invalid_without_publishing(self):
-        for idx, bad in enumerate(({"encrypted": True}, {"schema_version": 1}, "invalid")):
-            with self.subTest(bad=bad):
+        base = build_contract_manifest(
+            name="tiny",
+            version="v1",
+            inputs=[{"name": "rgb", "dtype": "f32", "shape": [None, 3, 8, 8]}],
+            outputs=[{"name": "features", "dtype": "f32", "shape": [None, 2, 8, 8]}],
+            size=8,
+            attribution=None,
+        )
+        bad_cases: list[tuple[object, type[Exception]]] = [
+            ({"encrypted": True}, ValueError),
+            ({"encrypted": False}, ValueError),
+            ({"schema_version": 1}, ValueError),
+            ("invalid", TypeError),
+        ]
+        for mutator in (
+            lambda m: m.update({"name": "other"}),
+            lambda m: m.update({"version": "other"}),
+            lambda m: m.update({"inputs": []}),
+            lambda m: m["preprocess"].update({"std": [1.0, 0.0, 1.0]}),
+            lambda m: m.pop("license"),
+        ):
+            candidate = copy.deepcopy(base)
+            mutator(candidate)
+            bad_cases.append((candidate, ValueError))
+
+        for idx, (bad, exc_type) in enumerate(bad_cases):
+            with self.subTest(idx=idx, bad=bad):
+                if isinstance(bad, dict) and bad.get("version") == "v1":
+                    # Align version so each subtest exercises its own invalid field.
+                    bad = {**bad, "version": f"bad-{idx}"}
                 self.spec.version = f"bad-{idx}"
                 self.spec.contract_manifest = bad
-                with self.assertRaises((ValueError, TypeError)):
+                with self.assertRaises(exc_type):
                     self.write()
-                self.assertFalse((self.root / "packages" / "tiny" / f"bad-{idx}").exists())
+                self.assertFalse(
+                    (self.root / "packages" / "tiny" / f"bad-{idx}").exists()
+                )
+
+    def test_lf_newlines_and_ascii_sorted_package_files(self):
+        self.spec.contract_manifest = build_contract_manifest(
+            name="tiny",
+            version="v1",
+            inputs=[{"name": "rgb", "dtype": "f32", "shape": [None, 3, 8, 8]}],
+            outputs=[{"name": "features", "dtype": "f32", "shape": [None, 2, 8, 8]}],
+            size=8,
+            attribution=None,
+        )
+        target = self.write()
+        for path in target.iterdir():
+            if path.suffix in {".json", ".md"}:
+                raw = path.read_bytes()
+                self.assertNotIn(b"\r\n", raw, path.name)
+                self.assertIn(b"\n", raw, path.name)
+        package_manifest = json.loads(
+            (target / "package.json").read_text(encoding="utf-8")
+        )
+        paths = [entry["path"] for entry in package_manifest["files"]]
+        self.assertEqual(paths, sorted(paths))
+        self.assertLess(paths.index("MODEL_CARD.md"), paths.index("io_schema.json"))
 
     def test_resolve_template_metadata_variants(self):
+        self.assertEqual(
+            _extract_vertex_count({"manifest": {"model": {}, "vertex_count": 5023}}),
+            5023,
+        )
         self.assertEqual(
             resolve_template_metadata(manifest={"model": {"vertex_count": 5023}}),
             (

@@ -175,6 +175,15 @@ def train_m6(
     dataset_version = manifest.get("version")
     if not isinstance(dataset_version, str) or not dataset_version:
         raise ValueError("Snapshot manifestinde version gerekli.")
+    model_meta: dict = {}
+    raw_model = manifest.get("model")
+    if isinstance(raw_model, dict):
+        vertex_count = raw_model.get("vertex_count")
+        if type(vertex_count) is int and vertex_count > 0:
+            model_meta["vertex_count"] = vertex_count
+        template_hash = raw_model.get("template_hash")
+        if isinstance(template_hash, str) and template_hash:
+            model_meta["template_hash"] = template_hash
     train_samples = [sample for sample in samples if sample.split == "train"]
     val_samples = [sample for sample in samples if sample.split == "validation"]
     if not train_samples or not val_samples:
@@ -249,6 +258,7 @@ def train_m6(
                     "pose_classes": list(POSE_CLASSES),
                     "quality_classes": list(QUALITY_CLASSES),
                     "class_counts": counts,
+                    "model": model_meta,
                 })
 
     summary = {

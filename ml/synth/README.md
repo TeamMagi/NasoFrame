@@ -126,8 +126,9 @@ Sahneler prosedürel saç kabuğu/tel dokusu, gözlük çerçevesi ve saydam cam
 kamera konumunda flaş ve gölgeler; prosedürel arka plan, pozlama/renk,
 hareket bulanıklığı ve 2B örtücüler örneklenir. Kamera pitch aralığı
 [-50°, 25°], yaw aralığı [-95°, 95°]dir; yaklaşık %25 bazal görünüm üretilir.
-`samples.jsonl`, v1 alanlarına ek olarak `accessories`, `lighting.lights`,
-`lighting.flash`, `augment` ve pitch/yaw değerlerini taşır. Landmarklar
+`samples.jsonl`, v1 alanlarına ek olarak `params.pitch_deg`, `params.yaw_deg`,
+`params.blur_sigma_px`, `params.exposure_gain`, `accessories`, `lighting.lights`,
+`lighting.flash`, `lighting.params` ve `augment` alanlarını taşır. Landmarklar
 değerlendirilmiş yüzün referans noktalarından hesaplanır.
 
 `labels.npz`, v1 kanallarına `seg` ve `occlusion` ekler; ikisi de H×W uint8'dir.
@@ -140,7 +141,7 @@ değerlendirilmiş yüzün referans noktalarından hesaplanır.
 | 2 | nose | Burun |
 | 3 | lips | Dudaklar |
 | 4 | eye | Sol/sağ göz |
-| 5 | eyebrow | Kaş/kirpik UV maskesi |
+| 5 | eyebrow | Kaş UV maskesi (kirpikler yalnızca RGB dokuya boyanır) |
 | 6 | hair | Saç |
 | 7 | ear | Topolojide varsa sol/sağ kulak |
 | 8 | glasses | Çerçeve ve cam |
@@ -153,7 +154,9 @@ ve `region_seg` sıfırlanır. Saç alfası < 0.35 ise piksel elenir. Cam alfas�
 ≤ 0.5 olduğunda arkasındaki yüz etiketleri korunur; > 0.5 olduğunda yüz
 örtülmüş sayılır. Her iki durumda cam `seg=8`dir. Landmark görünürlüğü sahne
 derinliği ve 2B örtücülerle sınanır. Geometri haritaları RGB ile aynı radyal
-bozulmayı izler; hareket bulanıklığı yalnız RGB'ye uygulanır.
+bozulmayı izler; radyal bozulmada kadraj dışı köşeler RGB'de prosedürel
+arka plan dolgusuyla (`border_mode="nearest"`) doldurulurken geometri/etiket
+haritaları 0 kalır. Hareket bulanıklığı yalnız RGB'ye uygulanır.
 
 ```text
 <store>/<version>/
@@ -181,7 +184,8 @@ dosya özetlerini, örnek dizinini, bölmeleri ve eksik/fazladan dosyaları dene
 `export_m1_fixture`, ek kanalları dışa katmadan aynı 9 M1 kanalını üretir.
 
 Her shard bir `ProcessPoolExecutor` görevidir. Windows spawn için işçi modül
-düzeyindedir; yalnız yollar/yapılandırma/indeks taşınır, model işçide yüklenir.
+düzeyindedir; yollar, yapılandırma, shard indeksi ve önceden hesaplanmış SH
+`environments` öbekleri taşınır, model işçide yüklenir.
 Ana süreç shard sonuçlarını indeks sırasıyla birleştirir. Her örneğin akışı
 `sample_generator(seed, index)`, doku/ışık/aksesuar/saç alt akışları ise örneğin
 `sh_seed` değerinden türetilir. İşçi sayısı manifeste girmez: aynı ortamda
@@ -216,6 +220,9 @@ python -m ml.synth.pipeline --nfm data/synth-model/tiny42.nfm --topology data/sy
 Süre, CLI başlangıcından atomik yayının tamamlanmasına kadar duvar saatidir.
 Ortam: Windows, 16 mantıksal CPU, Python 3.11.8, NumPy 1.26.4,
 SciPy 1.15.3, Pillow 12.1.1; sentetik tiny42 modeli.
+Not: Bu `200 örnek / 65,29 s` tiny42 ölçümü, `b7c1197` commit'indeki NumPy
+rasterizer vektörleştirmesi, ayrılabilir Gauss-Legendre HDRI projeksiyonu ve
+`ZIP_DEFLATED` NPZ sıkıştırmasından **önce** kaydedilmiştir.
 
 Varsayılan `shard_size=1000` nedeniyle bu komut yalnız **bir shard** oluşturur;
 `workers=8` verilse de üretim tek işçide gerçekleşir. Bu hızın doğrusal
@@ -230,7 +237,9 @@ disk ve CPU yükü süreyi değiştirir.
 
 FLAME doku uzayı kullanılmaz; cilt dokusu bütünüyle prosedüreldir. Gerçek model
 için yalnız lisansı onaylanmış FLAME 2023 Open girdileri kullanılmalıdır.
-İsteğe bağlı HDRI'ler CC0 olmalı; kaynak ve lisans kanıtları kullanımdan önce
+İsteğe bağlı HDRI'ler CC0 olmalı; 16 adet Poly Haven CC0 HDRI'yi indirip
+SHA-256 manifestiyle kaydetmek için `ml/synth/download_hdri_cc0.ps1`
+betiği kullanılabilir. Kaynak ve lisans kanıtları kullanımdan önce
 [lisans kaydına](../../docs/LISANS_KAYDI.md) girilmelidir. Dosya adı ve özeti
 manifeste girer; CLI lisansı dosyadan otomatik doğrulamaz. Test HDR'si sentetiktir.
 

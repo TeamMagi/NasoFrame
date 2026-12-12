@@ -26,25 +26,34 @@ Ham çıktılar bu makinede, Git dışında:
 
 Yeniden üretmek için (Windows, depo kökü):
 
-```bash
+```powershell
+# 1. FLAME 2023 Open (temiz oda indirme/dönüştürme) ve Poly Haven 16 CC0 HDRI
+powershell -ExecutionPolicy Bypass -File ml/facemodel/download_flame_open.ps1
+powershell -ExecutionPolicy Bypass -File ml/synth/download_hdri_cc0.ps1
+
+# 2. 4.000 karelik FLAME v2 snapshot (37901f80…197ab)
+$hdrs = Get-ChildItem data/hdri/*.hdr | Sort-Object Name | ForEach-Object FullName
+data/gor3/venv/Scripts/python.exe -m ml.synth.pipeline --nfm models/flame/flame2023_open.nfm --topology docs/contracts/topology/flame2023_open.topology.json --store data/synth-flame-v2 --synth-version 2 --samples 4000 --seed 1 --shard-size 250 --workers 12 --hdr @hdrs --verify
+
+# 3. Test, lint, eğitim ve ONNX dışa aktarma
 data/gor3/venv/Scripts/python.exe -m pytest ml -q
+data/gor3/venv/Scripts/python.exe -m ruff check ml
 data/gor3/venv/Scripts/python.exe -m ml.train.m1_v1 --snapshot data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab --out data/m1/m1_v1_flame.pt --epochs 20 --size 256 --device cuda
 data/gor3/venv/Scripts/python.exe -m ml.export.m1_v1 --checkpoint data/m1/m1_v1_flame.pt --snapshot data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab --out models --version 0.1.0-flame --fp16
 data/gor3/venv/Scripts/python.exe -m ml.train.m6 --snapshot data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab --out data/m6/m6_v2_flame.pt --epochs 20 --size 128 --device cuda
 data/gor3/venv/Scripts/python.exe -m ml.export.m6 --checkpoint data/m6/m6_v2_flame.pt --snapshot data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab --out models --version 0.2.0-flame --fp16
 ```
 
-`write_model_package` aynı sürümün üzerine yazmaz; yeniden dışa aktarmada yeni
-sürüm adı verin.
+`--hdr` argüman sırası snapshot manifest hash'ini etkilediği için `Sort-Object Name` `37901f80…197ab` kimliğini korur. `write_model_package` aynı sürümün üzerine yazmaz; yeniden dışa aktarmada yeni sürüm adı verin.
 
 ## Görev durumu
 
 | Kod | Görev | Durum | Dosya | Not |
 |---|---|---|---|---|
 | GOR-1 | Metrik kütüphanesi | ✅ | `ml/eval` | Chamfer, burun ölçüleri, silüet ve landmark px metrikleri sentetik mesh'lerle test edildi (5bbea1f) |
-| GOR-2 | Gönüllü veri programı | Kısmi (5/10–15) | `docs/gonullu`, `ml/volunteers` | Rıza/aydınlatma metinleri, tarama hizmeti akışı ve envanter aracı hazır (fd4659d); imzalı rızalarla 5 gönüllüden 34 telefon fotoğrafı alındı, kalite/açı ön incelemesi yapıldı (10 Ara 2026). Kalan 5–10 kişi, video ve referans tarama paketleri sonraki çekim turunda eklenecek |
+| GOR-2 | Gönüllü veri programı | Kısmi (5/10–15) | `docs/gonullu`, `ml/volunteers` | Aydınlatma/rıza metinleri repo içinde Taslak v1 (genel yaygınlaştırma için resmî veri sorumlusu/hukuk onayı bekleniyor); tarama hizmeti akışı ve envanter aracı hazır (fd4659d). İlk turda imzalı pilot rızalarıyla 5 gönüllüden 34 telefon fotoğrafı alındı, kalite/açı ön incelemesi yapıldı (10 Ara 2026). Kalan 5–10 kişi, video ve referans tarama paketleri sonraki çekim turunda eklenecek |
 | GOR-3 | ML altyapısı | ✅ | `ml/infra` | Yerel MLflow oturumu, rızalı içerik özetli veri sürümleme ve CUDA deneme koşusu (8e17b33) |
-| GOR-4 | Sentetik hat v1 | ✅ | `ml/synth` | FLAME 2023 Open yükleyici, şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası ve otomatik etiketler (cf6f8b1, 017e05b) |
+| GOR-4 | Sentetik hat v1 | ✅ | `ml/synth` | FLAME 2023 Open yükleyici, şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası ve otomatik etiketler (cf6f8b1, 017e05b, b7c1197) |
 | GOR-5 | Sentetik hat v2 | Kısmi | `ml/synth` | Saç/gözlük/şapka, çoklu ışık/flaş/gölge, artırma, M2 segmentasyonu, shard'lı ve devam ettirilebilir üretim (eb0dec0 + Faz 2C düzeltmeleri). Sürümlü set 4.000 kare; 100–300 bin hedefi için ölçeklendirme sürüyor |
 | GOR-6 | M1 v1 | ✅ | `ml/train`, `ml/export` | Gerçek FLAME geometrisiyle eğitilen `0.1.0-flame` paketi; metrikler ve bilinen sınırlar aşağıda. Rust `ort` entegrasyon testi SAM-7'de bekliyor |
 | GOR-7 | M6 açı/kalite doğrulayıcı | ✅ | `ml/train`, `ml/export` | `0.2.0-flame` paketi; poz doğruluğu 0,2563 → 0,6050. Kalite sınıflarında acceptable/blurry ayrımı hâlâ zayıf |
@@ -79,7 +88,7 @@ karşılaştırma değildir; normal ve UV hatası düzelirken maske IoU'su düş
 model yalnız sentetik görüntülerle eğitildi ve gerçek fotoğrafta doğrulanmadı.
 Sonraki adım GOR-10: gerçek taramalarla (NICP) ince ayar. FP16 normal hatası
 5e-2 toleransının içinde; tolerans değeri şu an `metrics.json`'a yazılmıyor,
-sonraki dışa aktarmada `parite` bloğuna `atol` olarak eklenmeli.
+sonraki dışa aktarmada `parity` / `fp16_parity` bloğuna `atol` olarak eklenmeli.
 
 ## M6 — mimari düzeltme ve gerçek FLAME koşusu
 
