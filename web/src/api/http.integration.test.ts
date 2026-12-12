@@ -11,7 +11,9 @@ const baseUrl = process.env.NASO_API_URL;
 const integration = baseUrl ? describe : describe.skip;
 
 integration('Yerel API entegrasyonu (NASO_API_URL)', () => {
-  const api = createHttpApi({ baseUrl: baseUrl ?? 'http://127.0.0.1:48080' });
+  const api = createHttpApi({
+    baseUrl: baseUrl ?? 'http://127.0.0.1:48080', getToken: () => process.env.NASO_API_TOKEN ?? null,
+  });
   const request = validateExamples().jobRequest;
 
   it('health sürümlerini getirir', async () => {

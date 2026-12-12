@@ -40,6 +40,7 @@ kamera +Z üzerinde 0,6 m uzaktan orijine bakar. WebGL yoksa hata mesajı göste
 - `VITE_API_MODE=mock` (varsayılan): tarayıcı içi sahte API, Rust sunucusu gerekmez; Samet'in sahte hattıyla aynı davranır (6 aşama, `fake:no_face`, iptal/409, kuyruk sınırları).
 - `VITE_API_MODE=real`: `VITE_API_URL` (varsayılan `http://127.0.0.1:48080`) üzerindeki `naso-api`. Örnek: `.env.example`.
 - Gerçek sunucuya karşı sözleşme testi: kökte `cargo run -p naso-api`, sonra `web/` içinde `NASO_API_URL=http://127.0.0.1:48080 npx vitest run src/api`.
+- Oturum belirteci: sunucu `NASO_API_TOKEN` ile açıldıysa web'e aynı değer `.env.local` içinde `VITE_API_TOKEN` olarak verilir (testlerde `NASO_API_TOKEN`). Yalnız geliştirme içindir; ayarlıyken üretim derlemesi durur.
 
 ## Sentetik kafa ve rig fikstürü
 

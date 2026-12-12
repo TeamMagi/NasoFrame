@@ -29,5 +29,7 @@ describe('mock sözleşmesi', () => scenarios(() => createMockApi({ loadGlb: asy
 // Yalnız bu testin kullandığı ortam alanı tanımlanır.
 declare const process: { env: Record<string, string | undefined> };
 const url = process.env.NASO_API_URL;
-describe.skipIf(!url)('HTTP sözleşmesi', () => scenarios(() => createHttpApi({ baseUrl: url ?? '' })));
+describe.skipIf(!url)('HTTP sözleşmesi', () => scenarios(() => createHttpApi({
+  baseUrl: url ?? '', getToken: () => process.env.NASO_API_TOKEN ?? null,
+})));
 
