@@ -1384,6 +1384,7 @@ dependencies = [
 name = "naso-perceive"
 version = "0.1.0"
 dependencies = [
+ "image",
  "naso-contracts",
  "naso-license",
  "ort",

@@ -14,6 +14,7 @@ mod error;
 mod geometry;
 mod job;
 mod model;
+mod perception;
 mod stage;
 mod units;
 
@@ -23,5 +24,6 @@ pub use error::*;
 pub use geometry::*;
 pub use job::*;
 pub use model::*;
+pub use perception::*;
 pub use stage::*;
 pub use units::*;
