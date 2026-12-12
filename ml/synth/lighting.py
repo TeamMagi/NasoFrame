@@ -1,0 +1,152 @@
+"""Radiance RGBE and real L2 spherical-harmonic environment lighting.
+
+Equirectangular maps start at +Y; longitude increases from +Z toward +X.
+SH order is 1, y, z, x, xy, yz, (3y²-1), xz, (x²-z²).
+"""
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class EnvLighting:
+    sh_coeffs: np.ndarray
+    source: str
+
+
+def read_hdr_rgbe(path: Path) -> np.ndarray:
+    """Read a Radiance RGBE image with -Y +X orientation as linear RGB."""
+    with open(path, "rb") as f:
+        if f.readline().rstrip(b"\r\n") not in (b"#?RADIANCE", b"#?RGBE"):
+            raise ValueError("Invalid Radiance signature")
+        formats = []
+        while True:
+            line = f.readline()
+            if not line:
+                raise ValueError("Truncated Radiance header")
+            line = line.rstrip(b"\r\n")
+            if not line:
+                break
+            if line.startswith(b"FORMAT="):
+                formats.append(line)
+        if formats != [b"FORMAT=32-bit_rle_rgbe"]:
+            raise ValueError("Unsupported Radiance format")
+        match = re.fullmatch(rb"-Y ([0-9]+) \+X ([0-9]+)\s*", f.readline())
+        if not match:
+            raise ValueError("Unsupported Radiance orientation or dimensions")
+        h, w = map(int, match.groups())
+        if h < 1 or w < 1:
+            raise ValueError("Invalid Radiance dimensions")
+        pixels = np.empty((h, w, 4), dtype=np.uint8)
+
+        def exact(n):
+            data = f.read(n)
+            if len(data) != n:
+                raise ValueError("Truncated Radiance pixel data")
+            return data
+
+        for row in range(h):
+            first = exact(4)
+            if 8 <= w <= 32767 and first[:2] == b"\x02\x02" and not first[2] & 128:
+                if (first[2] << 8 | first[3]) != w:
+                    raise ValueError("Invalid Radiance scanline width")
+                for channel in range(4):
+                    pos = 0
+                    while pos < w:
+                        code = exact(1)[0]
+                        if code > 128:
+                            count = code - 128
+                            if pos + count > w:
+                                raise ValueError("Invalid Radiance RLE run")
+                            pixels[row, pos:pos + count, channel] = exact(1)[0]
+                        else:
+                            count = code
+                            if count == 0 or pos + count > w:
+                                raise ValueError("Invalid Radiance RLE literal")
+                            pixels[row, pos:pos + count, channel] = np.frombuffer(exact(count), dtype=np.uint8)
+                        pos += count
+            else:
+                raw = first + exact((w - 1) * 4)
+                pixels[row] = np.frombuffer(raw, dtype=np.uint8).reshape(w, 4)
+    exponent = pixels[..., 3].astype(np.int32)
+    scale = np.where(exponent == 0, 0.0, np.exp2(exponent - 136))
+    return (pixels[..., :3] * scale[..., None]).astype(np.float32)
+
+
+def _basis(d):
+    x, y, z = np.moveaxis(np.asarray(d, dtype=np.float64), -1, 0)
+    return np.stack((np.full_like(x, 0.28209479177387814),
+                     0.4886025119029199*y, 0.4886025119029199*z,
+                     0.4886025119029199*x, 1.0925484305920792*x*y,
+                     1.0925484305920792*y*z, 0.31539156525252005*(3*y*y-1),
+                     1.0925484305920792*x*z, 0.5462742152960396*(x*x-z*z)), axis=-1)
+
+
+def envmap_to_sh(env_rgb: np.ndarray) -> np.ndarray:
+    """Project equirectangular linear RGB radiance onto orthonormal real L2 SH."""
+    env = np.asarray(env_rgb, dtype=np.float64)
+    if env.ndim != 3 or env.shape[2] != 3 or min(env.shape[:2]) < 1 or not np.isfinite(env).all():
+        raise ValueError("Expected a finite (H, W, 3) environment map")
+    h, w = env.shape[:2]
+    # Integrate piecewise-constant pixels in y=cos(theta), phi; dOmega=dy*dphi.
+    nodes, weights = np.polynomial.legendre.leggauss(8)
+    edges = np.cos(np.arange(h + 1) * np.pi / h)
+    phi = (np.arange(w) + 0.5) * (2 * np.pi / w)
+    result = np.zeros((9, 3), dtype=np.float64)
+    for node_y, weight_y in zip(nodes, weights):
+        y = ((edges[:-1] + edges[1:]) / 2 + node_y * (edges[:-1] - edges[1:]) / 2)[:, None]
+        radius = np.sqrt(np.maximum(0, 1-y*y))
+        for node_phi, weight_phi in zip(nodes, weights):
+            p = phi[None, :] + node_phi * np.pi / w
+            d = np.stack(np.broadcast_arrays(radius*np.sin(p), y, radius*np.cos(p)), axis=-1)
+            area = (edges[:-1] - edges[1:])[:, None] * (np.pi / (2*w)) * weight_y * weight_phi
+            result += np.einsum('hwk,hwc,hw->kc', _basis(d), env, np.broadcast_to(area, (h, w)))
+    return result.astype(np.float32)
+
+
+def eval_sh_irradiance(normals_world, sh_coeffs) -> np.ndarray:
+    """Evaluate cosine-convolved radiance divided by pi for unit world normals."""
+    normals = np.asarray(normals_world, dtype=np.float64)
+    sh = np.asarray(sh_coeffs, dtype=np.float64)
+    if normals.ndim < 1 or normals.shape[-1] != 3 or sh.shape != (9, 3):
+        raise ValueError("Expected normals (..., 3) and SH coefficients (9, 3)")
+    bands = np.array([1, 2/3, 2/3, 2/3, 1/4, 1/4, 1/4, 1/4, 1/4])
+    return np.maximum((_basis(normals) * bands) @ sh, 0).astype(np.float32)
+
+
+def _temperature_rgb(kelvin):
+    """Approximate blackbody sRGB chromaticity, converted to linear RGB."""
+    t = kelvin / 100
+    red = 255 if t <= 66 else 329.698727446 * (t - 60) ** -0.1332047592
+    green = 99.4708025861*np.log(t) - 161.1195681661 if t <= 66 else 288.1221695283*(t-60)**-0.0755148492
+    blue = 255 if t >= 66 else (0 if t <= 19 else 138.5177312231*np.log(t-10)-305.0447927307)
+    rgb = np.clip(np.array([red, green, blue]) / 255, 0, 1)
+    return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055)**2.4)
+
+
+def sample_procedural_sh(rng) -> EnvLighting:
+    """Sample sky, fill and a soft key (occasionally a frontal flash)."""
+    h, w = 32, 64
+    theta = (np.arange(h)[:, None] + 0.5) * np.pi / h
+    phi = (np.arange(w)[None, :] + 0.5) * 2*np.pi / w
+    x, y, z = np.broadcast_arrays(np.sin(theta)*np.sin(phi), np.cos(theta), np.sin(theta)*np.cos(phi))
+    directions = np.stack((x, y, z), axis=-1)
+    sky = _temperature_rgb(rng.uniform(4500, 7500))
+    key = _temperature_rgb(rng.uniform(3000, 7500))
+    if rng.random() < 0.15:
+        direction = np.array([0., 0., 1.])
+        sharpness = rng.uniform(10, 22)
+    else:
+        azimuth = rng.uniform(-np.pi/2, np.pi/2) if rng.random() < 0.8 else rng.uniform(-np.pi, np.pi)
+        elevation = rng.uniform(0.1, 1.1)
+        direction = np.array([np.cos(elevation)*np.sin(azimuth), np.sin(elevation), np.cos(elevation)*np.cos(azimuth)])
+        sharpness = rng.uniform(3, 12)
+    lobe = np.exp(sharpness * (directions @ direction - 1))
+    env = (0.25 + 0.55*np.maximum(y, 0))[..., None]*sky + rng.uniform(1.5, 4)*lobe[..., None]*key + 0.12
+    sh = envmap_to_sh(env)
+    # The spherical mean of E/pi is L00 / sqrt(4*pi).
+    mean = float(np.mean(sh[0])) / np.sqrt(4*np.pi)
+    sh *= np.float32(rng.uniform(0.6, 1.4) / mean)
+    return EnvLighting(sh, "procedural-sh")

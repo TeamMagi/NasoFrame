@@ -29,6 +29,9 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | ONNX (`ml/export`, çevrimdışı) | 1.21.0 | https://github.com/onnx/onnx/blob/v1.21.0/LICENSE | Apache-2.0 | — | — | Evet | [Lisans metni](lisanslar/onnx-2026-12-10.txt) | Codex | 2026-12-10 |
 | ONNX Runtime Python (`ml/export`, çevrimdışı parite) | 1.27.0 | https://github.com/microsoft/onnxruntime/blob/v1.27.0/LICENSE | MIT | — | — | Evet | [Lisans metni](lisanslar/onnxruntime-2026-12-10.txt) | Codex | 2026-12-10 |
 | MLflow (`ml/infra`, deney takibi) | 3.18.1 | https://github.com/mlflow/mlflow/blob/v3.18.1/LICENSE.txt | Apache-2.0 | — | — | Evet | [Lisans metni](lisanslar/mlflow-2026-12-11.txt) | Codex | 2026-12-11 |
+| NumPy (`ml/`, çevrimdışı) | 1.26.4 | https://github.com/numpy/numpy/blob/v1.26.4/LICENSE.txt | BSD-3-Clause | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-12 |
+| SciPy (`ml/synth`, çevrimdışı) | 1.15.3 | https://github.com/scipy/scipy/blob/v1.15.3/LICENSE.txt | BSD-3-Clause | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-12 |
+| Pillow (`ml/synth`, `ml/train`, çevrimdışı JPEG okuma/yazma) | 12.1.1 | https://github.com/python-pillow/Pillow/blob/12.1.1/LICENSE | MIT-CMU (HPND) | — | — | **Karar bekliyor**: HPND izin listesinde açıkça yok (izin verici, MIT benzeri); yalnız çevrimdışı ML, ürüne girmez | Evet (lisans metni + telif bildirimi) | Claude (orkestratör) | 2026-12-12 |
 
 ## Notlar
 
