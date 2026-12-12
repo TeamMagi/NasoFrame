@@ -2,10 +2,29 @@ export type Head = { positions: Float64Array; faces: Uint32Array; normals: Float
 
 const profile: [number, number][] = [
   [-0.045, 0], [-0.027, 0.002], [-0.016, 0.010], [0, 0.025],
-  [0.012, 0.019], [0.025, 0.012], [0.043, 0.004], [0.060, 0],
+  [0.004, 0.0224], [0.012, 0.0176], [0.025, 0.0109], [0.043, 0.004], [0.060, 0],
 ];
+// Yükseklikler ellipsoide eklenir; üstteki düğümler toplam sırtı düze yakın tutar.
 
-/** Ön yarıdaki analitik yüzey; profil düğümlerinde türevler sıfırdır (C1). */
+// PCHIP: aynı yöndeki sekantların ağırlıklı harmonik ortalaması aşmayı önler.
+// Ekstremumlarda ve sıfır yer değiştirmeye bağlanan uçlarda teğet sıfırdır.
+const profileSlopes = profile.map(([y, height], i) => {
+  const previous = profile[i - 1], next = profile[i + 1];
+  if (!previous || !next) return 0;
+  const before = y - previous[0], after = next[0] - y;
+  const incoming = (height - previous[1]) / before;
+  const outgoing = (next[1] - height) / after;
+  if (incoming * outgoing <= 0) return 0;
+  const w1 = 2 * after + before, w2 = after + 2 * before;
+  return (w1 + w2) / (w1 / incoming + w2 / outgoing);
+});
+
+function taper(value: number): number {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+}
+
+/** Ön yarıdaki analitik yüzey; profil, düğümleri koruyan monoton C1 Hermite eğrisidir. */
 export function frontPoint(x: number, y: number): [number, number, number] {
   let height = 0;
   for (let i = 1; i < profile.length; i++) {
@@ -13,19 +32,22 @@ export function frontPoint(x: number, y: number): [number, number, number] {
     const [y1, h1] = profile[i]!;
     if (y >= y0 && y <= y1) {
       const t = (y - y0) / (y1 - y0);
-      height = h0 + (h1 - h0) * t * t * (3 - 2 * t);
+      const interval = y1 - y0;
+      height = (2 * t ** 3 - 3 * t ** 2 + 1) * h0
+        + (t ** 3 - 2 * t ** 2 + t) * interval * profileSlopes[i - 1]!
+        + (-2 * t ** 3 + 3 * t ** 2) * h1
+        + (t ** 3 - t ** 2) * interval * profileSlopes[i]!;
       break;
     }
   }
-  const bridge = height * Math.exp(-((x / 0.012) ** 2));
-  const wings = 0.008 * Math.exp(-(((y + 0.018) / 0.010) ** 2))
-    * (Math.exp(-(((x - 0.017) / 0.007) ** 2)) + Math.exp(-(((x + 0.017) / 0.007) ** 2)));
+  // Alt kısım genişleyerek kanatları tabana bağlar; orta hat profili korunur.
+  const bridgeWidth = 0.012 + 0.004 * taper(-y / 0.012);
+  const bridge = height * Math.exp(-((x / bridgeWidth) ** 2));
+  const wings = 0.006 * Math.exp(-(((y + 0.010) / 0.014) ** 2))
+    * (Math.exp(-(((x - 0.018) / 0.010) ** 2)) + Math.exp(-(((x + 0.018) / 0.010) ** 2)))
+    * (1 - Math.exp(-((x / 0.010) ** 2))) * taper(-y / 0.008);
   const base = 0.095 * Math.sqrt(Math.max(0, 1 - (x / 0.075) ** 2 - (y / 0.11) ** 2));
   // Kompakt C1 destek, ön ve arka yarıların birleşiminde yer değiştirmeyi sıfırlar.
-  const taper = (value: number) => {
-    const t = Math.max(0, Math.min(1, value));
-    return t * t * (3 - 2 * t);
-  };
   const support = taper((0.050 - Math.abs(x)) / 0.015)
     * taper((y + 0.060) / 0.015) * taper((0.075 - y) / 0.015);
   return [x, y, base + (bridge + wings) * support];

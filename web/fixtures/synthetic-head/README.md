@@ -6,7 +6,7 @@ Enlem/boylam ızgarası önde ve ekvatorda sıklaştırılır; kutuplar tektir, 
 
 - Köşe: 4034
 - Üçgen yüz: 8064
-- template_hash: 2583b883a182c1fd
+- template_hash: 8c4f72924c1aded7
 - Geometri: metre; +Y yukarı, +Z ileri, +X kişinin solu. Araç değerleri mm/derece.
 
 Web dizininde yeniden üretim: `npm run fixtures:update`. Köşe sırası korunur; GLB float32 koordinatları f64 şablonla aynı değerlerdir.

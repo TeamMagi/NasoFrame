@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JobRequest, ProgressEvent } from '../contracts';
 import { isGeometryResult, isProgressEvent } from '../contracts/examples';
+import { buildSyntheticFixture } from '../fixtures/synthetic';
 import { createMockApi } from './mock';
 import { ApiError } from './types';
 
@@ -12,6 +13,22 @@ beforeEach(() => { vi.useFakeTimers(); sequence = 0; });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
 describe('sahte API', () => {
+  it('sonucun şablon özeti ve köşe sayıları üretilen sentetik fikstürle aynıdır', async () => {
+    const fixture = buildSyntheticFixture();
+    const api = setup();
+    try {
+      const job = await api.createJob(input);
+      await vi.runAllTimersAsync();
+      const { result } = await api.getJob(job.jobId);
+      expect(result).not.toBeNull();
+      expect(result?.template_hash).toBe(fixture.rig.template_hash);
+      expect(result?.rig_vertex_count).toBe(fixture.vertexCount);
+      expect(result?.glb_to_rig_vertex).toHaveLength(fixture.vertexCount);
+    } finally {
+      api.reset();
+    }
+  });
+
   it('aşamaları sırayla bildirir ve sonucu sunar', async () => {
     const api = setup(); const job = await api.createJob(input); const events: ProgressEvent[] = [];
     await expect(api.getGlb(job.jobId)).rejects.toMatchObject({ status: 409, retryable: true });

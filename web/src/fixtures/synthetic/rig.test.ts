@@ -58,6 +58,8 @@ it('barycentric noktaları, anatomik sıra ve kanat yönleri tutarlıdır', () =
   const left = position(rig.landmarks.alar_left!), right = position(rig.landmarks.alar_right!);
   expect(left[0]).toBeGreaterThan(0);
   expect(right[0]).toBeLessThan(0);
+  expect(left[0]! - right[0]!).toBeGreaterThanOrEqual(0.034);
+  expect(left[0]! - right[0]!).toBeLessThanOrEqual(0.040);
   const creaseLeft = position(rig.landmarks.alar_crease_left!), creaseRight = position(rig.landmarks.alar_crease_right!);
   expect(creaseLeft[0]).toBeGreaterThan(left[0]!);
   expect(creaseRight[0]).toBeLessThan(right[0]!);

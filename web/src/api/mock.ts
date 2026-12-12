@@ -16,7 +16,7 @@ function terminal(status: JobStatusResponse): boolean {
 }
 function resultFor(id: string, request: JobRequest): GeometryResult {
   return {
-    schema_version: 1, job_id: id, template_hash: '2583b883a182c1fd', glb_file_id: 'fixture-glb', rig_file_id: 'fixture-rig',
+    schema_version: 1, job_id: id, template_hash: '8c4f72924c1aded7', glb_file_id: 'fixture-glb', rig_file_id: 'fixture-rig',
     rig_vertex_count: 4034, glb_to_rig_vertex: Array.from({ length: 4034 }, (_, i) => i),
     scale: { factor: 1, sigma_rel: 0, source: 'ipd_prior', estimated: true },
     measurements: { nose_length_mm: 50, tip_projection_mm: 25, alar_width_mm: 35, nasofrontal_angle_deg: 130, nasolabial_angle_deg: 100, dorsal_deviation_mm: 0 },

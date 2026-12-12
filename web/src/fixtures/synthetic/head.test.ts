@@ -1,11 +1,10 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
-import { generateHead } from './head';
+import { frontPoint, generateHead } from './head';
 
 it('deterministik, float32 ile tam temsil edilebilir ve burunda sık bir ağ üretir', () => {
   const head = generateHead(), again = generateHead();
-  expect(head.positions.length / 3).toBeGreaterThanOrEqual(3000);
-  expect(head.positions.length / 3).toBeLessThanOrEqual(5000);
+  expect(head.positions.length / 3).toBe(4034);
   expect(new Uint8Array(head.positions.buffer)).toEqual(new Uint8Array(again.positions.buffer));
   expect(head.faces).toEqual(again.faces);
   expect(head.normals).toEqual(again.normals);
@@ -21,6 +20,79 @@ it('deterministik, float32 ile tam temsil edilebilir ve burunda sık bir ağ ür
   expect(head.positions[tip]).toBe(0);
   expect(head.positions[tip + 1]).toBe(0);
   expect(maximum).toBeGreaterThan(0.119);
+  expect(maximum).toBeLessThan(0.121);
+  expect(maximum - 0.095).toBeCloseTo(0.025, 6);
+});
+
+it('profil düğümlerini aşmadan korur ve her düğümde C1 süreklidir', () => {
+  const nodes: [number, number][] = [
+    [-0.045, 0], [-0.027, 0.002], [-0.016, 0.010], [0, 0.025],
+    [0.004, 0.0224], [0.012, 0.0176], [0.025, 0.0109], [0.043, 0.004], [0.060, 0],
+  ];
+  // Kanatlar orta hatta sıfırdır; ellipsoid çıkarılınca yalnız profil kalır.
+  const heightAt = (y: number) => frontPoint(0, y)[2] - 0.095 * Math.sqrt(1 - (y / 0.11) ** 2);
+  for (const [y, height] of nodes) {
+    expect(heightAt(y)).toBeCloseTo(height, 12);
+    const step = 1e-7;
+    const incoming = (heightAt(y) - heightAt(y - step)) / step;
+    const outgoing = (heightAt(y + step) - heightAt(y)) / step;
+    expect(Math.abs(incoming - outgoing)).toBeLessThan(0.001);
+    if (y === -0.045 || y === 0 || y === 0.060) {
+      expect(Math.abs(incoming)).toBeLessThan(0.001);
+      expect(Math.abs(outgoing)).toBeLessThan(0.001);
+    } else {
+      expect(Math.abs(incoming)).toBeGreaterThan(0.05);
+    }
+  }
+  for (let i = 1; i < nodes.length; i++) {
+    const [y0, h0] = nodes[i - 1]!, [y1, h1] = nodes[i]!;
+    let previous = h0;
+    for (let sample = 1; sample <= 40; sample++) {
+      const height = heightAt(y0 + (y1 - y0) * sample / 40);
+      expect(height).toBeGreaterThanOrEqual(Math.min(h0, h1) - 1e-12);
+      expect(height).toBeLessThanOrEqual(Math.max(h0, h1) + 1e-12);
+      expect((height - previous) * Math.sign(h1 - h0)).toBeGreaterThanOrEqual(-1e-12);
+      previous = height;
+    }
+  }
+});
+
+it('nasion ile uç arasındaki ardışık orta hat köşelerinde eğim basamaklanmaz', () => {
+  const { positions } = generateHead();
+  const midline: { y: number; z: number }[] = [];
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i]!, y = positions[i + 1]!, z = positions[i + 2]!;
+    if (x === 0 && y >= 0.004 && y <= 0.043 && z > 0) midline.push({ y, z });
+  }
+  expect(midline.length).toBeGreaterThanOrEqual(12);
+  const slopes = midline.slice(1).map((point, i) => {
+    const previous = midline[i]!;
+    expect(previous.y).toBeGreaterThan(point.y);
+    return (point.z - previous.z) / (previous.y - point.y);
+  });
+  const directions = slopes.slice(1)
+    .map((slope, i) => slope - slopes[i]!)
+    .filter((change) => Math.abs(change) > 0.03)
+    .map(Math.sign);
+  const reversals = directions.slice(1).filter((direction, i) => direction !== directions[i]).length;
+  expect(reversals).toBeLessThanOrEqual(1);
+  // Toplam yüzey de düze yakın kalır; küçük salınımlar birikerek tümsek oluşturamaz.
+  expect(Math.min(...slopes)).toBeGreaterThan(0.6);
+  expect(Math.max(...slopes) - Math.min(...slopes)).toBeLessThan(0.05);
+});
+
+it('burun kanatlarını geniş bir kökle tabana bağlar', () => {
+  for (const y of [-0.018, -0.014, -0.010, -0.006]) {
+    let previous = frontPoint(0, y)[2];
+    for (let sample = 1; sample <= 28; sample++) {
+      const x = sample * 0.001;
+      const z = frontPoint(x, y)[2];
+      expect(frontPoint(-x, y)[2]).toBeCloseTo(z, 12);
+      // Orta hattan kanada giderken arada ayrı bir tümseğe açılan çukur olmamalı.
+      expect(z).toBeLessThanOrEqual(previous);
+      previous = z;
+    }
+  }
 });
 
 it('dejenere olmayan, kapalı, dışa sarılmış üçgenlerden oluşur', () => {
