@@ -1,4 +1,4 @@
-# 0007 — Görüntüleyici ekseni ve standart kamera görünümleri
+# 0008 — Görüntüleyici ekseni ve standart kamera görünümleri
 
 - Durum: önerildi
 - Tarih: 2026-12-12

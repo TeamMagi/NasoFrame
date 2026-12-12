@@ -50,7 +50,7 @@ kamera +Z üzerinde 0,6 m uzaktan orijine bakar. WebGL yoksa hata mesajı göste
 
 - Rota: `#/goruntuleyici/:jobId?`; sahte modda iş seçilmezse sentetik örnek açılır.
 - 1–6 görünüm seçer, 0 görünümü sıfırlar; metin alanlarında kısayollar çalışmaz.
-- Eksen ve görünüm kararları: [ADR 0007](../docs/adr/0007-goruntuleyici-ekseni-ve-gorunumler.md).
+- Eksen ve görünüm kararları: [ADR 0008](../docs/adr/0008-goruntuleyici-ekseni-ve-gorunumler.md).
 - Model yükleyici GLB içindeki dış kaynak isteklerini engeller.
 - Köşe sırası kaynak taraması ve GLB testleriyle korunur.
 - Yerel GLB dosyası açma yalnız geliştirme modunda kullanılabilir.
