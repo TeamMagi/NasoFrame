@@ -478,7 +478,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 | ✅ | SAM-3 | Yerel API iskeleti: health, iş oluştur/durum/canlı ilerleme; **sahte pipeline fikstür GLB döndürür**; OpenAPI | Uçtan uca sahte iş | 3 | SAM-2 |
 | ✅ | SAM-4 | `store`: SQLite (şifreli) + migration, iş kalıcılığı; anahtar OS anahtar deposunda | Yeniden başlatmada iş kaybolmaz | 4 | SAM-3 |
 | ⬜ | SAM-5 | `store`: şifreli dosya deposu, imha, şifreli yedekleme / geri yükleme | Yedekten geri yükleme testi | 5 | SAM-4 |
-| ⬜ | SAM-6 | Süreç içi kuyruk + worker; Stage çatısı: zaman aşımı, iptal, yeniden deneme, yedek zinciri, GPU semaforu | Sahte aşamalarla zincir testleri | 5–6 | SAM-4 |
+| ✅ | SAM-6 | Süreç içi kuyruk + worker; Stage çatısı: zaman aşımı, iptal, yeniden deneme, yedek zinciri, GPU semaforu | Sahte aşamalarla zincir testleri | 5–6 | SAM-4 |
 | ⬜ | SAM-7 | `ort` sarmalayıcı + model paketi yükleyici (manifest, sürüm, imza, ısınma; CUDA / DirectML / CoreML / CPU) | Örnek ONNX üç platformda çalışır | 6–7 | SAM-6 |
 | ⬜ | SAM-8 | Ingest: JPG/PNG decode (çekim uygulaması HEIC'i telefonda JPEG'e çevirir; masaüstü içe aktarmada HEIC lisansı ayrıca incelenir), EXIF yönü, boyut/piksel sınırları, güvenli çözümleme | Bozuk/dev dosya testleri | 6 | SAM-3 |
 | ⬜ | SAM-9 | `desktop`: Tauri kabuğu, Windows/macOS kurulum paketleri, kod imzalama | Temiz makineye tek tıkla kurulur | 7 | SAM-6 |

@@ -10,6 +10,7 @@ Son güncelleme: 2026-12-12. Kaynak görev listesi: [URUN_PLANI.md §11.3](../UR
 | SAM-2 | `contracts` crate + TS tip üretimi | Yarım: kabul ölçütü karşılandı, onay bekliyor (ORT-2). PR #2'de Sadık iki değişiklik istiyor (bkz. Açık işler) | `crates/contracts`, [ADR 0005](../adr/0005-sozlesmeler-v0.md) | 48 TS tipi `cargo test` ile `crates/contracts/bindings/` altına üretiliyor, CI güncelliğini denetliyor. Web bu tipleri kullanıyor (SAD-1, PR #3; SAD-2 dalı) |
 | SAM-3 | Yerel API iskeleti: health, iş oluştur/durum/canlı ilerleme (SSE), sahte hat + fikstür GLB, OpenAPI | ✅ Uçtan uca sahte iş testleri geçiyor; [ADR 0006](../adr/0006-yerel-api.md) kabul edildi | `crates/queue`, `crates/api`, [`docs/api/`](../api/README.md) | `naso-queue` (bellek içi kuyruk; SAM-4 ile kalıcı seçenek), `naso-api` (`/v1` yolları, SSE, Host/Origin koruması, CORS, oturum belirteci), `naso-api-dev` geliştirme sunucusu (`cargo run -p naso-api`). OpenAPI 3.1 elle yazılı; belge ile gerçek yanıtlar arasındaki uyumu testler denetliyor. `ErrorCode`'a `not_found` ve `conflict` eklendi ([ADR 0005](../adr/0005-sozlesmeler-v0.md) madde 9) |
 | SAM-4 | Şifreli SQLite iş deposu, şema geçişi ve yeniden başlatma | ✅ Kalıcılık kabul testi ve tam WSL test koşusu geçti. Gerçek anahtar deposu testi ilk kez Windows CI'da koşacak | `crates/store`, `crates/queue`, `crates/api` | İşler, iptal istekleri ve GLB sonuçları diskte saklanır. Yarım kalan işler aynı kimlikle yeniden kuyruğa girer. [ADR 0007](../adr/0007-kalici-is-deposu.md) |
+| SAM-6 | Süreç içi kuyruk + worker; aşama çatısı: zaman aşımı, iptal, yeniden deneme, yedek zinciri, GPU semaforu | ✅ Sahte aşamalarla zincir testleri geçiyor; [ADR 0010](../adr/0010-worker-ve-asama-catisi.md) ekip onayı bekliyor | `crates/worker`, `crates/queue` | `Pipeline` + `Worker` (tek seferde tek iş), `GpuSemaphore` (varsayılan 1 izin). `PackagedOutput` `contracts`'a taşındı. Gerçek aşamaların bağlanması SAM-9'da; `naso-api-dev` hâlâ sahte koşucuyu kullanıyor |
 
 SAM-1/SAM-2 sonunda CI'ın komutları yerelde (Windows, MSVC, Rust 1.100.1) geçti: 306 test, `cargo deny --all-features check` temiz. GitHub'da `develop` push'larında ve PR #2'de de yeşil. Gerçek FLAME dosyası isteyen 3 test, dosya olmadığında erken dönüyor (anatomy, parity, flame_contracts); CI'da da öyle olacak.
 
@@ -19,12 +20,15 @@ SAM-4 için Ubuntu WSL'deki `~/bin/nf` sarmalayıcısıyla 398 testin tamamı ge
 
 Oturum belirteci ve Windows anahtar deposu testinden sonra (2026-12-12): WSL'de workspace `clippy -D warnings` ve 405 testin tamamı geçti, `cargo fmt --check` temiz, yeni bağımlılık yok. Gerçek Credential Manager testi (`naso-store`, `keys.rs`) bu makinede koşulamadı; Windows hedefine çapraz `clippy` ile denetlendi, ilk koşusu Windows CI'da. macOS Keychain'in gerçek koşusu henüz yok.
 
+SAM-6 için WSL'de workspace `clippy -D warnings` ve 446 testin tamamı geçti, `cargo fmt --check` ve `cargo deny` temiz, yeni dış bağımlılık yok. Testler gerçek zaman kullandığı için worker testleri 20 kez, ayrıca 2 çekirdekte yük altında 10 kez tekrarlandı; hepsi geçti. Windows'taki ilk koşu CI'da olacak.
+
 ## Açık işler
 
 - SAM-2: Sadık PR #2'yi iki madde netleşince onaylayacak: (1) `facemodel::rig::Measurements`'taki `NaN` → `Option` (`NaN` JSON'da `null` yazılıyor ve geri okunamıyor), (2) rig tiplerinin `contracts`'a taşınması ([ADR 0005](../adr/0005-sozlesmeler-v0.md) açık maddesi). İkisi de Serhat'ın `facemodel` crate'ine dokunuyor. Sadık, `percent` birimi ve `depth` ölçek kaynağının aynı PR'a girmesini de iyi buluyor. Ekibin ADR 0005 açık maddelerine kararından sonra ADR "kabul edildi", SAM-2 ✅ yapılacak.
 - SAM-3 sonrası: belirteç açıkken web `Authorization` başlığını vermeli (SAD-2 istemcisi `getToken` destekliyor, `createApi()` henüz vermiyor); ürün kabuğu (SAM-9) açılışta belirteç üretip `AppState::with_token` ile vermeli.
 - SAM-4: Windows CI'da gerçek anahtar deposu testinin ilk koşusu izlenecek, kırmızı olursa düzeltilecek.
-- SAM-6 worker'ı aşamadaki paniği (`JoinError`) `failed` durumuna çevirmeli. Kalıcı kuyruk açılışta `running` kalan işleri kurtarır. SAM-15 kullanıcıları ve rolleri eklerken 401/403 için ayrı hata kodlarını ve `Origin` göndermeyen istekleri gözden geçirmeli.
+- SAM-6 sonrası, aşama sahipleri (SER, GOR, SAM) için: `Stage::run` uzun işlerde `ctx.cancel().check()` çağırmalı (çağırmayan aşama terk edilse de GPU iznini tutar) ve panik mesajına hasta verisi koymamalı ([ADR 0010](../adr/0010-worker-ve-asama-catisi.md)). Varsayılan süreler SAM-12 ölçümlerinden sonra ayarlanacak.
+- SAM-15 kullanıcıları ve rolleri eklerken 401/403 için ayrı hata kodlarını ve `Origin` göndermeyen istekleri gözden geçirmeli.
 - GitHub'da `main` dal koruması (PR + onay + yeşil CI zorunlu) açılacak; repo yöneticisi gerekir.
 - CI yalnız Windows'ta test ediyor. Platform kararı (plan §14, madde 2) kapanınca macOS eklenecek.
 - GPU testleri CI'da koşulmuyor (gerçek GPU yok); `render` değişince yerelde `cargo test -p naso-render --features gpu`.
