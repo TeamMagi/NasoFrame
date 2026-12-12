@@ -4,7 +4,8 @@ use std::{env, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
 use naso_api::{
-    AppState, DEFAULT_ADDR, FakeConfig, FakeRunner, SecurityPolicy, bind, parse_listen_addr, serve,
+    AppState, DEFAULT_ADDR, FakeConfig, FakeRunner, SecurityPolicy, SessionToken, bind,
+    parse_listen_addr, serve,
 };
 use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, SqliteJobQueue};
 use naso_store::JobStore;
@@ -27,6 +28,10 @@ async fn main() -> anyhow::Result<()> {
         .with_target(false)
         .init();
 
+    let token = optional_env("NASO_API_TOKEN")?
+        .map(|value| SessionToken::new(&value))
+        .transpose()
+        .context("NASO_API_TOKEN geçersiz oturum belirteci içeriyor.")?;
     let raw_addr = optional_env("NASO_API_ADDR")?.unwrap_or_else(|| DEFAULT_ADDR.to_owned());
     let addr = parse_listen_addr(&raw_addr).context("NASO_API_ADDR geçersiz dinleme adresi.")?;
     let mut policy = SecurityPolicy::local_default();
@@ -58,7 +63,13 @@ async fn main() -> anyhow::Result<()> {
             (queue.clone(), queue)
         };
     let runner = FakeRunner::spawn(source, config);
-    let state = AppState::new(queue).with_security(policy);
+    let mut state = AppState::new(queue).with_security(policy);
+    if let Some(token) = token {
+        state = state.with_token(token);
+        tracing::info!("kimlik doğrulama açık");
+    } else {
+        tracing::warn!("NASO_API_TOKEN ayarlanmadı: kimlik doğrulama kapalı (yalnız geliştirme)");
+    }
     tracing::info!(
         addr = %listener.local_addr().context("Dinleme adresi okunamadı.")?,
         "Geliştirme API'si hazır; GET /v1/health; yüz bulunamadı denemesi: fake:no_face"

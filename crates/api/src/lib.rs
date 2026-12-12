@@ -2,7 +2,10 @@
 //!
 //! Gerçek işleme hattı hazırlanana dek kuyruk üzerinden çalışan sahte aşamalar ve
 //! tamamen sentetik, metre birimli yüz fikstürü ve geliştirme sunucusu yardımcıları sunar.
+//!
+//! İsteğe bağlı oturum belirteciyle Bearer kimlik doğrulaması sağlar.
 
+mod auth;
 mod error;
 mod fake;
 mod fixture;
@@ -11,6 +14,7 @@ mod security;
 mod server;
 mod sse;
 
+pub use auth::{SessionToken, TokenError};
 pub use fake::{FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, PackagedOutput, fake_stages};
 pub use fixture::{fixture_glb, fixture_mesh, fixture_result};
 pub use routes::{API_VERSION, AppState, MAX_BODY_BYTES, router};

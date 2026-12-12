@@ -14,6 +14,7 @@ use naso_queue::{JobQueue, QueueError};
 use serde::Serialize;
 
 use crate::{
+    auth::{SessionToken, require_token},
     error::{ApiError, ApiJson},
     security::{SecurityPolicy, access_log, cors_layer, guard},
     sse,
@@ -29,15 +30,24 @@ pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 pub struct AppState {
     queue: Arc<dyn JobQueue>,
     security: Arc<SecurityPolicy>,
+    token: Option<SessionToken>,
 }
 
 impl AppState {
-    /// İş kuyruğunu varsayılan yerel güvenlik ilkesiyle saran durum kurar.
+    /// İş kuyruğunu varsayılan yerel güvenlik ilkesiyle, kimlik doğrulaması kapalı sarar.
     pub fn new(queue: Arc<dyn JobQueue>) -> Self {
         Self {
             queue,
             security: Arc::new(SecurityPolicy::local_default()),
+            token: None,
         }
+    }
+
+    /// Oturum belirteciyle kimlik doğrulamasını açar.
+    /// Ürün kabuğu (SAM-9) açılışta rastgele belirteç üretip vermek zorundadır.
+    pub fn with_token(mut self, token: SessionToken) -> Self {
+        self.token = Some(token);
+        self
     }
 
     /// İzin listesi özelleştirilmiş durum döndürür.
@@ -52,7 +62,7 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     let policy = Arc::clone(&state.security);
     let cors = cors_layer(&policy);
-    Router::new()
+    let app = Router::new()
         .route("/v1/health", get(health))
         .route("/v1/jobs", post(create_job))
         .route("/v1/jobs/{job_id}", get(job_status))
@@ -61,9 +71,14 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/jobs/{job_id}/cancel", post(cancel_job))
         .fallback(unknown_route)
         .method_not_allowed_fallback(unsupported_method)
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(cors)
-        // SAM-15: kimlik doğrulama guard ile CORS arasına eklenecek.
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
+    // Kimlik denetimi CORS içindedir; ön kontroller belirteç gerektirmez.
+    let app = if let Some(token) = state.token.clone() {
+        app.layer(from_fn_with_state(token, require_token))
+    } else {
+        app
+    };
+    app.layer(cors)
         .layer(from_fn_with_state(policy, guard))
         .layer(from_fn(access_log))
         .layer(map_response(common_headers))
