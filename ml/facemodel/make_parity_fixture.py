@@ -16,7 +16,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-
 from lbs import evaluate_arrays
 from nfm import read_nfm
 

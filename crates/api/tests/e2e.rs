@@ -7,25 +7,31 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 use common::*;
 use naso_api::{AppState, FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, bind, serve};
 use naso_contracts::{ErrorCode, JobState, JobStatusResponse, ProgressEvent, StageKind};
-use naso_queue::MemoryJobQueue;
+use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, SqliteJobQueue};
+use naso_store::JobStore;
 use serde_json::Value;
 use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
 
-struct Server {
+struct Server<Q = MemoryJobQueue> {
     addr: SocketAddr,
-    queue: Arc<MemoryJobQueue>,
+    queue: Arc<Q>,
     shutdown: Option<oneshot::Sender<()>>,
     handle: Option<JoinHandle<std::io::Result<()>>>,
 }
 
-impl Server {
+impl Server<MemoryJobQueue> {
     async fn start() -> Self {
+        Self::start_with(Arc::new(MemoryJobQueue::new())).await
+    }
+}
+
+impl<Q: JobQueue + 'static> Server<Q> {
+    async fn start_with(queue: Arc<Q>) -> Self {
         let listener = timeout(WAIT, bind("127.0.0.1:0".parse().unwrap()))
             .await
             .expect("Dinleyici zamanında açılmalı.")
             .unwrap();
         let addr = listener.local_addr().unwrap();
-        let queue = Arc::new(MemoryJobQueue::new());
         let state = AppState::new(queue.clone());
         let (shutdown, receiver) = oneshot::channel();
         let handle = tokio::spawn(serve(listener, state, async {
@@ -82,7 +88,7 @@ impl Server {
     }
 }
 
-impl Drop for Server {
+impl<Q> Drop for Server<Q> {
     fn drop(&mut self) {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
@@ -120,7 +126,11 @@ fn events(
 }
 
 // Koşucu ancak SSE'nin ilk anlık görüntüsü soketten okunduğunda başlatılır.
-async fn run_to_terminal(server: &Server, path: &str, config: FakeConfig) -> RawResponse {
+async fn run_to_terminal<Q: JobQueue + JobWorkSource + 'static>(
+    server: &Server<Q>,
+    path: &str,
+    config: FakeConfig,
+) -> RawResponse {
     let mut runner = None;
     let response = http_observe(
         server.addr,
@@ -137,6 +147,60 @@ async fn run_to_terminal(server: &Server, path: &str, config: FakeConfig) -> Raw
     .await;
     assert!(runner.is_some(), "İlk anlık görüntü koşucuyu başlatmalı.");
     response
+}
+
+#[tokio::test]
+async fn jobs_and_glb_survive_api_restart() {
+    let doc = openapi();
+    let directory = tempfile::tempdir().unwrap();
+    let open = || {
+        Arc::new(SqliteJobQueue::new(
+            JobStore::open_with_key(directory.path(), &[83; 32]).unwrap(),
+        ))
+    };
+
+    let server = Server::start_with(open()).await;
+    let completed = server.create(&doc, false).await;
+    let path = format!("/v1/jobs/{}", completed.job_id.0);
+    let response = run_to_terminal(&server, &path, FakeConfig::instant()).await;
+    assert_eq!(
+        events(&doc, &response, &completed.job_id)
+            .last()
+            .unwrap()
+            .state,
+        JobState::Succeeded
+    );
+    let previous_status = status(&server.checked(&doc, "getJob", "GET", &path).await);
+    let previous_glb = server
+        .checked(&doc, "getJobGlb", "GET", &format!("{path}/glb"))
+        .await;
+    assert_eq!(previous_glb.status, 200);
+
+    let pending = server.create(&doc, false).await;
+    let pending_path = format!("/v1/jobs/{}", pending.job_id.0);
+    server.stop().await;
+
+    let server = Server::start_with(open()).await;
+    let reopened_status = status(&server.checked(&doc, "getJob", "GET", &path).await);
+    assert_eq!(reopened_status, previous_status);
+    let reopened_glb = server
+        .checked(&doc, "getJobGlb", "GET", &format!("{path}/glb"))
+        .await;
+    assert_eq!(reopened_glb.status, 200);
+    assert_eq!(reopened_glb.body, previous_glb.body);
+    assert_eq!(
+        status(&server.checked(&doc, "getJob", "GET", &pending_path).await),
+        pending
+    );
+    let response = run_to_terminal(&server, &pending_path, FakeConfig::instant()).await;
+    assert_eq!(
+        events(&doc, &response, &pending.job_id)
+            .last()
+            .unwrap()
+            .state,
+        JobState::Succeeded
+    );
+    server.stop().await;
 }
 
 #[tokio::test]

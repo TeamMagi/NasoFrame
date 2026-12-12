@@ -7,12 +7,14 @@ use std::{collections::BTreeSet, sync::Arc};
 use axum::{Router, body::Body, http::Request, response::Response};
 use common::*;
 use http_body_util::BodyExt;
-use naso_api::{AppState, FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, MAX_BODY_BYTES, router};
-use naso_contracts::{
-    ErrorCode, ErrorInfo, GeometryResult, JobRequest, JobState, JobStatusResponse, MediaKind,
-    ProgressEvent, QualityMode, ScaleSource, StageKind, ViewLabel,
+use naso_api::{
+    AppState, FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, MAX_BODY_BYTES, SessionToken, router,
 };
-use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, QueueLimits};
+use naso_contracts::{
+    ErrorCode, ErrorInfo, GeometryResult, JobId, JobRequest, JobState, JobStatusResponse,
+    MediaKind, ProgressEvent, QualityMode, ScaleSource, StageKind, ViewLabel,
+};
+use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, QueueError, QueueLimits, Subscription};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 use tower::ServiceExt;
@@ -48,6 +50,11 @@ fn document_top_level_structure() {
         assert!(!doc["info"][field].as_str().unwrap().trim().is_empty());
     }
     assert_eq!(doc["servers"][0]["url"], "http://127.0.0.1:48080");
+    // Boş gereksinim: belirteç yapılandırılmadan açılan sunucu kimlik istemez.
+    assert_eq!(doc["security"], json!([{"oturumBelirteci": []}, {}]));
+    let scheme = &doc["components"]["securitySchemes"]["oturumBelirteci"];
+    assert_eq!(scheme["type"], "http");
+    assert_eq!(scheme["scheme"], "bearer");
     assert!(!doc["tags"].as_array().unwrap().is_empty());
     // Belgedeki yollar sabit tabloyla birebir aynı olmalıdır.
     let paths: BTreeSet<_> = doc["paths"]
@@ -396,10 +403,59 @@ fn assert_error(response: &RawResponse, code: &str, message: &str, retryable: bo
     );
 }
 
+struct UnavailableStore;
+
+impl JobQueue for UnavailableStore {
+    fn submit(&self, _: JobRequest) -> Result<JobStatusResponse, QueueError> {
+        Err(QueueError::Storage)
+    }
+
+    fn status(&self, _: &JobId) -> Result<JobStatusResponse, QueueError> {
+        Err(QueueError::Storage)
+    }
+
+    fn subscribe(&self, _: &JobId) -> Result<Subscription, QueueError> {
+        Err(QueueError::Storage)
+    }
+
+    fn result_glb(&self, _: &JobId) -> Result<Arc<[u8]>, QueueError> {
+        Err(QueueError::Storage)
+    }
+
+    fn request_cancel(&self, _: &JobId) -> Result<JobStatusResponse, QueueError> {
+        Err(QueueError::Storage)
+    }
+}
+
 #[tokio::test]
 async fn conformance_matches_documentation() {
     let doc = openapi();
     let mut seen = BTreeSet::new();
+    let protected = router(
+        AppState::new(Arc::new(MemoryJobQueue::new()))
+            .with_token(SessionToken::new("sentetik-belirtec-0123456789abcdef").unwrap()),
+    );
+    for (path, method, id, _) in TABLE {
+        let response = send(
+            &protected,
+            request(
+                &method.to_ascii_uppercase(),
+                &path.replace("{job_id}", "yok"),
+                Vec::new(),
+                "application/json",
+                false,
+            ),
+        )
+        .await;
+        let response = observe(&doc, &mut seen, id, response).await;
+        assert_eq!(response.status, 401);
+        assert_error(
+            &response,
+            "invalid_input",
+            "Oturum belirteci eksik ya da geçersiz.",
+            false,
+        );
+    }
     for (path, method, id, _) in TABLE {
         let app = app(&Arc::new(MemoryJobQueue::new()));
         let response = send(
@@ -420,6 +476,28 @@ async fn conformance_matches_documentation() {
             "invalid_input",
             "Bu kaynaktan erişime izin verilmiyor.",
             false,
+        );
+    }
+    let unavailable = router(AppState::new(Arc::new(UnavailableStore)));
+    for (path, method, id, _) in TABLE.iter().copied().filter(|row| row.2 != "getHealth") {
+        let response = send(
+            &unavailable,
+            request(
+                &method.to_ascii_uppercase(),
+                &path.replace("{job_id}", "sentetik"),
+                serde_json::to_vec(&job_request()).unwrap(),
+                "application/json",
+                false,
+            ),
+        )
+        .await;
+        let response = observe(&doc, &mut seen, id, response).await;
+        assert_eq!(response.status, 503);
+        assert_error(
+            &response,
+            "internal",
+            "İş deposuna erişilemedi, biraz sonra yeniden deneyin.",
+            true,
         );
     }
     let health = app(&Arc::new(MemoryJobQueue::new()));

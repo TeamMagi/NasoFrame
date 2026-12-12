@@ -13,6 +13,7 @@ naso-contracts = { path = "../contracts" }
 naso-glb = { path = "../glb" }
 naso-mesh = { path = "../mesh" }
 naso-queue = { path = "../queue" }
+naso-store = { path = "../store" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
@@ -25,6 +26,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 http-body-util = "0.1"
 jsonschema = { version = "0.65", default-features = false }
 serde_json = "1"
+tempfile = "3.27"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 
