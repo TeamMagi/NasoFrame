@@ -42,6 +42,7 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | NumPy (`ml/`, çevrimdışı) | 1.26.4 | https://github.com/numpy/numpy/blob/v1.26.4/LICENSE.txt | BSD-3-Clause | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-12 |
 | SciPy (`ml/synth`, çevrimdışı) | 1.15.3 | https://github.com/scipy/scipy/blob/v1.15.3/LICENSE.txt | BSD-3-Clause | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-12 |
 | Pillow (`ml/synth`, `ml/train`, çevrimdışı JPEG okuma/yazma) | 12.1.1 | https://github.com/python-pillow/Pillow/blob/12.1.1/LICENSE | MIT-CMU (HPND) | — | — | **Karar bekliyor**: HPND izin listesinde açıkça yok (izin verici, MIT benzeri); yalnız çevrimdışı ML, ürüne girmez | Evet (lisans metni + telif bildirimi) | Claude (orkestratör) | 2026-12-12 |
+| Poly Haven HDRI paketi (16 adet 1k .hdr, ml/synth) | indirildi 2026-12-12 (MD5/SHA-256 özeti `data/hdri/manifest.json` içinde) | https://polyhaven.com/hdris | — | — | CC0-1.0 (ortam haritası) | Evet | Hayır ([Lisans metni](lisanslar/cc0-1.0-2026-12-12.txt)) | Codex (site ve API doğrulandı) | 2026-12-12 |
 
 SAM-4'te eklenen Rust bağımlılıklarının MIT lisans metinleri kayda eklendi. [Lisans metinleri](lisanslar/sam4-2026-12-12.txt)
 
@@ -55,6 +56,16 @@ SAM-4'te eklenen Rust bağımlılıklarının MIT lisans metinleri kayda eklendi
 - **Paket içeriği (indirildi 2026-12-10):** `FLAME2023Open.zip` → `flame2023_Open.pkl` (53 MB) + `FLAME2023_Open Readme.pdf`. Readme: "FLAME2023_Open is available under a Creative Commons Attribution 4.0 International License"; bilimsel yayında FLAME makalesine (Li, Bolkart, Black, Li, Romero, SIGGRAPH Asia 2017) atıf istenir; soru adresi flame@tuebingen.mpg.de.
 - pkl içinde: `v_template` 5023 köşe, `f` 9976 yüz, 5 eklem (`kintree_table`, `J_regressor` CSC seyrek, `weights`, `posedirs` 36), `shapedirs` 400 = 300 şekil + 100 ifade (`supr_expression_metadata`: ifade kaynağı SUPR_head, son 100 bileşen). **UV, bölge maskesi, landmark embedding ve doku/albedo yok** → UV, maskeler ve landmark'lar kendi geometrik analizimizle üretilir (clean room). Mesh: kafa 3931 köşe + iki ayrı göz küresi (546'şar), boyun altı açık, sargı dışa.
 - pkl yalnız numpy dizileri ve `scipy.sparse.csc_matrix` içerir; `ml/facemodel/flame_to_nfm.py` izin listeli okuyucuyla (scipy/chumpy gerekmeden) yükler. Rust ↔ Python LBS paritesi gerçek modelde < 1e-9 m (`crates/facemodel/tests/parity.rs`, dosya yoksa atlanır).
-- Lisans metninin tarihli kopyası `lisanslar/` altına konacak.
+- Lisans metninin tarihli kopyası: [Lisans metni](lisanslar/flame-2023-open-2026-12-12.txt).
 - **Doku lisansı (texturelicense.html):** FLAME doku modeli/doku uzayı (FFHQ'dan üretilmiş) **CC BY-NC-SA 4.0** → ticari kullanım yok, **ret**. FLAME 2023 Open indirmesinde doku/albedo dosyası çıkarsa kullanılmaz, repoya girmez. UV düzeni hakkında iki sayfada da bir şey yazmıyor: Open pakette UV yoksa ya da kaynağı belirsizse UV'yi **kendimiz üretiriz** (SER-2).
 - Bu bir lisans okumasıdır, hukuki görüş değildir.
+
+### Poly Haven CC0 HDRI Paketi (2026-12-12)
+
+- Kaynak: `https://polyhaven.com/hdris` ve `https://polyhaven.com/license` ("Our assets are all licensed as CC0", ticari kullanım dahil, atıf zorunlu değil).
+- İndirme betiği: `ml/synth/download_hdri_cc0.ps1` → `data/hdri/*_1k.hdr` (16 dosya, `32-bit_rle_rgbe`, `-Y 512 +X 1024`) ve `data/hdri/manifest.json` (Git dışı).
+- Seçilen 16 asset ID ve kategorileri:
+  - **Stüdyo / yumuşak ışık (`studio`, 5 adet):** `studio_small_08`, `studio_small_09`, `photo_studio_01`, `white_studio_06`, `brown_photostudio_04`
+  - **Klinik / ofis / oda / pencere ışığı (`clinic_office_indoor`, 5 adet):** `hospital_room`, `surgery`, `poly_haven_studio`, `small_empty_room_3`, `lebombo`
+  - **Sıcak / loş iç mekan (`warm_dim_indoor`, 3 adet):** `comfy_cafe`, `warm_restaurant_night`, `hotel_room`
+  - **Dış mekan gün ışığı / kapalı hava (`outdoor`, 3 adet):** `urban_courtyard_02`, `museumplein`, `wide_street_01`

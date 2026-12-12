@@ -292,6 +292,7 @@ def render_and_label_v2(
     region_names: tuple[str, ...],
     eyebrow_mask: np.ndarray | None = None,
     ref_points_world: Mapping[str, np.ndarray] | None = None,
+    eye_uv_centers: tuple | None = None,
 ) -> RenderedSampleV2:
     """Render a v2 scene and keep face supervision only where the face is visible.
 
@@ -305,9 +306,17 @@ def render_and_label_v2(
     )
     if eyebrow_mask is None:
         eyebrow_mask = generate_eyebrow_uv_mask(
-            skin_tex.roughness.shape[0], params.brow_params
+            skin_tex.roughness.shape[0],
+            params.brow_params,
+            eye_uv_centers=eye_uv_centers,
         )
-    skin = apply_brows(skin_tex, eyebrow_mask, rng, params.brow_params)
+    skin = apply_brows(
+        skin_tex,
+        eyebrow_mask,
+        rng,
+        params.brow_params,
+        eye_uv_centers=eye_uv_centers,
+    )
     shaded = _shade_scene(
         scene, buffers, cam, skin, hair_tex, rig,
         params.light_params.get("shadow_strength", 1.0),
@@ -347,7 +356,7 @@ def render_and_label_v2(
     uv = np.where(face[..., None], buffers.uv, 0)
     depth = np.where(face, buffers.depth, 0)
     region = np.where(face, buffers.region_id, 0)
-    rgb = distort_image(rgb, cam)
+    rgb = distort_image(rgb, cam, border_mode="nearest")
     mask = distort_image(face.astype(np.uint8), cam, nearest=True)
     foreground = mask.astype(bool)
     coverage = distort_image(face.astype(np.float32), cam)

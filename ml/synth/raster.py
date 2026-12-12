@@ -167,9 +167,188 @@ def _sample_alpha(texture, uv):
     return top * (1 - wy) + bottom * wy
 
 
+_LARGE_BOX_PIXELS = 4096
+_BATCH_BOX_PIXELS = 262_144
+
+
+def _collect_batch_pixels(tri, area, x0, y0, bw, bh, start, end):
+    """Collect inside-triangle pixel candidates for culled faces [start, end)."""
+    counts = bw[start:end] * bh[start:end]
+    total = int(counts.sum())
+    count_faces = end - start
+    local_tri = np.repeat(np.arange(count_faces, dtype=np.intp), counts)
+    starts = np.empty(count_faces, dtype=np.intp)
+    starts[0] = 0
+    np.cumsum(counts[:-1], out=starts[1:])
+    local_idx = np.arange(total, dtype=np.intp) - starts[local_tri]
+    dy, dx = np.divmod(local_idx, bw[start:end][local_tri])
+    rows = y0[start:end][local_tri] + dy
+    cols = x0[start:end][local_tri] + dx
+
+    tri_sub = tri[start:end]
+    ax = np.ascontiguousarray(tri_sub[:, 0, 0])
+    ay = np.ascontiguousarray(tri_sub[:, 0, 1])
+    bx = np.ascontiguousarray(tri_sub[:, 1, 0])
+    by = np.ascontiguousarray(tri_sub[:, 1, 1])
+    cx = np.ascontiguousarray(tri_sub[:, 2, 0])
+    cy = np.ascontiguousarray(tri_sub[:, 2, 1])
+    area_rep = area[start:end][local_tri]
+
+    x = cols.astype(np.float64) + 0.5
+    y = rows.astype(np.float64) + 0.5
+    b0 = ((cx - bx)[local_tri] * (y - by[local_tri]) - (cy - by)[local_tri] * (x - bx[local_tri])) / area_rep
+    b1 = ((ax - cx)[local_tri] * (y - cy[local_tri]) - (ay - cy)[local_tri] * (x - cx[local_tri])) / area_rep
+    b2 = ((bx - ax)[local_tri] * (y - ay[local_tri]) - (by - ay)[local_tri] * (x - ax[local_tri])) / area_rep
+    inside = (b0 >= -1e-12) & (b1 >= -1e-12) & (b2 >= -1e-12)
+    if not inside.any():
+        return None
+    return (
+        local_tri[inside] + start,
+        rows[inside],
+        cols[inside],
+        b0[inside],
+        b1[inside],
+        b2[inside],
+    )
+
+
+def _collect_single_triangle_pixels(tri, area, x0, y0, x1, y1, index):
+    """Collect inside-triangle pixels for one large box via 2D broadcasting."""
+    a, b, c = tri[index]
+    tri_area = area[index]
+    bx0, by0 = int(x0[index]), int(y0[index])
+    bx1, by1 = int(x1[index]), int(y1[index])
+    x = np.arange(bx0, bx1 + 1, dtype=np.float64)[None, :] + 0.5
+    y = np.arange(by0, by1 + 1, dtype=np.float64)[:, None] + 0.5
+
+    def edge(p, q):
+        return (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0])
+
+    b0 = edge(b, c) / tri_area
+    b1 = edge(c, a) / tri_area
+    b2 = edge(a, b) / tri_area
+    rows, cols = np.nonzero((b0 >= -1e-12) & (b1 >= -1e-12) & (b2 >= -1e-12))
+    if not len(rows):
+        return None
+    return (
+        np.full(len(rows), index, dtype=np.intp),
+        rows + by0,
+        cols + bx0,
+        b0[rows, cols],
+        b1[rows, cols],
+        b2[rows, cols],
+    )
+
+
+def _commit_candidates(
+    candidates, *, faces_v, orig_face_ids, points, tri_z, normals, mesh,
+    z_buffer, texture, buffers, mesh_index, lens_alpha, raw_mask,
+    winner_k, deduplicate,
+):
+    """Evaluate perspective depth/alpha and commit winning pixels to outputs."""
+    tri_idx, rows, cols, b0, b1, b2 = candidates
+    bary = np.column_stack((b0, b1, b2))
+    weights = np.maximum(bary, 0.0)
+    weights /= weights.sum(axis=1, keepdims=True)
+    weights /= tri_z[tri_idx]
+    inverse_z = weights.sum(axis=1)
+    depth = 1.0 / inverse_z
+    weights /= inverse_z[:, None]
+
+    if raw_mask is not None:
+        finite_depth = np.isfinite(depth)
+        if finite_depth.any():
+            raw_mask[rows[finite_depth], cols[finite_depth]] = True
+
+    wins = depth < z_buffer[rows, cols]
+    if not wins.any():
+        return
+    tri_idx = tri_idx[wins]
+    rows = rows[wins]
+    cols = cols[wins]
+    depth = depth[wins]
+    weights = weights[wins]
+
+    cand_uv = None
+    if texture is not None:
+        cand_uv = (weights[:, None, :] @ mesh.uv[faces_v[tri_idx]])[:, 0, :]
+        opaque = _sample_alpha(texture, cand_uv) >= 0.35
+        if not opaque.any():
+            return
+        tri_idx = tri_idx[opaque]
+        rows = rows[opaque]
+        cols = cols[opaque]
+        depth = depth[opaque]
+        weights = weights[opaque]
+        cand_uv = cand_uv[opaque]
+
+    if deduplicate:
+        np.minimum.at(z_buffer, (rows, cols), depth)
+    else:
+        z_buffer[rows, cols] = depth
+
+    if lens_alpha is not None:
+        lens_alpha[rows, cols] = mesh.alpha
+    if buffers is None:
+        return
+
+    if deduplicate:
+        # Resolve depth ties by ascending candidate order (= ascending face_id).
+        is_min = depth == z_buffer[rows, cols]
+        tri_idx = tri_idx[is_min]
+        rows = rows[is_min]
+        cols = cols[is_min]
+        depth = depth[is_min]
+        weights = weights[is_min]
+        if cand_uv is not None:
+            cand_uv = cand_uv[is_min]
+        n_min = len(rows)
+        if n_min > 1:
+            winner_k[rows, cols] = n_min
+            idx = np.arange(n_min, dtype=np.intp)
+            np.minimum.at(winner_k, (rows, cols), idx)
+            win = winner_k[rows, cols] == idx
+            tri_idx = tri_idx[win]
+            rows = rows[win]
+            cols = cols[win]
+            depth = depth[win]
+            weights = weights[win]
+            if cand_uv is not None:
+                cand_uv = cand_uv[win]
+
+    win_faces = faces_v[tri_idx]
+    interpolated = (weights[:, None, :] @ normals[win_faces])[:, 0, :]
+    lengths = np.linalg.norm(interpolated, axis=1)
+    nonzero = lengths > 0
+    interpolated[nonzero] /= lengths[nonzero, None]
+    if not nonzero.all():
+        cam_tris = points[win_faces[~nonzero]]
+        geometric = np.cross(
+            cam_tris[:, 1] - cam_tris[:, 0],
+            cam_tris[:, 2] - cam_tris[:, 0],
+        )
+        interpolated[~nonzero] = geometric / np.linalg.norm(
+            geometric, axis=1, keepdims=True
+        )
+
+    buffers.scene_depth[rows, cols] = depth
+    buffers.scene_normal[rows, cols] = interpolated
+    if cand_uv is None:
+        cand_uv = (weights[:, None, :] @ mesh.uv[win_faces])[:, 0, :]
+    buffers.scene_uv[rows, cols] = cand_uv
+    buffers.mesh_index[rows, cols] = mesh_index
+    buffers.seg_id[rows, cols] = mesh.seg_id
+    if mesh.is_face:
+        corner = np.argmax(weights, axis=1)
+        buffers.region_id[rows, cols] = mesh.region_ids[
+            win_faces[np.arange(len(win_faces)), corner]
+        ]
+        buffers.face_id[rows, cols] = orig_face_ids[tri_idx]
+
+
 def _draw_scene_mesh(
     mesh, cam, z_buffer, *, near, cull_backface=True, texture=None,
-    buffers=None, mesh_index=0, lens_alpha=None,
+    buffers=None, mesh_index=0, lens_alpha=None, raw_mask=None,
 ):
     """Draw into shared float64 depth; optional outputs avoid shadow shading work.
 
@@ -178,6 +357,10 @@ def _draw_scene_mesh(
     """
     points = world_to_camera(cam, mesh.vertices_world)
     normals = None if buffers is None else np.asarray(mesh.normals_world) @ cam.rotation.T
+    faces = np.asarray(mesh.faces)
+    if not len(faces):
+        return
+
     valid = np.isfinite(points).all(axis=1) & (points[:, 2] > near)
     pixels = np.full((len(points), 2), np.nan, dtype=np.float64)
     with np.errstate(over="ignore", invalid="ignore"):
@@ -187,80 +370,106 @@ def _draw_scene_mesh(
         )
     valid &= np.isfinite(pixels).all(axis=1)
 
-    for face_id, face in enumerate(mesh.faces):
-        if not valid[face].all():
-            continue
-        triangle = pixels[face]
-        a, b, c = triangle
-        area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-        if not np.isfinite(area) or area == 0 or (cull_backface and area > 0):
-            continue
-        low, high = triangle.min(axis=0), triangle.max(axis=0)
-        if (
-            high[0] < 0.5 or high[1] < 0.5
-            or low[0] > cam.width - 0.5 or low[1] > cam.height - 0.5
-        ):
-            continue
-        x0, y0 = np.floor(np.maximum(low, 0)).astype(np.int64)
-        x1, y1 = np.floor(
-            np.minimum(high, [cam.width - 1, cam.height - 1])
-        ).astype(np.int64)
-        x = np.arange(x0, x1 + 1, dtype=np.float64)[None, :] + 0.5
-        y = np.arange(y0, y1 + 1, dtype=np.float64)[:, None] + 0.5
+    tri_valid = valid[faces].all(axis=1)
+    orig_face_ids = np.flatnonzero(tri_valid)
+    if not len(orig_face_ids):
+        return
+    faces_v = faces[orig_face_ids]
+    tri = pixels[faces_v]
+    a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    keep = np.isfinite(area) & (area < 0 if cull_backface else area != 0)
+    if not keep.any():
+        return
+    orig_face_ids = orig_face_ids[keep]
+    faces_v = faces_v[keep]
+    tri = tri[keep]
+    area = area[keep]
 
-        def edge(p, q, *, x=x, y=y):
-            return (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0])
+    low = tri.min(axis=1)
+    high = tri.max(axis=1)
+    on_screen = (
+        (high[:, 0] >= 0.5)
+        & (high[:, 1] >= 0.5)
+        & (low[:, 0] <= cam.width - 0.5)
+        & (low[:, 1] <= cam.height - 0.5)
+    )
+    if not on_screen.any():
+        return
+    orig_face_ids = orig_face_ids[on_screen]
+    faces_v = faces_v[on_screen]
+    tri = tri[on_screen]
+    area = area[on_screen]
+    low = low[on_screen]
+    high = high[on_screen]
 
-        bary = np.stack((edge(b, c), edge(c, a), edge(a, b)), axis=-1) / area
-        rows, cols = np.nonzero(np.all(bary >= -1e-12, axis=-1))
-        if not len(rows):
+    x0 = np.floor(np.maximum(low[:, 0], 0.0)).astype(np.int64)
+    y0 = np.floor(np.maximum(low[:, 1], 0.0)).astype(np.int64)
+    x1 = np.floor(np.minimum(high[:, 0], cam.width - 1)).astype(np.int64)
+    y1 = np.floor(np.minimum(high[:, 1], cam.height - 1)).astype(np.int64)
+    nonempty = (x1 >= x0) & (y1 >= y0)
+    if not nonempty.any():
+        return
+    if not nonempty.all():
+        orig_face_ids = orig_face_ids[nonempty]
+        faces_v = faces_v[nonempty]
+        tri = tri[nonempty]
+        area = area[nonempty]
+        x0, y0, x1, y1 = x0[nonempty], y0[nonempty], x1[nonempty], y1[nonempty]
+
+    bw = x1 - x0 + 1
+    bh = y1 - y0 + 1
+    counts = bw * bh
+    tri_z = points[faces_v, 2]
+    winner_k = None if buffers is None else np.empty(z_buffer.shape, dtype=np.intp)
+    commit_kwargs = {
+        "faces_v": faces_v,
+        "orig_face_ids": orig_face_ids,
+        "points": points,
+        "tri_z": tri_z,
+        "normals": normals,
+        "mesh": mesh,
+        "z_buffer": z_buffer,
+        "texture": texture,
+        "buffers": buffers,
+        "mesh_index": mesh_index,
+        "lens_alpha": lens_alpha,
+        "raw_mask": raw_mask,
+        "winner_k": winner_k,
+    }
+
+    small = counts <= _LARGE_BOX_PIXELS
+    if small.all() and int(counts.sum()) <= _BATCH_BOX_PIXELS:
+        candidates = _collect_batch_pixels(
+            tri, area, x0, y0, bw, bh, 0, len(orig_face_ids)
+        )
+        if candidates is not None:
+            _commit_candidates(candidates, deduplicate=True, **commit_kwargs)
+        return
+
+    # Process in ascending face_id order so depth ties keep strict smaller-ID priority.
+    total_faces = len(orig_face_ids)
+    pos = 0
+    while pos < total_faces:
+        if not small[pos]:
+            candidates = _collect_single_triangle_pixels(tri, area, x0, y0, x1, y1, pos)
+            if candidates is not None:
+                _commit_candidates(candidates, deduplicate=False, **commit_kwargs)
+            pos += 1
             continue
-        weights = np.maximum(bary[rows, cols], 0.0)
-        weights /= weights.sum(axis=1, keepdims=True)
-        weights /= points[face, 2]
-        inverse_z = weights.sum(axis=1)
-        depth = 1.0 / inverse_z
-        weights /= inverse_z[:, None]
-        rows, cols = rows + y0, cols + x0
-        wins = depth < z_buffer[rows, cols]
-        if texture is not None:
-            # Cut out before committing depth: a farther triangle of this same
-            # mesh can still be visible through a hole in its front surface.
-            candidates = np.flatnonzero(wins)
-            wins[candidates] &= (
-                _sample_alpha(texture, weights[candidates] @ mesh.uv[face]) >= 0.35
+
+        large_rel = np.flatnonzero(~small[pos:])
+        span_end = pos + int(large_rel[0]) if len(large_rel) else total_faces
+        while pos < span_end:
+            prefix = np.cumsum(counts[pos:span_end])
+            fit = int(np.searchsorted(prefix, _BATCH_BOX_PIXELS, side="right"))
+            batch_end = pos + max(fit, 1)
+            candidates = _collect_batch_pixels(
+                tri, area, x0, y0, bw, bh, pos, batch_end
             )
-        if not wins.any():
-            continue
-        rows, cols = rows[wins], cols[wins]
-        depth, weights = depth[wins], weights[wins]
-        z_buffer[rows, cols] = depth
-        if lens_alpha is not None:
-            lens_alpha[rows, cols] = mesh.alpha
-        if buffers is None:
-            continue
-
-        interpolated = weights @ normals[face]
-        lengths = np.linalg.norm(interpolated, axis=1)
-        nonzero = lengths > 0
-        interpolated[nonzero] /= lengths[nonzero, None]
-        if not nonzero.all():
-            camera_triangle = points[face]
-            geometric = np.cross(
-                camera_triangle[1] - camera_triangle[0],
-                camera_triangle[2] - camera_triangle[0],
-            )
-            interpolated[~nonzero] = geometric / np.linalg.norm(geometric)
-        buffers.scene_depth[rows, cols] = depth
-        buffers.scene_normal[rows, cols] = interpolated
-        buffers.scene_uv[rows, cols] = weights @ mesh.uv[face]
-        buffers.mesh_index[rows, cols] = mesh_index
-        buffers.seg_id[rows, cols] = mesh.seg_id
-        if mesh.is_face:
-            buffers.region_id[rows, cols] = mesh.region_ids[
-                face[np.argmax(weights, axis=1)]
-            ]
-            buffers.face_id[rows, cols] = face_id
+            if candidates is not None:
+                _commit_candidates(candidates, deduplicate=True, **commit_kwargs)
+            pos = batch_end
 
 
 def rasterize_scene(
@@ -309,12 +518,16 @@ def rasterize_scene(
     )
     opaque_z = np.full(shape, np.inf, dtype=np.float64)
     for index, mesh in enumerate(meshes):
-        if mesh.is_face:
-            result.face_raw_mask[:] |= rasterize_mesh(mesh, cam, near=near).mask
+        raw_mask = result.face_raw_mask if mesh.is_face else None
         if mesh.alpha >= 1:
             _draw_scene_mesh(
                 mesh, cam, opaque_z, near=near, texture=textures.get(mesh.name),
-                buffers=result, mesh_index=index,
+                buffers=result, mesh_index=index, raw_mask=raw_mask,
+            )
+        elif raw_mask is not None:
+            _draw_scene_mesh(
+                mesh, cam, np.full(shape, np.inf, dtype=np.float64),
+                near=near, raw_mask=raw_mask,
             )
 
     # Starting at opaque depth excludes lenses behind any opaque surface,

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ml.facemodel.lbs import evaluate_arrays
+from ml.facemodel.lbs import evaluate_arrays, rodrigues
 from ml.facemodel.nfm import NfmModel, read_nfm
 
 
@@ -257,6 +257,78 @@ def apply_nose_variation(asset, mesh, nose_params) -> EvaluatedMesh:
     nose[:, 0] += (nose[:, 0] - center_x) * (width - 1.0) * weight
     nose[:, 2] += projection * weight
     vertices[mask] = nose
+    normals = _vertex_normals(vertices, asset.nfm.arrays["faces"])
+    return replace(
+        mesh,
+        vertices_world=vertices[asset.source_vertex],
+        normals_world=normals[asset.source_vertex],
+        ref_points_world={
+            name: vertices[index].copy()
+            for name, index in asset.reference_vertices.items()
+        },
+    )
+
+
+def _head_world_rotation(asset, pose) -> np.ndarray:
+    parents = np.asarray(asset.nfm.arrays["parents"], dtype=np.int64)
+    if pose is None or len(parents) == 0:
+        return np.eye(3, dtype=np.float64)
+    pose_arr = _floats(pose, (len(parents), 3), "pose")
+    joint = min(1, len(parents) - 1)
+    chain: list[int] = []
+    visited: set[int] = set()
+    while joint >= 0:
+        if joint in visited:
+            raise ValueError("cyclic parents chain in NFM")
+        visited.add(joint)
+        chain.append(joint)
+        joint = int(parents[joint])
+    rotation = np.eye(3, dtype=np.float64)
+    for idx in reversed(chain):
+        rotation = rotation @ rodrigues(pose_arr[idx])
+    return rotation
+
+
+def evaluate_mesh_with_local_nose(
+    asset,
+    shape=None,
+    expression=None,
+    pose=None,
+    translation=None,
+    nose_params=None,
+) -> EvaluatedMesh:
+    """Evaluate LBS mesh and apply nose variation in the posed head's local frame."""
+    mesh = evaluate_mesh(asset, shape, expression, pose, translation)
+    if nose_params is None:
+        return mesh
+    if "nose_tip" not in asset.reference_vertices or "nose" not in asset.region_names:
+        return mesh
+    nose_id = asset.region_names.index("nose") + 1
+    mask = asset.vertex_region_id == nose_id
+    if not mask.any():
+        return mesh
+    projection = float(nose_params.get("projection_m", 0.0))
+    width = float(nose_params.get("width_scale", 1.0))
+    if not np.isfinite([projection, width]).all() or width <= 0:
+        raise ValueError("nose parameters must be finite and width_scale positive")
+    if projection == 0 and width == 1:
+        return mesh
+
+    r_head = _head_world_rotation(asset, pose)
+    if np.array_equal(r_head, np.eye(3)):
+        return apply_nose_variation(asset, mesh, nose_params)
+
+    vertices = mesh.vertices_world[:asset.vertex_count].copy()
+    tip = vertices[asset.reference_vertices["nose_tip"]].copy()
+    nose = vertices[mask].copy()
+    distances = np.linalg.norm(nose - tip, axis=1)
+    radius = float(distances.max())
+    weight = np.exp(-2.0 * (distances / radius) ** 2) if radius > 0 else np.ones(len(nose))
+    local = (nose - tip) @ r_head
+    center_x = float(local[:, 0].mean())
+    local[:, 0] += (local[:, 0] - center_x) * (width - 1.0) * weight
+    local[:, 2] += projection * weight
+    vertices[mask] = tip + local @ r_head.T
     normals = _vertex_normals(vertices, asset.nfm.arrays["faces"])
     return replace(
         mesh,

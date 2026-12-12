@@ -84,26 +84,63 @@ def _basis(d):
                      1.0925484305920792*x*z, 0.5462742152960396*(x*x-z*z)), axis=-1)
 
 
-def envmap_to_sh(env_rgb: np.ndarray) -> np.ndarray:
-    """Project equirectangular linear RGB radiance onto orthonormal real L2 SH."""
+def _envmap_to_sh_f64(env_rgb: np.ndarray) -> np.ndarray:
+    """Project equirectangular linear RGB radiance onto L2 SH in float64."""
     env = np.asarray(env_rgb, dtype=np.float64)
     if env.ndim != 3 or env.shape[2] != 3 or min(env.shape[:2]) < 1 or not np.isfinite(env).all():
         raise ValueError("Expected a finite (H, W, 3) environment map")
     h, w = env.shape[:2]
     # Integrate piecewise-constant pixels in y=cos(theta), phi; dOmega=dy*dphi.
+    # Each L2 SH basis function factors into independent 1D integrals over y and phi.
     nodes, weights = np.polynomial.legendre.leggauss(8)
     edges = np.cos(np.arange(h + 1) * np.pi / h)
-    phi = (np.arange(w) + 0.5) * (2 * np.pi / w)
-    result = np.zeros((9, 3), dtype=np.float64)
-    for node_y, weight_y in zip(nodes, weights):
-        y = ((edges[:-1] + edges[1:]) / 2 + node_y * (edges[:-1] - edges[1:]) / 2)[:, None]
-        radius = np.sqrt(np.maximum(0, 1-y*y))
-        for node_phi, weight_phi in zip(nodes, weights):
-            p = phi[None, :] + node_phi * np.pi / w
-            d = np.stack(np.broadcast_arrays(radius*np.sin(p), y, radius*np.cos(p)), axis=-1)
-            area = (edges[:-1] - edges[1:])[:, None] * (np.pi / (2*w)) * weight_y * weight_phi
-            result += np.einsum('hwk,hwc,hw->kc', _basis(d), env, np.broadcast_to(area, (h, w)))
-    return result.astype(np.float32)
+    dy = (edges[:-1] - edges[1:])[:, None]
+    y_pts = ((edges[:-1] + edges[1:]) / 2)[:, None] + (dy / 2) * nodes[None, :]
+    wy = (dy / 2) * weights[None, :]
+    r_pts = np.sqrt(np.maximum(0.0, 1.0 - y_pts * y_pts))
+    r2_pts = r_pts * r_pts
+
+    p_pts = ((np.arange(w) + 0.5) * (2 * np.pi / w))[:, None] + (np.pi / w) * nodes[None, :]
+    wp = np.broadcast_to((np.pi / w) * weights[None, :], (w, 8))
+    sin_p = np.sin(p_pts)
+    cos_p = np.cos(p_pts)
+
+    iy_0 = (wy * 0.28209479177387814).sum(axis=1)
+    iy_1 = (wy * (0.4886025119029199 * y_pts)).sum(axis=1)
+    iy_r = (wy * (0.4886025119029199 * r_pts)).sum(axis=1)
+    iy_yr = (wy * (1.0925484305920792 * y_pts * r_pts)).sum(axis=1)
+    iy_6 = (wy * (0.31539156525252005 * (3.0 * y_pts * y_pts - 1.0))).sum(axis=1)
+    iy_7 = (wy * (1.0925484305920792 * r2_pts)).sum(axis=1)
+    iy_8 = (wy * (0.5462742152960396 * r2_pts)).sum(axis=1)
+
+    p_basis = np.stack(
+        (
+            wp.sum(axis=1),
+            (wp * cos_p).sum(axis=1),
+            (wp * sin_p).sum(axis=1),
+            (wp * sin_p * cos_p).sum(axis=1),
+            (wp * (sin_p * sin_p - cos_p * cos_p)).sum(axis=1),
+        ),
+        axis=1,
+    )
+    row_sums = np.tensordot(p_basis, env, axes=([0], [1]))
+
+    result = np.empty((9, 3), dtype=np.float64)
+    result[0] = iy_0 @ row_sums[0]
+    result[1] = iy_1 @ row_sums[0]
+    result[2] = iy_r @ row_sums[1]
+    result[3] = iy_r @ row_sums[2]
+    result[4] = iy_yr @ row_sums[2]
+    result[5] = iy_yr @ row_sums[1]
+    result[6] = iy_6 @ row_sums[0]
+    result[7] = iy_7 @ row_sums[3]
+    result[8] = iy_8 @ row_sums[4]
+    return result
+
+
+def envmap_to_sh(env_rgb: np.ndarray) -> np.ndarray:
+    """Project equirectangular linear RGB radiance onto orthonormal real L2 SH."""
+    return _envmap_to_sh_f64(env_rgb).astype(np.float32)
 
 
 def eval_sh_irradiance(normals_world, sh_coeffs) -> np.ndarray:

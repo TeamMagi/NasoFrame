@@ -41,11 +41,15 @@ def test_determinism_and_v1_compatibility():
 
 def test_v2_ranges_and_camera():
     basal = 0
+    extreme_yaw = 0
+    exposures = []
     for index in range(1000):
         p = sample(index)
         assert -50 <= p.pitch_deg <= 25
-        assert -60 <= p.yaw_deg <= 60
+        assert -95 <= p.yaw_deg <= 95
         basal += p.pitch_deg <= -18
+        extreme_yaw += abs(p.yaw_deg) > 60
+        exposures.append(p.aug_params["exposure"])
         pitch, yaw = np.deg2rad([p.pitch_deg, p.yaw_deg])
         direction = np.array([np.sin(yaw) * np.cos(pitch), np.sin(pitch),
                               np.cos(yaw) * np.cos(pitch)])
@@ -59,10 +63,11 @@ def test_v2_ranges_and_camera():
                                 "frame_r_m": (0.018, 0.028), "lens_alpha": (0.15, 0.9),
                                 "tint_r": (0, 1), "tint_g": (0, 1), "tint_b": (0, 1)}),
             (p.hat_params, {"enabled": (0, 1), "style": (0, 2), "height_m": (0.02, 0.12)}),
-            (p.brow_params, dict.fromkeys(("thickness", "arch", "density", "lash_density"), (0, 1))),
+            (p.brow_params, {"thickness": (0.01, 0.03), "arch": (0.005, 0.03),
+                             "density": (0.25, 1.0), "lash_density": (0.0, 1.0)}),
             (p.light_params, {"n_lights": (1, 3), "flash_enabled": (0, 1),
                               "flash_intensity": (0.3, 2.5), "shadow_strength": (0.3, 1)}),
-            (p.aug_params, {"exposure": (0.6, 1.6), "gamma_jitter": (-0.1, 0.1),
+            (p.aug_params, {"exposure": (-0.7, 0.7), "gamma_jitter": (-0.1, 0.1),
                             "motion_px": (0, 6), "motion_rad": (0, np.pi),
                             "occluder_prob": (0, 1), "bg_style": (0, 3)}),
         ):
@@ -79,3 +84,5 @@ def test_v2_ranges_and_camera():
             assert params[key] in choices
         assert isinstance(p.clothing_enabled, bool)
     assert 0.20 <= basal / 1000 <= 0.30
+    assert extreme_yaw > 0
+    assert min(exposures) < 0 and max(exposures) > 0

@@ -106,14 +106,22 @@ def project_points(cam, pts_world, near=0.05) -> tuple[np.ndarray, np.ndarray, n
     return np.where(valid[..., None], pixels, np.nan), depth, valid
 
 
-def distort_image(img, cam, *, nearest: bool = False) -> np.ndarray:
+_BORDER_MODES = ("constant", "nearest", "reflect", "wrap")
+
+
+def distort_image(
+    img, cam, *, nearest: bool = False, border_mode: str = "constant"
+) -> np.ndarray:
     """Warp an (H,W) or (H,W,C) array using inverse Brown distortion.
 
     Twelve fixed-point iterations invert the mild phone lens coefficients used
     by the sampler. Nearest sampling preserves label IDs; the default is bilinear.
-    Shape and dtype are preserved, outside samples are zero, and zero distortion
-    returns an exact independent copy (also for boolean masks).
+    Shape and dtype are preserved, outside samples use ``border_mode`` (default
+    zero-padded ``"constant"``), and zero distortion returns an exact independent
+    copy (also for boolean masks).
     """
+    if border_mode not in _BORDER_MODES:
+        raise ValueError(f"border_mode must be one of {_BORDER_MODES}")
     image = np.asarray(img)
     if image.ndim not in (2, 3) or image.shape[:2] != (cam.height, cam.width):
         raise ValueError("image must have shape (camera.height, camera.width[, C])")
@@ -131,7 +139,12 @@ def distort_image(img, cam, *, nearest: bool = False) -> np.ndarray:
             x, y = xd / radial, yd / radial
         source = np.stack((cam.fy * y + cam.cy - 0.5, cam.fx * x + cam.cx - 0.5))
     source = np.where(np.isfinite(source), source, -1.0)
-    options = {"order": 0 if nearest else 1, "mode": "constant", "cval": 0.0, "prefilter": False}
+    options = {
+        "order": 0 if nearest else 1,
+        "mode": border_mode,
+        "cval": 0.0,
+        "prefilter": False,
+    }
     if image.ndim == 2:
         return map_coordinates(image, source, **options)
     result = np.empty_like(image)

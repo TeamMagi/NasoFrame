@@ -14,8 +14,16 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from ml.facemodel.lbs import rodrigues
 from ml.facemodel.nfm import read_nfm
 from ml.synth import SynthConfig, generate_dataset, verify_dataset
+from ml.synth import pipeline as synth_pipeline
+from ml.synth.model import (
+    apply_nose_variation,
+    evaluate_mesh,
+    evaluate_mesh_with_local_nose,
+    load_face_asset,
+)
 from ml.synth.pipeline import _json_bytes, export_m1_fixture
 from ml.synth.scene import SEG_CLASSES
 from ml.synth.tests.test_model import FIXTURE, make_topology
@@ -124,6 +132,11 @@ def test_v2_manifest_inventory_metadata_and_labels(dataset):
         assert len(row["lighting"]["lights"]) in (1, 2, 3)
         assert isinstance(row["lighting"]["flash"]["enabled"], bool)
         assert "occluder_prob" in row["augment"]
+        assert isinstance(row["params"]["blur_sigma_px"], float)
+        assert row["params"]["blur_sigma_px"] >= 0.0
+        assert np.isclose(
+            row["params"]["exposure_gain"], 2.0 ** row["augment"]["exposure"]
+        )
         assert row["landmarks_2d"]  # Reference points survive scene conversion.
         path = snapshot / row["paths"]["labels"]
         with zipfile.ZipFile(path) as archive:
@@ -141,6 +154,10 @@ def test_v2_manifest_inventory_metadata_and_labels(dataset):
             ]
             assert all(
                 member.date_time == (1980, 1, 1, 0, 0, 0)
+                for member in archive.infolist()
+            )
+            assert all(
+                member.compress_type == zipfile.ZIP_DEFLATED
                 for member in archive.infolist()
             )
         with np.load(path, allow_pickle=False) as labels:
@@ -308,3 +325,169 @@ def test_cli_supports_v2_workers_and_shard_size(dataset, tmp_path, option):
 def test_invalid_v2_configuration_is_rejected(dataset, fields):
     with pytest.raises(ValueError):
         replace(dataset[1], **fields)
+
+
+def test_evaluate_mesh_with_local_nose_follows_head_rotation(dataset):
+    _, config, _ = dataset
+    asset = load_face_asset(config.nfm_path, config.topology_path)
+    nose_params = {"projection_m": 0.005, "width_scale": 1.12}
+
+    neutral_expected = apply_nose_variation(asset, evaluate_mesh(asset), nose_params)
+    neutral_actual = evaluate_mesh_with_local_nose(asset, nose_params=nose_params)
+    np.testing.assert_array_equal(
+        neutral_actual.vertices_world, neutral_expected.vertices_world
+    )
+    np.testing.assert_array_equal(
+        neutral_actual.normals_world, neutral_expected.normals_world
+    )
+
+    pose = np.zeros((len(asset.nfm.arrays["parents"]), 3), dtype=np.float64)
+    pose[0] = [0.15, -0.3, 0.05]
+    pose[1] = [0.0, np.pi / 2, 0.0]
+    r_head = rodrigues(pose[0]) @ rodrigues(pose[1])
+
+    base = evaluate_mesh(asset, pose=pose)
+    projected = evaluate_mesh_with_local_nose(
+        asset, pose=pose, nose_params={"projection_m": 0.005, "width_scale": 1.0}
+    )
+    tip_delta = projected.ref_points_world["nose_tip"] - base.ref_points_world["nose_tip"]
+    np.testing.assert_allclose(tip_delta, 0.005 * r_head[:, 2], atol=1e-12)
+
+    widened = evaluate_mesh_with_local_nose(
+        asset, pose=pose, nose_params={"projection_m": 0.0, "width_scale": 1.15}
+    )
+    nose_id = asset.region_names.index("nose") + 1
+    mask = asset.vertex_region_id == nose_id
+    delta_local = (
+        widened.vertices_world[:asset.vertex_count][mask]
+        - base.vertices_world[:asset.vertex_count][mask]
+    ) @ r_head
+    np.testing.assert_allclose(delta_local[:, 1:], 0.0, atol=1e-12)
+    assert np.any(np.abs(delta_local[:, 0]) > 1e-6)
+    np.testing.assert_allclose(
+        np.linalg.norm(widened.normals_world, axis=1), 1.0, atol=1e-6
+    )
+
+
+def test_resume_dir_recovers_partial_and_corrupted_shards_byte_identical(
+    dataset, tmp_path
+):
+    _, config, snapshot = dataset
+    resume_dir = tmp_path / "resume"
+    store = tmp_path / "resumed-store"
+    real_render = synth_pipeline._render_sample_v2
+
+    def fail_on_second_shard(cfg, asset, envs, index):
+        if index == 7:
+            raise RuntimeError("interrupted shard 1")
+        return real_render(cfg, asset, envs, index)
+
+    with (
+        patch.object(
+            synth_pipeline, "_render_sample_v2", side_effect=fail_on_second_shard
+        ),
+        pytest.raises(RuntimeError, match="interrupted shard 1"),
+    ):
+        generate_dataset(store, config, resume_dir=resume_dir)
+    assert list(store.iterdir()) == []
+
+    # Shard 0 finished; shard 1 left a partial directory without shard_manifest.json.
+    staging_dirs = list(resume_dir.iterdir())
+    assert len(staging_dirs) == 1
+    staging = staging_dirs[0]
+    assert (staging / "content" / "shards" / "s0000" / "shard_manifest.json").is_file()
+    assert (staging / "s0000.jsonl").is_file()
+    assert (staging / "content" / "shards" / "s0001").is_dir()
+    assert not (
+        staging / "content" / "shards" / "s0001" / "shard_manifest.json"
+    ).exists()
+
+    seen_shards = []
+    real_write_shard = synth_pipeline._write_shard_v2
+
+    def tracked_write_shard(task):
+        seen_shards.append(task[2])
+        return real_write_shard(task)
+
+    with patch.object(
+        synth_pipeline, "_write_shard_v2", side_effect=tracked_write_shard
+    ):
+        resumed = generate_dataset(store, config, resume_dir=resume_dir)
+
+    assert seen_shards == [1, 2]
+    assert resumed.name == snapshot.name
+    assert file_bytes(resumed) == file_bytes(snapshot)
+    assert verify_dataset(resumed, config) == verify_dataset(snapshot, config)
+
+    # Corrupt a completed shard inside resume_dir and ensure it is rebuilt cleanly.
+    store2 = tmp_path / "resumed-store-2"
+    resume_dir2 = tmp_path / "resume-2"
+
+    def fail_on_shard_2(cfg, asset, envs, index):
+        if index == 10:
+            raise RuntimeError("interrupted shard 2")
+        return real_render(cfg, asset, envs, index)
+
+    with (
+        patch.object(synth_pipeline, "_render_sample_v2", side_effect=fail_on_shard_2),
+        pytest.raises(RuntimeError, match="interrupted shard 2"),
+    ):
+        generate_dataset(store2, config, resume_dir=resume_dir2)
+
+    staging2 = next(resume_dir2.iterdir())
+    corrupt_rgb = (
+        staging2 / "content" / "shards" / "s0000" / "synthetic-000000" / "rgb.jpg"
+    )
+    payload = corrupt_rgb.read_bytes()
+    corrupt_rgb.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
+
+    rebuilt_shards = []
+
+    def tracked_rebuild(task):
+        rebuilt_shards.append(task[2])
+        return real_write_shard(task)
+
+    with patch.object(synth_pipeline, "_write_shard_v2", side_effect=tracked_rebuild):
+        rebuilt = generate_dataset(store2, config, resume_dir=resume_dir2)
+
+    assert rebuilt_shards == [0, 2]
+    assert rebuilt.name == snapshot.name
+    assert file_bytes(rebuilt) == file_bytes(snapshot)
+
+
+def test_cli_supports_resume_dir(dataset, tmp_path):
+    _, config, _ = dataset
+    resume_dir = tmp_path / "cli-resume"
+    store = tmp_path / "cli-store"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ml.synth.pipeline",
+            "--nfm",
+            str(config.nfm_path),
+            "--topology",
+            str(config.topology_path),
+            "--store",
+            str(store),
+            "--samples",
+            "4",
+            "--width",
+            "64",
+            "--height",
+            "64",
+            "--synth-version",
+            "2",
+            "--shard-size",
+            "2",
+            "--resume-dir",
+            str(resume_dir),
+            "--verify",
+        ],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert "RuntimeWarning" not in result.stderr
+    snapshot = Path(result.stdout.splitlines()[-1])
+    verify_dataset(snapshot, replace(config, samples=4, shard_size=2, tex_size=512))

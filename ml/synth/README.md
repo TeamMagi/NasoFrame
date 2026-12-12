@@ -125,7 +125,7 @@ Sahneler prosedürel saç kabuğu/tel dokusu, gözlük çerçevesi ve saydam cam
 şapka/bere/bant, kaş/kirpik dokusu ve kıyafet içerir. Nokta/alan ışıkları,
 kamera konumunda flaş ve gölgeler; prosedürel arka plan, pozlama/renk,
 hareket bulanıklığı ve 2B örtücüler örneklenir. Kamera pitch aralığı
-[-50°, 25°], yaw aralığı [-60°, 60°]dir; yaklaşık %25 bazal görünüm üretilir.
+[-50°, 25°], yaw aralığı [-95°, 95°]dir; yaklaşık %25 bazal görünüm üretilir.
 `samples.jsonl`, v1 alanlarına ek olarak `accessories`, `lighting.lights`,
 `lighting.flash`, `augment` ve pitch/yaw değerlerini taşır. Landmarklar
 değerlendirilmiş yüzün referans noktalarından hesaplanır.
@@ -141,11 +141,11 @@ değerlendirilmiş yüzün referans noktalarından hesaplanır.
 | 3 | lips | Dudaklar |
 | 4 | eye | Sol/sağ göz |
 | 5 | eyebrow | Kaş/kirpik UV maskesi |
-| 6 | hair | Saç ve baş aksesuarları |
+| 6 | hair | Saç |
 | 7 | ear | Topolojide varsa sol/sağ kulak |
 | 8 | glasses | Çerçeve ve cam |
 | 9 | clothing | Kıyafet |
-| 10 | occluder | 2B örtücü; M2 eğitiminde ignore |
+| 10 | occluder | Şapka/baş aksesuarları ve 2B örtücü; M2 eğitiminde ignore |
 
 `occlusion = face_raw_mask & ~face_visible`: aksesuar ve 2B örtücülerden sonra
 görünmeyen yüz pikselleri 1'dir. Bu piksellerde `mask`, normal, UV, derinlik
@@ -187,16 +187,22 @@ Ana süreç shard sonuçlarını indeks sırasıyla birleştirir. Her örneğin 
 `sh_seed` değerinden türetilir. İşçi sayısı manifeste girmez: aynı ortamda
 `workers=1` ve `workers=2` aynı sürümü ve bütün dosyalarda aynı baytları üretir.
 Shard boyutu düzeni değiştirdiğinden sürümü değiştirir. Kanonik JSON,
-deterministik NPZ, ilk JPEG baytları ve atomik yayın v1 yardımcılarını kullanır.
+ilk JPEG baytları ve atomik yayın v1 yardımcılarını kullanır; v2 `labels.npz`
+dosyaları sabit `1980-01-01 00:00:00` zaman damgasıyla `ZIP_DEFLATED`
+(`compresslevel=1`) sıkıştırması kullanır (v1 `ZIP_STORED` kalır).
 
 100 bin örnek için, 8 işçi ve 100 shard ile:
 
 ```powershell
-python -m ml.synth.pipeline --nfm data/synth-model/tiny42.nfm --topology data/synth-model/tiny42.topology.json --store data/synth-v2 --samples 100000 --seed 1 --synth-version 2 --workers 8 --shard-size 1000 --verify
+python -m ml.synth.pipeline --nfm data/synth-model/tiny42.nfm --topology data/synth-model/tiny42.topology.json --store data/synth-v2 --samples 100000 --seed 1 --synth-version 2 --workers 8 --shard-size 1000 --verify --resume-dir data/synth-v2-resume
 ```
 
 300 bin örnek için `--samples 300000` kullanın (300 shard). Aynı anda en fazla
-`min(workers, shard_sayısı)` üretim görevi çalışır.
+`min(workers, shard_sayısı)` üretim görevi çalışır. İsteğe bağlı `--resume-dir`
+(API'de `generate_dataset(..., resume_dir=...)`) verilirse tamamlanmış shard'lar
+`shard_manifest.json` özetleri ve `sXXXX.jsonl` satırlarıyla doğrulanıp atlanır,
+yarım kalan shard'lar temizlenip yalnızca eksikler üretilir; çıkan sürüm özeti ve
+baytları kesintisiz koşuyla birebir aynıdır.
 
 ### Ölçülen hız
 

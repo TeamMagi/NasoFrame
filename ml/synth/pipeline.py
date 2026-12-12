@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
+import shutil
 import struct
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
@@ -27,10 +29,17 @@ from ml.synth.lighting import (
     sample_lighting_rig,
     sample_procedural_sh,
 )
-from ml.synth.model import apply_nose_variation, evaluate_mesh, load_face_asset
+from ml.synth.model import (
+    apply_nose_variation,
+    evaluate_mesh,
+    evaluate_mesh_with_local_nose,
+    load_face_asset,
+)
 from ml.synth.sampling import sample_generator, sample_params, sample_params_v2
 from ml.synth.scene import SEG_CLASSES
 from ml.synth.texture import (
+    apply_anatomical_skin_v2,
+    eye_uv_centers_from_asset,
     generate_eyebrow_uv_mask,
     generate_hair_texture,
     generate_skin_texture,
@@ -124,8 +133,10 @@ def _metadata(config, asset) -> dict:
     }
 
 
-def _write_labels(path, rendered, names=_LABELS):
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
+def _write_labels(path, rendered, names=_LABELS, *, compress: bool = False):
+    compression = zipfile.ZIP_DEFLATED if compress else zipfile.ZIP_STORED
+    zip_kwargs = {"compresslevel": 1} if compress else {}
+    with zipfile.ZipFile(path, "w", compression=compression, **zip_kwargs) as archive:
         for name in names:
             with BytesIO() as array_file:
                 np.lib.format.write_array(
@@ -134,10 +145,13 @@ def _write_labels(path, rendered, names=_LABELS):
                     allow_pickle=False,
                 )
                 info = zipfile.ZipInfo(name + ".npy", date_time=(1980, 1, 1, 0, 0, 0))
-                info.compress_type = zipfile.ZIP_STORED
+                info.compress_type = compression
                 info.create_system = 3
                 info.external_attr = 0o600 << 16
-                archive.writestr(info, array_file.getvalue())
+                if compress:
+                    archive.writestr(info, array_file.getvalue(), compresslevel=1)
+                else:
+                    archive.writestr(info, array_file.getvalue())
 
 
 def _render_sample(config, asset, environments, index):
@@ -230,17 +244,25 @@ def _check_links(path):
             raise ValueError("Sembolik bağ veya reparse noktası kullanılamaz")
 
 
-def generate_dataset(store: Path, config: SynthConfig) -> Path:
+def _load_environments(config: SynthConfig) -> tuple[EnvLighting, ...]:
+    return tuple(
+        EnvLighting(envmap_to_sh(read_hdr_rgbe(p)), p.name) for p in config.hdr_paths
+    )
+
+
+def generate_dataset(
+    store: Path, config: SynthConfig, resume_dir: Path | None = None
+) -> Path:
     """Render into same-filesystem staging and atomically publish by digest."""
     if config.version == 2:
-        return _generate_dataset_v2(store, config)
+        return _generate_dataset_v2(store, config, resume_dir=resume_dir)
+    if resume_dir is not None:
+        raise ValueError("resume_dir yalnızca version=2 için desteklenir")
     store = Path(store)
     _check_links(store)
     asset = load_face_asset(config.nfm_path, config.topology_path)
     metadata = _metadata(config, asset)
-    environments = [
-        EnvLighting(envmap_to_sh(read_hdr_rgbe(p)), p.name) for p in config.hdr_paths
-    ]
+    environments = _load_environments(config)
     store.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".synth-", dir=store) as staging:
         content = Path(staging) / "content"
@@ -312,10 +334,14 @@ def _render_sample_v2(config, asset, environments, index):
         len(arrays["parents"]), config,
     )
     params = replace(params, sample_id=f"synthetic-{index:06d}")
-    mesh = evaluate_mesh(
-        asset, params.shape, params.expression, params.pose, params.translation
+    mesh = evaluate_mesh_with_local_nose(
+        asset,
+        params.shape,
+        params.expression,
+        params.pose,
+        params.translation,
+        params.nose_params,
     )
-    mesh = apply_nose_variation(asset, mesh, params.nose_params)
     center = (mesh.vertices_world.min(axis=0) + mesh.vertices_world.max(axis=0)) / 2
     target = center + params.target_world
     eye = target + (params.eye_world - params.target_world)
@@ -326,6 +352,7 @@ def _render_sample_v2(config, asset, environments, index):
     skin = generate_skin_texture(
         sample_generator(params.sh_seed, 0), config.tex_size, params.skin_tone_params
     )
+    skin = apply_anatomical_skin_v2(skin, asset, sample_generator(params.sh_seed, 4))
     light_rng = sample_generator(params.sh_seed, 1)
     env = (
         environments[int(light_rng.integers(len(environments)))]
@@ -339,12 +366,16 @@ def _render_sample_v2(config, asset, environments, index):
     hair = generate_hair_texture(
         sample_generator(params.sh_seed, 3), config.tex_size, params.hair_params
     )
-    brows = generate_eyebrow_uv_mask(config.tex_size, params.brow_params)
+    eye_centers = eye_uv_centers_from_asset(asset)
+    brows = generate_eyebrow_uv_mask(
+        config.tex_size, params.brow_params, eye_uv_centers=eye_centers
+    )
     # render_and_label_v2 applies apply_brows exactly once to the supplied skin.
     rendered = render_and_label_v2(
         scene, cam, skin, hair, rig, params, rng,
         region_names=asset.region_names, eyebrow_mask=brows,
         ref_points_world=mesh.ref_points_world,
+        eye_uv_centers=eye_centers,
     )
     return params, cam, rig, rendered, [mesh.name for mesh in scene[1:]]
 
@@ -362,12 +393,17 @@ def _plain_json(value):
 
 
 def _write_shard_v2(task):
-    """Spawn-safe worker: only paths, configuration and indices cross processes."""
-    content, config, shard_index = task
+    """Spawn-safe worker: precomputed SH environments, paths, config and index cross processes."""
+    if len(task) == 3:
+        content, config, shard_index = task
+        environments = None
+    elif len(task) == 4:
+        content, config, shard_index, environments = task
+    else:
+        raise ValueError(f"Beklenmeyen shard görevi uzunluğu: {len(task)}")
     asset = load_face_asset(config.nfm_path, config.topology_path)
-    environments = [
-        EnvLighting(envmap_to_sh(read_hdr_rgbe(p)), p.name) for p in config.hdr_paths
-    ]
+    if environments is None:
+        environments = _load_environments(config)
     shard_id = f"s{shard_index:04d}"
     folder = content / "shards" / shard_id
     folder.mkdir(parents=True)
@@ -386,11 +422,18 @@ def _write_shard_v2(task):
                 "labels": f"shards/{shard_id}/{params.sample_id}/labels.npz",
             }
             (content / paths["rgb"]).write_bytes(rendered.jpeg_bytes)
-            _write_labels(content / paths["labels"], rendered, _LABELS_V2)
+            _write_labels(
+                content / paths["labels"], rendered, _LABELS_V2, compress=True
+            )
             digests = {key: _digest(content / path) for key, path in paths.items()}
             files.extend({"path": path, **digests[key]} for key, path in paths.items())
             row = _sample_row(params, cam, rig.env, rendered, paths, digests)
-            row["params"].update(pitch_deg=params.pitch_deg, yaw_deg=params.yaw_deg)
+            row["params"].update(
+                pitch_deg=params.pitch_deg,
+                yaw_deg=params.yaw_deg,
+                blur_sigma_px=float(params.blur_sigma_px),
+                exposure_gain=float(2.0 ** params.aug_params["exposure"]),
+            )
             row["accessories"] = {
                 "meshes": meshes, "hair": params.hair_params,
                 "glasses": params.glasses_params, "hat": params.hat_params,
@@ -415,61 +458,253 @@ def _write_shard_v2(task):
     }
 
 
-def _generate_dataset_v2(store, config):
-    store = Path(store)
-    _check_links(store)
-    metadata = _metadata_v2(
-        config, load_face_asset(config.nfm_path, config.topology_path)
-    )
-    store.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".synth-", dir=store) as staging:
-        content = Path(staging) / "content"
-        content.mkdir()
-        shard_count = (config.samples + config.shard_size - 1) // config.shard_size
-        tasks = ((content, config, index) for index in range(shard_count))
-        shards = []
+def _validate_completed_shard(
+    content: Path, staging: Path, config: SynthConfig, shard_index: int
+) -> dict | None:
+    shard_id = f"s{shard_index:04d}"
+    folder = content / "shards" / shard_id
+    manifest_path = folder / "shard_manifest.json"
+    sidecar_path = staging / f"{shard_id}.jsonl"
+    if not folder.is_dir() or not manifest_path.is_file() or not sidecar_path.is_file():
+        return None
+    try:
+        _check_links(folder)
+        _check_links(manifest_path)
+        _check_links(sidecar_path)
+        shard_raw = manifest_path.read_bytes()
+        shard = json.loads(shard_raw)
+        expected_count = min(
+            config.shard_size, config.samples - shard_index * config.shard_size
+        )
+        prefix = f"shards/{shard_id}/"
+        if (
+            shard_raw != _json_bytes(shard)
+            or shard["shard_id"] != shard_id
+            or shard["sample_count"] != expected_count
+            or len(shard["files"]) != 2 * expected_count
+            or shard["files"] != sorted(shard["files"], key=lambda item: item["path"])
+        ):
+            return None
+        tracked = {}
+        for entry in shard["files"]:
+            rel = _relative_path(entry["path"])
+            if not rel.startswith(prefix) or rel in tracked:
+                return None
+            file_path = content / rel
+            _check_links(file_path)
+            if _digest(file_path) != {"sha256": entry["sha256"], "bytes": entry["bytes"]}:
+                return None
+            tracked[rel] = entry
+        expected_paths = {manifest_path.relative_to(content).as_posix(), *tracked}
+        for path in tuple(expected_paths):
+            expected_paths.update(
+                parent.as_posix()
+                for parent in PurePosixPath(path).parents
+                if parent.as_posix().startswith(prefix)
+            )
+        actual_paths = set()
+        pending = [folder]
+        while pending:
+            for item in pending.pop().iterdir():
+                _check_links(item)
+                actual_paths.add(item.relative_to(content).as_posix())
+                if item.is_dir():
+                    pending.append(item)
+        if actual_paths != expected_paths:
+            return None
 
-        def merge(results):
-            with (content / "samples.jsonl").open("wb") as index_file:
-                for shard in results:
-                    shards.append(shard)
-                    sidecar = content.parent / f"{shard['shard_id']}.jsonl"
-                    with sidecar.open("rb") as source:
-                        while block := source.read(1024 * 1024):
-                            index_file.write(block)
-                    sidecar.unlink()
+        sidecar_raw = sidecar_path.read_bytes()
+        sidecar_rows = [json.loads(line) for line in sidecar_raw.splitlines()]
+        if (
+            sidecar_raw != b"".join(_json_bytes(row) for row in sidecar_rows)
+            or len(sidecar_rows) != expected_count
+        ):
+            return None
+        start = shard_index * config.shard_size
+        for offset, row in enumerate(sidecar_rows):
+            sample_id = f"synthetic-{start + offset:06d}"
+            sample_prefix = f"{prefix}{sample_id}"
+            expected_row_paths = {
+                "rgb": f"{sample_prefix}/rgb.jpg",
+                "labels": f"{sample_prefix}/labels.npz",
+            }
+            if (
+                row["sample_id"] != sample_id
+                or row["paths"] != expected_row_paths
+                or row["sha256"]
+                != {key: tracked[path]["sha256"] for key, path in expected_row_paths.items()}
+            ):
+                return None
+    except (OSError, KeyError, TypeError, ValueError, UnicodeError):
+        return None
+    return {
+        "shard_id": shard_id,
+        "path": manifest_path.relative_to(content).as_posix(),
+        "sample_count": expected_count,
+        **_digest(manifest_path),
+    }
 
-        if config.workers == 1:
-            merge(map(_write_shard_v2, tasks))
-        else:
-            with ProcessPoolExecutor(max_workers=config.workers) as executor:
-                # map yields in submission order, regardless of completion order.
-                merge(executor.map(_write_shard_v2, tasks))
-        samples_digest = _digest(content / "samples.jsonl")
-        # Keep the existing training reader compatible without duplicating the
-        # per-sample inventory: it hashes these entries, then each row's payloads.
-        files = [{"path": "samples.jsonl", **samples_digest}] + [
-            {key: shard[key] for key in ("path", "sha256", "bytes")}
-            for shard in shards
-        ]
-        manifest = {
-            **metadata, "shards": shards, "samples_sha256": samples_digest["sha256"],
-            "files": sorted(files, key=lambda item: item["path"]),
-        }
-        manifest["version"] = sha256(_json_bytes(manifest)).hexdigest()
-        (content / "manifest.json").write_bytes(_json_bytes(manifest))
-        destination = store / manifest["version"]
-        if destination.exists() or destination.is_symlink():
+
+def _publish_content(
+    content: Path, destination: Path, store: Path, config: SynthConfig, manifest: dict
+) -> None:
+    if destination.exists() or destination.is_symlink():
+        if verify_dataset(destination, config) != manifest:
+            raise ValueError("Veri sürümü çakışması")
+        return
+    try:
+        content.rename(destination)
+    except OSError as exc:
+        if destination.exists():
             if verify_dataset(destination, config) != manifest:
                 raise ValueError("Veri sürümü çakışması")
-        else:
+            return
+        if getattr(exc, "errno", None) != errno.EXDEV and getattr(exc, "winerror", None) != 17:
+            raise
+        with TemporaryDirectory(prefix=".synth-", dir=store) as local_staging:
+            local_content = Path(local_staging) / "content"
+            shutil.copytree(content, local_content)
             try:
-                content.rename(destination)
+                local_content.rename(destination)
             except OSError:
                 if not destination.exists():
                     raise
                 if verify_dataset(destination, config) != manifest:
                     raise ValueError("Veri sürümü çakışması")
+
+
+def _stage_and_build_v2(
+    store: Path,
+    config: SynthConfig,
+    metadata: dict,
+    staging: Path,
+    *,
+    resumable: bool,
+    environments: tuple[EnvLighting, ...] | None = None,
+) -> Path:
+    content = staging / "content"
+    _check_links(content)
+    content.mkdir(parents=True, exist_ok=True)
+    shard_count = (config.samples + config.shard_size - 1) // config.shard_size
+    cached: dict[int, dict] = {}
+    if resumable:
+        valid_shard_ids = {f"s{index:04d}" for index in range(shard_count)}
+        shards_dir = content / "shards"
+        if shards_dir.exists():
+            _check_links(shards_dir)
+            for item in list(shards_dir.iterdir()):
+                _check_links(item)
+                if item.name not in valid_shard_ids or not item.is_dir():
+                    if item.is_dir():
+                        shutil.rmtree(item)
+                    else:
+                        item.unlink()
+        for item in list(content.iterdir()):
+            _check_links(item)
+            if item.name != "shards":
+                if item.is_dir():
+                    shutil.rmtree(item)
+                else:
+                    item.unlink()
+        for shard_index in range(shard_count):
+            summary = _validate_completed_shard(content, staging, config, shard_index)
+            if summary is not None:
+                cached[shard_index] = summary
+            else:
+                shard_id = f"s{shard_index:04d}"
+                partial = content / "shards" / shard_id
+                if partial.exists():
+                    _check_links(partial)
+                    shutil.rmtree(partial)
+                (staging / f"{shard_id}.jsonl").unlink(missing_ok=True)
+
+    pending_indices = [i for i in range(shard_count) if i not in cached]
+    if pending_indices and environments is None:
+        environments = _load_environments(config)
+    tasks = [(content, config, index, environments) for index in pending_indices]
+    generated: dict[int, dict] = {}
+    if tasks:
+        if config.workers == 1:
+            results = map(_write_shard_v2, tasks)
+            for shard_index, summary in zip(pending_indices, results):
+                generated[shard_index] = summary
+        else:
+            with ProcessPoolExecutor(max_workers=config.workers) as executor:
+                # map yields in submission order, regardless of completion order.
+                results = executor.map(_write_shard_v2, tasks)
+                for shard_index, summary in zip(pending_indices, results):
+                    generated[shard_index] = summary
+
+    shards: list[dict] = []
+    with (content / "samples.jsonl").open("wb") as index_file:
+        for shard_index in range(shard_count):
+            shard = (
+                cached[shard_index]
+                if shard_index in cached
+                else generated[shard_index]
+            )
+            shards.append(shard)
+            sidecar = staging / f"{shard['shard_id']}.jsonl"
+            with sidecar.open("rb") as source:
+                while block := source.read(1024 * 1024):
+                    index_file.write(block)
+            if not resumable:
+                sidecar.unlink()
+
+    samples_digest = _digest(content / "samples.jsonl")
+    # Keep the existing training reader compatible without duplicating the
+    # per-sample inventory: it hashes these entries, then each row's payloads.
+    files = [{"path": "samples.jsonl", **samples_digest}] + [
+        {key: shard[key] for key in ("path", "sha256", "bytes")}
+        for shard in shards
+    ]
+    manifest = {
+        **metadata,
+        "shards": shards,
+        "samples_sha256": samples_digest["sha256"],
+        "files": sorted(files, key=lambda item: item["path"]),
+    }
+    manifest["version"] = sha256(_json_bytes(manifest)).hexdigest()
+    (content / "manifest.json").write_bytes(_json_bytes(manifest))
+    destination = store / manifest["version"]
+    _publish_content(content, destination, store, config, manifest)
+    return destination
+
+
+def _generate_dataset_v2(store, config, *, resume_dir: Path | None = None):
+    store = Path(store)
+    _check_links(store)
+    metadata = _metadata_v2(
+        config, load_face_asset(config.nfm_path, config.topology_path)
+    )
+    environments = _load_environments(config)
+    store.mkdir(parents=True, exist_ok=True)
+    if resume_dir is None:
+        with TemporaryDirectory(prefix=".synth-", dir=store) as staging:
+            return _stage_and_build_v2(
+                store,
+                config,
+                metadata,
+                Path(staging),
+                resumable=False,
+                environments=environments,
+            )
+    resume_root = Path(resume_dir)
+    _check_links(resume_root)
+    resume_root.mkdir(parents=True, exist_ok=True)
+    resume_key = sha256(_json_bytes(metadata)).hexdigest()[:16]
+    staging = resume_root / f"synth-v2-{resume_key}"
+    _check_links(staging)
+    staging.mkdir(parents=True, exist_ok=True)
+    destination = _stage_and_build_v2(
+        store,
+        config,
+        metadata,
+        staging,
+        resumable=True,
+        environments=environments,
+    )
+    shutil.rmtree(staging, ignore_errors=True)
     return destination
 
 
@@ -810,6 +1045,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--m1-fixture", type=Path, help="NASOM1V1 çıktı yolu")
     parser.add_argument("--verify", action="store_true", help="Üretilen sürümü doğrula")
+    parser.add_argument(
+        "--resume-dir",
+        type=Path,
+        default=None,
+        help="Kesintiden devam için geçici çalışma dizini (v2)",
+    )
     args = parser.parse_args(argv)
     try:
         config = SynthConfig(
@@ -824,7 +1065,7 @@ def main(argv: list[str] | None = None) -> int:
             workers=args.workers,
             shard_size=args.shard_size,
         )
-        snapshot = generate_dataset(args.store, config)
+        snapshot = generate_dataset(args.store, config, resume_dir=args.resume_dir)
         if args.verify:
             verify_dataset(snapshot, config)
             print("Veri sürümü doğrulandı.")

@@ -17,14 +17,20 @@ from ml.synth.accessories import assemble_scene
 from ml.synth.camera import build_phone_camera, distort_image, project_points
 from ml.synth.labels import RenderedSample, RenderedSampleV2, render_and_label_v2
 from ml.synth.lighting import EnvLighting, sample_lighting_rig, shade_surface
-from ml.synth.model import evaluate_mesh, load_face_asset
+from ml.synth.model import evaluate_mesh, evaluate_mesh_with_local_nose, load_face_asset
 from ml.synth.raster import rasterize_scene, shadow_visibility
 from ml.synth.sampling import sample_generator, sample_params_v2
 from ml.synth.scene import SEG_CLASSES
 from ml.synth.tests.test_model import FIXTURE, make_topology
 from ml.synth.tests.test_raster import camera
 from ml.synth.tests.test_raster_scene import plane
-from ml.synth.texture import generate_hair_texture, generate_skin_texture
+from ml.synth.texture import (
+    apply_anatomical_skin_v2,
+    eye_uv_centers_from_asset,
+    generate_eyebrow_uv_mask,
+    generate_hair_texture,
+    generate_skin_texture,
+)
 
 
 class LabelsV2Tests(unittest.TestCase):
@@ -317,6 +323,142 @@ class LabelsV2Tests(unittest.TestCase):
             if field.name not in ("rgb_u8", "jpeg_bytes"):
                 np.testing.assert_equal(getattr(first, field.name), getattr(sharp, field.name),
                                         err_msg=field.name)
+
+    def test_sampled_v2_params_avoid_white_clipping_and_excessive_brow_coverage(self):
+        eye_centers = eye_uv_centers_from_asset(self.asset)
+        self.assertIsNotNone(eye_centers)
+        batch_white_fracs = []
+        for index in range(10):
+            rng = sample_generator(42, index)
+            sampled = sample_params_v2(
+                rng, index, 10, 5, 5, SimpleNamespace(val_modulus=5)
+            )
+            mesh = evaluate_mesh_with_local_nose(
+                self.asset,
+                sampled.shape,
+                sampled.expression,
+                sampled.pose,
+                sampled.translation,
+                sampled.nose_params,
+            )
+            center = (mesh.vertices_world.min(0) + mesh.vertices_world.max(0)) / 2
+            target = center + sampled.target_world
+            eye = target + (sampled.eye_world - sampled.target_world)
+            cam = build_phone_camera(
+                eye, target, sampled.up_world, 64, 64,
+                sampled.focal_eq_mm, *sampled.distortion_k1_k2,
+            )
+            skin = apply_anatomical_skin_v2(
+                generate_skin_texture(
+                    sample_generator(sampled.sh_seed, 0), 64, sampled.skin_tone_params
+                ),
+                self.asset,
+                sample_generator(sampled.sh_seed, 4),
+            )
+            hair = generate_hair_texture(
+                sample_generator(sampled.sh_seed, 3), 64, sampled.hair_params
+            )
+            brows = generate_eyebrow_uv_mask(
+                64, sampled.brow_params, eye_uv_centers=eye_centers
+            )
+            scene = assemble_scene(
+                self.asset, mesh, sample_generator(sampled.sh_seed, 2), sampled
+            )
+            light_rng = sample_generator(sampled.sh_seed, 1)
+            rig = sample_lighting_rig(
+                light_rng, eye, cam.rotation[2], self.rig.env, sampled.light_params
+            )
+            rendered = render_and_label_v2(
+                scene, cam, skin, hair, rig, sampled, rng,
+                region_names=self.asset.region_names,
+                eyebrow_mask=brows,
+                ref_points_world=mesh.ref_points_world,
+                eye_uv_centers=eye_centers,
+            )
+            fg = rendered.mask.astype(bool)
+            if fg.any():
+                self.assertLess(float(np.mean(rendered.seg[fg] == 5)), 0.08)
+                batch_white_fracs.append(
+                    float(np.mean(np.all(rendered.rgb_u8[fg] >= 254, axis=-1)))
+                )
+            no_flash = replace(
+                sampled, light_params={**sampled.light_params, "flash_enabled": 0.0}
+            )
+            no_flash_rig = replace(
+                rig, flash=replace(rig.flash, enabled=False)
+            )
+            rendered_no_flash = render_and_label_v2(
+                scene, cam, skin, hair, no_flash_rig, no_flash,
+                sample_generator(42, index + 100),
+                region_names=self.asset.region_names,
+                eyebrow_mask=brows,
+                ref_points_world=mesh.ref_points_world,
+                eye_uv_centers=eye_centers,
+            )
+            fg_nf = rendered_no_flash.mask.astype(bool)
+            if fg_nf.any():
+                white_nf = float(np.mean(np.all(rendered_no_flash.rgb_u8[fg_nf] >= 254, axis=-1)))
+                self.assertLess(white_nf, 0.05)
+        self.assertLess(float(np.mean(batch_white_fracs)), 0.15)
+
+    def test_render_and_label_v2_forwards_eye_uv_centers_for_lashes_and_brows(self):
+        eye_centers = eye_uv_centers_from_asset(self.asset)
+        empty_brows = np.zeros((32, 32), dtype=bool)
+        clean_params = replace(
+            self.params,
+            sensor_noise_sigma=0.0,
+            blur_sigma_px=0.0,
+            brow_params={"thickness": 0.02, "arch": 0.02, "density": 0.8, "lash_density": 0.0},
+        )
+        no_lash = self.render(
+            params=clean_params, eyebrow_mask=empty_brows, eye_uv_centers=eye_centers
+        )
+        with_lash = self.render(
+            params=replace(
+                clean_params,
+                brow_params={**clean_params.brow_params, "lash_density": 1.0},
+            ),
+            eyebrow_mask=empty_brows,
+            eye_uv_centers=eye_centers,
+        )
+        self.assertFalse(np.array_equal(no_lash.rgb_u8, with_lash.rgb_u8))
+        np.testing.assert_array_equal(no_lash.seg, with_lash.seg)
+
+        shifted_centers = ((0.35, 0.65), (0.65, 0.65))
+        auto_default = self.render(params=clean_params, eyebrow_mask=None)
+        auto_shifted = self.render(
+            params=clean_params, eyebrow_mask=None, eye_uv_centers=shifted_centers
+        )
+        self.assertFalse(np.array_equal(auto_default.seg == 5, auto_shifted.seg == 5))
+
+    def test_rgb_uses_nearest_border_mode_while_labels_stay_zero_outside(self):
+        cam = build_phone_camera(
+            -self.cam.translation @ self.cam.rotation,
+            (self.mesh.vertices_world.min(0) + self.mesh.vertices_world.max(0)) / 2,
+            [0, 1, 0], 64, 64, 24, -0.08, 0.0,
+        )
+        # Constant warp on ones maps out-of-frame corner (0, 0) to 0.
+        self.assertEqual(distort_image(np.ones((64, 64), dtype=np.float32), cam)[0, 0], 0.0)
+        for mode in ("constant", "nearest", "reflect", "wrap"):
+            out = distort_image(np.ones((64, 64), dtype=np.float32), cam, border_mode=mode)
+            self.assertEqual(out.shape, (64, 64))
+        with self.assertRaises(ValueError):
+            distort_image(np.ones((64, 64), dtype=np.float32), cam, border_mode="invalid")
+
+        params = replace(
+            self.params,
+            sensor_noise_sigma=0.0,
+            blur_sigma_px=0.0,
+            aug_params={**self.params.aug_params, "bg_style": 0.0},
+        )
+        rendered = self.render(cam=cam, params=params)
+        # Nearest border mode prevents black radial distortion frame at corners.
+        self.assertTrue(np.all(rendered.rgb_u8[0, 0] > 10))
+        self.assertTrue(np.all(rendered.rgb_u8[-1, -1] > 10))
+        for name in ("mask", "region_seg", "seg", "occlusion"):
+            self.assertEqual(getattr(rendered, name)[0, 0], 0)
+        for name in ("cam_normal", "uv", "depth"):
+            np.testing.assert_array_equal(getattr(rendered, name)[0, 0], 0)
 
 
 if __name__ == "__main__":

@@ -119,7 +119,7 @@ def sample_params_v2(
     base = sample_params(rng, index, shape_dim, expr_dim, joint_count, config)
     pitch_deg = float(rng.uniform(-50, -18) if rng.random() < 0.25
                       else rng.uniform(-18, 25))
-    yaw_deg = float(rng.uniform(-60, 60))
+    yaw_deg = float(rng.uniform(-95, 95))
     pitch, yaw = np.deg2rad([pitch_deg, yaw_deg])
     direction = np.array([np.sin(yaw) * np.cos(pitch), np.sin(pitch),
                           np.cos(yaw) * np.cos(pitch)])
@@ -151,15 +151,19 @@ def sample_params_v2(
     }
     hat = {"enabled": float(rng.random() < 0.15), "style": float(rng.integers(0, 3)),
            "height_m": float(rng.uniform(0.02, 0.12))}
-    brow = {key: float(rng.uniform(0, 1))
-            for key in ("thickness", "arch", "density", "lash_density")}
+    brow = {
+        "thickness": float(rng.uniform(0.010, 0.030)),
+        "arch": float(rng.uniform(0.005, 0.030)),
+        "density": float(rng.uniform(0.25, 1.0)),
+        "lash_density": float(rng.uniform(0.0, 1.0)),
+    }
     clothing = bool(rng.random() < 0.6)
     light = {
         "n_lights": float(rng.integers(1, 4)), "flash_enabled": float(rng.random() < 0.3),
         "flash_intensity": float(rng.uniform(0.3, 2.5)),
         "shadow_strength": float(rng.uniform(0.3, 1)),
     }
-    exposure = float(rng.uniform(0.6, 1.6))
+    exposure = float(rng.uniform(-0.7, 0.7))
     gamma = float(rng.uniform(-0.1, 0.1))
     motion = float(rng.uniform(0, 6)) if rng.random() < 0.3 else 0.0
     aug = {
