@@ -13,13 +13,14 @@ Mevcut `ml/train/m1.py` ve `ml/export/m1.py` (NASOM1V1 provası) değiştirilmez
 - `SnapshotSample` (dataclass): `sample_id`, `split`, `rgb_path`, `labels_path`, `camera: dict`, `params: dict`, `landmarks_2d: dict`.
 - `load_synth_snapshot(snapshot: Path, verify_hashes: bool = True) -> tuple[dict, list[SnapshotSample]]`: `manifest.json` +
   `samples.jsonl`; her örnekte `source == "synthetic"` ve `consent_ref is None` zorunlu; `verify_hashes` ise sha256 doğrulanır.
-- `compute_face_crop(landmarks_2d, mask, h, w, margin=0.25) -> (x0, y0, x1, y1)`: görünür landmark'ların (yoksa maske kutusunun)
-  merkezli kare kutu; taşma kenar dolgusuyla.
+- `compute_face_crop(landmarks_2d, mask, h, w, margin=0.25, *, policy="landmark_first") -> (x0, y0, x1, y1)`:
+  `"landmark_first"` (varsayılan) görünür landmark'ları (yoksa maske kutusunu), `"mask_first"` ise maske kutusunu (boşsa
+  görünür landmark'ları, o da yoksa tam görüntüyü) merkezli kare kutu seçer; taşma kenar dolgusuyla.
 - `crop_and_resize(rgb_u8, labels, crop_box, size) -> dict[str, np.ndarray]`: rgb bilinear `[0,1]` float32; `cam_normal` bilinear +
   yeniden birimleştirme (arka plan 0); `uv` bilinear; `mask`, `region_seg` nearest.
 - `SynthM1Dataset`, `SynthM6Dataset` (`torch.utils.data.Dataset`): deterministik artırma (`seed + epoch`); M1 hafif parlaklık/kontrast;
   M6 kontrollü bulanıklık/pozlama + yatay aynalama (aynalamada `left_* ↔ right_*` takası).
-- Hem **M1** hem **M6** kırpması **maske öncelikli**: gerçek FLAME 2023 Open'ın 4 referans landmark'ı profil veya örtülü
+- Hem **M1** hem **M6** kırpması `compute_face_crop(..., policy="mask_first")` çağrısıyla **maske öncelikli**: gerçek FLAME 2023 Open'ın 4 referans landmark'ı profil veya örtülü
   görünümlerde çöktüğü için kutu maskeden hesaplanır; `landmarks` yalnızca maske boşsa yedek olarak kullanılır.
   M6 doğrulama kalite bozulması epoch ve okuma sırasından bağımsız sabit tohumludur (%50 bozulma); doğrulamada yatay aynalama yoktur.
 
@@ -30,14 +31,16 @@ Mevcut `ml/train/m1.py` ve `ml/export/m1.py` (NASOM1V1 provası) değiştirilmez
 
 ### `ml/export/package.py`
 - `PackageSpec` (dataclass): `model_name`, `version`, `dataset_version`, `seed`, `io_schema: dict`, `preprocess: dict`,
-  `metrics: dict`, `extra_notes: str = ""`.
+  `metrics: dict`, `extra_notes: str = ""`, `template_source: str = "sentetik (belirtilmedi)"`, `contract_manifest: dict | None = None`.
 - `export_onnx_with_parity(module, example_input, input_names, output_names, out_onnx, test_inputs, dynamic_axes=None,
   fp16=False, atol=1e-4) -> dict`: geçici dizinde `torch.onnx.export(opset_version=17, dynamo=False)` + `onnx.checker`,
   atomik taşıma; ORT ile `max_abs_error`; CPU (varsa CUDA) tek görüntü gecikmesi medyan/p95 ms.
-  `fp16=True`: `module.half()` + giriş/çıkışta FP32↔FP16 Cast sarmalayıcısı (ek paket yok); `atol=1e-2`.
+  `fp16=True`: `module.half()` + giriş/çıkışta FP32↔FP16 Cast sarmalayıcısı (ek paket yok); varsayılan tolerans FP32 için
+  `1e-4`, FP16 için `1e-2` (veya çıktı başına `atol` eşlemi; M1 FP16 toleransları: `normal 5e-2`, `uv 2e-2`, `confidence 5e-2`).
 - `write_model_package(out_root, spec, onnx_path, fp16_onnx=None) -> Path`: `<out_root>/<model_name>/<version>/` altına atomik:
-  `<model_name>.onnx`, (varsa) `<model_name>_fp16.onnx`, `io_schema.json`, `preprocess.json`, `metrics.json`, `MODEL_CARD.md`
-  (amaç, yalnız sentetik eğitim, veri sürümü, tohum, metrikler, gecikme, lisanslar, bilinen sınırlar).
+  `<model_name>.onnx`, (varsa) `<model_name>_fp16.onnx`, `io_schema.json`, `preprocess.json`, `metrics.json`,
+  (`contract_manifest` varsa) `manifest.json` (`ModelManifest schema_version: 1`), `MODEL_CARD.md`
+  (amaç, yalnız sentetik eğitim, veri sürümü, tohum, metrikler, gecikme, lisanslar, bilinen sınırlar) ve `package.json`.
 
 ## 2. GOR-6 — M1 v1 (`ml/train/m1_v1.py`, `ml/export/m1_v1.py`)
 
@@ -51,7 +54,7 @@ Mevcut `ml/train/m1.py` ve `ml/export/m1.py` (NASOM1V1 provası) değiştirilmez
 - `evaluate_m1_v1`: `normal_angle_mean_deg`, `normal_angle_median_deg`, `uv_l2_px` (= ‖Δuv‖·crop_size),
   `uv_mm_est` (= ‖Δuv‖·140), `mask_iou` (confidence ≥ 0.5).
 - ONNX: giriş `rgb [B,3,256,256]` float32 `[0,1]`; çıkışlar `normal [B,3,256,256]`, `uv [B,2,256,256]`, `confidence [B,1,256,256]`.
-  `--fp16` → `m1_v1_fp16.onnx`; hedef tek görüntü < 50 ms.
+  `--fp16` → `m1_fp16.onnx`; GPU hedefi tek görüntü < 50 ms (tek iş parçacıklı CPU ~156 ms ölçüldü).
 
 ## 3. GOR-7 — M6 (`ml/train/m6.py`, `ml/export/m6.py`)
 
@@ -69,7 +72,9 @@ Mevcut `ml/train/m1.py` ve `ml/export/m1.py` (NASOM1V1 provası) değiştirilmez
   `adaptive_avg_pool2d_backward_cuda` deterministik değildir. Eski `m6_net_v1` checkpoint'leri dışa aktarmada reddedilir.
 - Kayıp: `CrossEntropy(label_smoothing=0.05)` toplamı. Metrikler: `pose_accuracy`, `quality_accuracy`, `pose_macro_f1`,
   `quality_macro_f1`, `pose_confusion_matrix` (6×6), `quality_confusion_matrix` (4×4).
-- ONNX: giriş `rgb [B,3,128,128]`; çıkışlar `pose_probs [B,6]`, `quality_probs [B,4]` (softmax).
+- ONNX: giriş `rgb [B,3,128,128]`; çıkışlar `pose_probs [B,6]`, `quality_probs [B,4]` (softmax);
+  `io_schema.json` içinde `capture_contract_mapping` (`pose` ve `quality` yakalama sözleşmesi eşlemesi);
+  CLI/dışa aktarma seçenekleri `--snapshot`, `--parity-samples` (`export_m6(..., parity_samples=16)`), `--fp16`.
 
 ## 4. İş paketleri
 

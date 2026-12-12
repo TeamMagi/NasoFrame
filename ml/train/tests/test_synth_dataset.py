@@ -169,6 +169,88 @@ class SynthDatasetTests(unittest.TestCase):
         m1 = SynthM1Dataset([sparse], size=32, train=False)
         np.testing.assert_array_equal(m1[0]['rgb'].permute(1, 2, 0), expected)
 
+    def test_compute_face_crop_policy_and_double_fallback(self):
+        _, samples = load_synth_snapshot(self.root)
+        with np.load(samples[0].labels_path) as archive:
+            mask = archive['mask']
+        sparse_landmarks = {'nose': [32, 32, True], 'eye': [34, 30, True]}
+        self.assertEqual(
+            compute_face_crop(sparse_landmarks, mask, 64, 64, policy='mask_first'),
+            compute_face_crop({}, mask, 64, 64, policy='mask_first'),
+        )
+        self.assertNotEqual(
+            compute_face_crop(sparse_landmarks, mask, 64, 64, policy='landmark_first'),
+            compute_face_crop({}, mask, 64, 64, policy='mask_first'),
+        )
+        with self.assertRaises(ValueError):
+            compute_face_crop(sparse_landmarks, mask, 64, 64, policy='invalid')
+
+        zero_mask = np.zeros_like(mask)
+        invisible_landmarks = {'nose': [12, 14, False], 'bad': [float('nan'), 10, True]}
+        for landmarks in ({}, invisible_landmarks):
+            with self.subTest(landmarks=landmarks):
+                self.assertEqual(
+                    compute_face_crop(landmarks, zero_mask, 64, 64, margin=0, policy='mask_first'),
+                    (0, 0, 64, 64),
+                )
+                self.assertEqual(
+                    compute_face_crop(landmarks, zero_mask, 64, 64, margin=0, policy='landmark_first'),
+                    (0, 0, 64, 64),
+                )
+                self.assertEqual(
+                    compute_face_crop(landmarks, zero_mask, 64, 64, policy='mask_first'),
+                    (-16, -16, 80, 80),
+                )
+
+    def test_m6_falls_back_to_landmarks_when_mask_is_empty(self):
+        _, samples = load_synth_snapshot(self.root)
+        sample = samples[0]
+        with np.load(sample.labels_path) as archive:
+            labels = dict(archive)
+        zero_mask = np.zeros_like(labels['mask'])
+        labels['mask'] = zero_mask
+        empty_labels = self.root / 'empty_mask_m6_labels.npz'
+        np.savez(empty_labels, **labels)
+
+        rgb = np.asarray(Image.open(sample.rgb_path).convert('RGB'))
+        landmarks = {'a': [4, 6, True], 'b': [20, 22, True]}
+        fallback_box = compute_face_crop(landmarks, zero_mask, 64, 64, policy='mask_first')
+        self.assertNotEqual(fallback_box, compute_face_crop({}, zero_mask, 64, 64, policy='mask_first'))
+        expected = crop_and_resize(rgb, labels, fallback_box, 32)['rgb']
+
+        sparse = replace(sample, labels_path=empty_labels, landmarks_2d=landmarks)
+        m6 = SynthM6Dataset([sparse], size=32, train=False, quality_augmentation=False,
+                            label_fn=lambda s, m: (0, 0))
+        np.testing.assert_array_equal(m6[0]['rgb'].permute(1, 2, 0), expected)
+
+        double_fallback_box = compute_face_crop({}, zero_mask, 64, 64, policy='mask_first')
+        expected_full = crop_and_resize(rgb, labels, double_fallback_box, 32)['rgb']
+        no_hints = replace(sample, labels_path=empty_labels, landmarks_2d={'nose': [10, 10, False]})
+        m1_full = SynthM1Dataset([no_hints], size=32, train=False)
+        m6_full = SynthM6Dataset([no_hints], size=32, train=False, quality_augmentation=False,
+                                 label_fn=lambda s, m: (0, 0))
+        np.testing.assert_array_equal(m1_full[0]['rgb'].permute(1, 2, 0), expected_full)
+        np.testing.assert_array_equal(m6_full[0]['rgb'].permute(1, 2, 0), expected_full)
+
+    def test_negative_indexing(self):
+        _, samples = load_synth_snapshot(self.root)
+        m1 = SynthM1Dataset(samples, size=32, train=True, seed=7)
+        m1.set_epoch(2)
+        last_m1 = m1[len(m1) - 1]
+        neg_m1 = m1[-1]
+        for key in ('rgb', 'normal', 'uv', 'mask', 'region'):
+            self.assertTrue(torch.equal(neg_m1[key], last_m1[key]))
+
+        for train in (True, False):
+            with self.subTest(train=train):
+                m6 = SynthM6Dataset(samples, size=32, train=train, seed=7,
+                                    label_fn=lambda s, m: (2 if m['mirrored'] else 3, 0))
+                m6.set_epoch(2)
+                last_m6 = m6[len(m6) - 1]
+                neg_m6 = m6[-1]
+                for key in ('rgb', 'pose', 'quality'):
+                    self.assertTrue(torch.equal(neg_m6[key], last_m6[key]))
+
     def test_m6_validation_quality_is_fixed_across_epochs_and_read_order(self):
         _, samples = load_synth_snapshot(self.root)
         seen = []

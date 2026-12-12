@@ -60,9 +60,14 @@ def _extract_vertex_count(source: Mapping | None) -> int | None:
     nested = source.get("manifest")
     if isinstance(nested, Mapping):
         nested_model = nested.get("model")
-        candidate = nested_model.get("vertex_count") if isinstance(nested_model, Mapping) else nested.get("vertex_count")
-        if type(candidate) is int and candidate > 0:
-            return candidate
+        for candidate in (
+            nested_model.get("vertex_count")
+            if isinstance(nested_model, Mapping)
+            else None,
+            nested.get("vertex_count"),
+        ):
+            if type(candidate) is int and candidate > 0:
+                return candidate
     return None
 
 
@@ -121,6 +126,93 @@ def build_contract_manifest(
         },
         "encrypted": False,
     }
+
+
+def _is_finite_real(value) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _validate_contract_manifest(manifest: Mapping, spec: PackageSpec) -> None:
+    """Validate ModelManifest fields against crates/contracts/src/model.rs invariants."""
+    if type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1:
+        raise ValueError("contract_manifest.schema_version must be 1")
+    if manifest.get("name") != spec.model_name:
+        raise ValueError("contract_manifest.name must match spec.model_name")
+    if manifest.get("version") != spec.version:
+        raise ValueError("contract_manifest.version must match spec.version")
+    if manifest.get("encrypted") is not False:
+        raise ValueError("contract_manifest.encrypted must be False")
+    for field in ("inputs", "outputs"):
+        tensors = manifest.get(field)
+        if not isinstance(tensors, list) or not tensors:
+            raise ValueError(f"contract_manifest.{field} must be a non-empty list")
+        for index, tensor in enumerate(tensors):
+            if not isinstance(tensor, Mapping):
+                raise ValueError(  # noqa: TRY004
+                    f"contract_manifest.{field}[{index}] must be a mapping"
+                )
+            tensor_name = tensor.get("name")
+            if not isinstance(tensor_name, str) or not tensor_name:
+                raise ValueError(
+                    f"contract_manifest.{field}[{index}].name must be a non-empty str"
+                )
+            if tensor.get("dtype") not in {"f32", "f16", "u8", "i64"}:
+                raise ValueError(f"contract_manifest.{field}[{index}].dtype is invalid")
+            shape = tensor.get("shape")
+            if not isinstance(shape, list) or not shape:
+                raise ValueError(
+                    f"contract_manifest.{field}[{index}].shape must be a non-empty list"
+                )
+            if not all(dim is None or (type(dim) is int and dim > 0) for dim in shape):
+                raise ValueError(
+                    f"contract_manifest.{field}[{index}].shape elements must be None or positive int"
+                )
+    preprocess = manifest.get("preprocess")
+    if not isinstance(preprocess, Mapping):
+        raise ValueError(  # noqa: TRY004
+            "contract_manifest.preprocess must be a mapping"
+        )
+    for dim in ("width", "height"):
+        value = preprocess.get(dim)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"contract_manifest.preprocess.{dim} must be a positive int")
+    if preprocess.get("color") not in {"rgb", "bgr"}:
+        raise ValueError("contract_manifest.preprocess.color must be 'rgb' or 'bgr'")
+    if preprocess.get("layout") not in {"nchw", "nhwc"}:
+        raise ValueError("contract_manifest.preprocess.layout must be 'nchw' or 'nhwc'")
+    if not _is_finite_real(preprocess.get("pixel_scale")):
+        raise ValueError("contract_manifest.preprocess.pixel_scale must be finite")
+    for field in ("mean", "std"):
+        values = preprocess.get(field)
+        if (
+            not isinstance(values, Sequence)
+            or isinstance(values, (str, bytes, bytearray))
+            or len(values) != 3
+            or not all(_is_finite_real(item) for item in values)
+        ):
+            raise ValueError(
+                f"contract_manifest.preprocess.{field} must be 3 finite numbers"
+            )
+    if any(item == 0 for item in preprocess["std"]):
+        raise ValueError("contract_manifest.preprocess.std must be nonzero")
+    license_info = manifest.get("license")
+    if not isinstance(license_info, Mapping):
+        raise ValueError(  # noqa: TRY004
+            "contract_manifest.license must be a mapping"
+        )
+    for field in ("code", "weights", "training_data"):
+        value = license_info.get(field)
+        if not isinstance(value, str) or not value:
+            raise ValueError(
+                f"contract_manifest.license.{field} must be a non-empty str"
+            )
+    attribution = license_info.get("attribution")
+    if attribution is not None and not isinstance(attribution, str):
+        raise ValueError("contract_manifest.license.attribution must be None or str")
 
 
 def _outputs(value) -> tuple[torch.Tensor, ...]:
@@ -233,7 +325,7 @@ def export_onnx_with_parity(
     test_inputs: Iterable,
     dynamic_axes=None,
     fp16: bool = False,
-    atol: float | Mapping[str, float] = 1e-4,
+    atol: float | Mapping[str, float] | None = None,
     *,
     warmup: int = 5,
     repeats: int = 30,
@@ -261,15 +353,19 @@ def export_onnx_with_parity(
         or any(len(set(names)) != len(names) for names in (input_names, output_names))
     ):
         raise ValueError("input and output names must be nonempty and unique")
-    if isinstance(atol, Mapping):
+    if atol is None:
+        default_atol = 1e-2 if fp16 else 1e-4
+        tolerances = dict.fromkeys(output_names, default_atol)
+    elif isinstance(atol, Mapping):
         if set(atol) != set(output_names):
             raise ValueError("atol mapping must match output_names")
         tolerances = dict(atol)
     else:
-        if fp16 and atol == 1e-4:
-            atol = 1e-2
         tolerances = dict.fromkeys(output_names, atol)
-    if any(not math.isfinite(value) or value < 0 for value in tolerances.values()):
+    if any(
+        isinstance(value, bool) or not math.isfinite(value) or value < 0
+        for value in tolerances.values()
+    ):
         raise ValueError("atol must be finite and nonnegative")
     if warmup < 0 or repeats < 1:
         raise ValueError("warmup must be nonnegative and repeats must be positive")
@@ -348,6 +444,11 @@ def export_onnx_with_parity(
                 for provider, session in sessions.items():
                     actual = session.run(list(output_names), feeds)
                     if expected is None:
+                        for name, predicted in zip(output_names, actual, strict=True):
+                            if not np.isfinite(predicted).all():
+                                raise ValueError(
+                                    f"invalid ONNX output: {provider}/{name}"
+                                )
                         continue
                     for name, reference, predicted in zip(
                         output_names, expected, actual, strict=True
@@ -472,7 +573,7 @@ Sağlayıcı bazında medyan/p95 (ms), ısınma ve tekrar sayısı:
 
 ## Bilinen sınırlar
 - Sentetik→gerçek alan farkı; gerçek görüntülerde başarı doğrulanmamıştır.
-- v1 sınırları: sentetik eğitim kapsamı, poz/ışık çeşitliliği ve örtülmeler.
+- Sentetik eğitim kapsamı, poz/ışık çeşitliliği ve örtülmeler.
 
 ## Ek notlar
 {spec.extra_notes or "Yok."}
@@ -510,13 +611,12 @@ def write_model_package(
             ("preprocess.json", spec.preprocess),
             ("metrics.json", spec.metrics),
         ):
-            (candidate / name).write_text(_json(value), encoding="utf-8")
+            (candidate / name).write_text(_json(value), encoding="utf-8", newline="\n")
         if spec.contract_manifest is not None:
             if not isinstance(spec.contract_manifest, Mapping):
                 raise TypeError("contract_manifest must be a mapping")
             manifest = copy.deepcopy(dict(spec.contract_manifest))
-            if manifest.get("encrypted") is not False:
-                raise ValueError("contract_manifest.encrypted must be False")
+            _validate_contract_manifest(manifest, spec)
             with packaged_onnx.open("rb") as stream:
                 onnx_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
             manifest["file"] = {
@@ -524,10 +624,14 @@ def write_model_package(
                 "sha256": onnx_sha256,
                 "size_bytes": packaged_onnx.stat().st_size,
             }
-            (candidate / "manifest.json").write_text(_json(manifest), encoding="utf-8")
-        (candidate / "MODEL_CARD.md").write_text(_model_card(spec), encoding="utf-8")
+            (candidate / "manifest.json").write_text(
+                _json(manifest), encoding="utf-8", newline="\n"
+            )
+        (candidate / "MODEL_CARD.md").write_text(
+            _model_card(spec), encoding="utf-8", newline="\n"
+        )
         files = []
-        for path in sorted(candidate.iterdir()):
+        for path in sorted(candidate.iterdir(), key=lambda path: path.name):
             with path.open("rb") as stream:
                 checksum = hashlib.file_digest(stream, "sha256").hexdigest()
             files.append(
@@ -543,6 +647,7 @@ def write_model_package(
                 }
             ),
             encoding="utf-8",
+            newline="\n",
         )
         # Windows rename refuses existing targets; on POSIX even an empty target
         # must be rejected by the explicit check immediately before publication.

@@ -16,6 +16,7 @@ from ml.export.package import (
     write_model_package,
 )
 from ml.train.m6_core import POSE_CLASSES, QUALITY_CLASSES, M6Inference, M6Net
+from ml.train.synth_dataset import SynthM6Dataset, load_synth_snapshot
 
 
 def export_m6(
@@ -53,7 +54,29 @@ def export_m6(
         raise ValueError("checkpoint class lists do not match M6 classes")
 
     size = config["size"]
-    manifest = load_snapshot_manifest(snapshot) if snapshot is not None else None
+    manifest = None
+    samples = None
+    if snapshot is not None:
+        snapshot_path = Path(snapshot)
+        if snapshot_path.is_dir() and (snapshot_path / "samples.jsonl").is_file():
+            manifest, snapshot_samples = load_synth_snapshot(snapshot_path)
+            validation = [s for s in snapshot_samples if s.split == "validation"]
+            if not validation:
+                raise ValueError("snapshot has no validation samples")
+            dataset = SynthM6Dataset(
+                validation,
+                size=size,
+                train=False,
+                seed=data["seed"],
+                label_fn=lambda _s, _m: (0, 0),
+                quality_augmentation=False,
+            )
+            samples = [
+                dataset[i]["rgb"].unsqueeze(0)
+                for i in range(min(parity_samples, len(dataset)))
+            ]
+        else:
+            manifest = load_snapshot_manifest(snapshot_path)
     template_source, attribution = resolve_template_metadata(manifest=manifest, checkpoint=data)
     contract_manifest = build_contract_manifest(
         name="m6",
@@ -69,8 +92,9 @@ def export_m6(
     model = M6Net()
     model.load_state_dict(data["state_dict"], strict=True)
     inference = M6Inference(model).eval()
-    generator = torch.Generator().manual_seed(data["seed"])
-    samples = [torch.rand(1, 3, size, size, generator=generator) for _ in range(parity_samples)]
+    if samples is None:
+        generator = torch.Generator().manual_seed(data["seed"])
+        samples = [torch.rand(1, 3, size, size, generator=generator) for _ in range(parity_samples)]
     axes = {name: {0: "batch"} for name in ("rgb", "pose_probs", "quality_probs")}
     io_schema = {
         "inputs": {"rgb": {"shape": ["B", 3, size, size], "dtype": "float32"}},
@@ -96,8 +120,19 @@ def export_m6(
         },
     }
     preprocess = {
-        "face_crop": {"margin": 0.25}, "size": size, "color_space": "RGB",
-        "range": [0, 1], "left_right_definition": "left_* = kamera kişinin sol tarafında",
+        "face_crop": {
+            "method": "compute_face_crop",
+            "policy": "mask_first",
+            "margin": 0.25,
+            "padding": "edge",
+        },
+        "size": size,
+        "resize": {"size": [size, size], "interpolation": "bilinear"},
+        "color_space": "RGB",
+        "range": [0, 1],
+        "dtype": "float32",
+        "channel_order": "CHW",
+        "left_right_definition": "left_* = kamera kişinin sol tarafında",
     }
     pose_accuracy = data["metrics"].get("pose_accuracy")
     if (
@@ -105,7 +140,7 @@ def export_m6(
         and not isinstance(pose_accuracy, bool)
         and math.isfinite(pose_accuracy)
     ):
-        pose_note = f"sentetik doğrulama poz doğruluğu {pose_accuracy:.2f}"
+        pose_note = f"sentetik doğrulama poz doğruluğu {pose_accuracy:.4f}"
     else:
         pose_note = "sentetik doğrulama poz doğruluğu raporlanmadı"
     with TemporaryDirectory(prefix="m6-export-") as directory:
@@ -140,9 +175,19 @@ def main(argv=None):
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--version", required=True)
     parser.add_argument("--snapshot", type=Path)
+    parser.add_argument("--parity-samples", type=int, default=16)
     parser.add_argument("--fp16", action="store_true")
     args = parser.parse_args(argv)
-    print(export_m6(args.checkpoint, args.out, args.version, snapshot=args.snapshot, fp16=args.fp16))
+    print(
+        export_m6(
+            args.checkpoint,
+            args.out,
+            args.version,
+            snapshot=args.snapshot,
+            parity_samples=args.parity_samples,
+            fp16=args.fp16,
+        )
+    )
 
 
 if __name__ == "__main__":
