@@ -1,6 +1,6 @@
 # Ürün Planı: Fotoğraftan Kişiye Özel 3D Kafa ve Burun Simülasyonu
 
-> Sürüm: 0.6 (taslak) · Tarih: 10 Aralık 2026
+> Sürüm: 0.6 (taslak) · Tarih: 10 Aralık 2026 · Son durum güncellemesi: 12 Aralık 2026
 > Durum: Ekip onayı bekliyor. "Açık kararlar" bölümündeki maddeler kapanmadan Faz 1'e geçilmez.
 >
 > **0.6'da değişenler:** Sadık'ın 17–24. hafta yükünü azaltmak için SAD-14, SAD-15 ve SAD-17 pilot sonrasına kaydırıldı (bağımlılık değişmedi). Ürünü **yalnız klinik personeli, klinik içinde** kullanır; hastanın erişimi yok, evden çekim yok. Telefon tarafı QR'lı web sayfası yerine **çekim uygulaması** (iOS/Android) oldu; dosyalar klinik Wi-Fi'ı üzerinden doğrudan bilgisayara gider. Bulut aktarma kutusu (relay) ve hasta paylaşım linki kaldırıldı: **hasta verisi hiçbir koşulda buluta çıkmaz** (§1, §2, §3, §5.1.1, §8, §9, §10, §11–§14).
@@ -185,11 +185,11 @@ MPI'nin resmî FLAME sitesinde (flame.is.tue.mpg.de, 9 Aralık 2026'da okundu) *
 
 **Ek bulgu (2026-12-10 site okuması):** Lisans, CC-BY-4.0'ın "teknik önlemle kısıtlama yapılamaz" maddesini içeriyor. Bu yüzden FLAME 2023 Open verisi model paketi şifrelemesine (SAM-18) sokulmaz, EULA'daki tersine mühendislik yasağı FLAME verisini kapsamaz; şifreleme yalnız kendi modellerimize uygulanır. Ayrıntı: `docs/LISANS_KAYDI.md` notları.
 
-**Henüz doğrulanmayanlar (Faz 0'da ilk iş):**
-- [ ] İndirme sayfası giriş istiyor. Zip içeriğini indirip kontrol edin: köşe sayısı (5023 mü?), topoloji, şekil/ifade/poz bileşenleri, maskeler, landmark embedding, UV var mı?
-- [ ] UV ve bölge maskeleri Open pakette yoksa bunları **kendimiz üretiriz** (standart FLAME paketinden ya da MICA'dan alınmaz).
-- [ ] Lisans metninin tam kopyası `docs/lisanslar/` altına, indirme tarihiyle birlikte.
-- [ ] Mümkünse MPI'ye (ps-license@tue.mpg.de) kısa bir e-postayla kullanım senaryomuz için teyit isteyin.
+**Doğrulama durumu (Faz 0):**
+- [x] `FLAME2023Open.zip` indirilip doğrulandı: 5.023 köşe / 9.976 yüz, topoloji, şekil/ifade/poz bileşenleri ve landmark embedding mevcut; doku yok (`docs/LISANS_KAYDI.md`).
+- [x] UV ve bölge maskeleri Open pakette olmadığı için **kendimiz ürettik**: `docs/contracts/topology/flame2023_open.topology.json` (standart FLAME paketinden ya da MICA'dan alınmadı).
+- [x] Lisans metninin tarihli tam kopyası arşivlendi: `docs/lisanslar/flame-2023-open-2026-12-12.txt`.
+- [ ] Mümkünse MPI'ye (`ps-license@tue.mpg.de`) kısa bir e-postayla kullanım senaryomuz için yazılı teyit isteyin.
 
 **Sonuç:** Doğrulamalar olumluysa **FLAME 2023 Open birincil şekil modeli olur.** Topoloji, rig, burun bölgeleri ve sentetik veri üretimi bunun üstüne kurulur. Olumsuzsa yedek plan ICT-FaceKit'tir.
 
@@ -352,7 +352,7 @@ Kendi modellerimiz hazır olana kadar ürün, ticari kullanıma açık bileşenl
 - **Müşteri verisi bize gelmez** (yerel model) ve eğitimde kullanılmaz; ileride ancak ayrı ve açık bir rıza/sözleşmeyle. Destek sırasında da hasta verisi istenmez.
 - **Kod asistanları ve dış servisler:** gerçek yüz verisi hiçbir dış LLM'e, kodlama asistanına veya SaaS deney takip aracına gönderilmez.
 
-[GOR-2 gönüllü pilotu](gonullu/README.md) aydınlatma ve rıza metinlerini, envanteri ve tarama hizmeti kabul akışını içerir. İlk turda 5 gönüllüden imzalı rızayla telefon fotoğrafları alındı.
+[GOR-2 gönüllü pilotu](gonullu/README.md) altında yer alan aydınlatma ve açık rıza metinleri **v1 taslakları** olup genel yaygınlaştırma için resmî veri sorumlusu ve hukuk incelemesi beklemektedir; envanter ve tarama hizmeti kabul akışı hazırdır. İlk pilot turunda imzalı pilot rızalarıyla 5 gönüllüden 34 telefon fotoğrafı alındı (10–15 kişi hedefinin altında; video ve referans taramalar sonraki turda eklenecek).
 
 ---
 
@@ -523,7 +523,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 |---|---|---|---|---|---|
 | ✅ | GOR-1 | Metrik kütüphanesi: chamfer, burun ölçüleri, silüet, landmark px (sentetik mesh'lerle test) | `ml/eval` | 2–4 | ORT-4 |
 | ⬜ | GOR-2 | Gönüllü veri programı: rıza formu, envanter, tarama cihazı/hizmeti, ilk 10–15 kişi | Rızalı ilk veri (5 kişi; 10–15 hedefinin altında, video/tarama sonraki tura) | 2–8 | — |
-| ✅ | GOR-3 | ML altyapısı: kendi sunucumuzda MLflow, veri sürümleme, bulut GPU erişimi | Çalışan altyapı | 3–4 | — |
+| ✅ | GOR-3 | ML altyapısı: lokal MLflow, veri sürümleme, lokal GPU eğitimi | Çalışan lokal altyapı | 3–4 | — |
 | ✅ | GOR-4 | Python FLAME 2023 Open yükleyici + sentetik hat v1 (şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası, render, otomatik etiketler) | İlk sentetik veri seti | 4–8 | **SER-2** |
 | ⬜ | GOR-5 | Sentetik hat v2: saç/gözlük/aksesuar, ışık çeşitliliği, artırma; 100–300 bin görüntü | Sürümlü veri seti (4.000 kare üretildi; 100–300 bin hedefi için ölçeklendirme sürüyor) | 9–12 | GOR-4 |
 | ✅ | GOR-6 | M1 v1 (yoğun öncül), sentetik veriyle: eğitim + ONNX export + parite testi + model kartı | Model paketi (0.1.0-flame; normal 14,11°, UV 18,99 px; Rust entegrasyonu SAM-7'de) | 9–14 | GOR-4, GOR-3, **SAM-7** (yalnız Rust entegrasyon testi) |
