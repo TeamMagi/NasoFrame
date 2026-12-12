@@ -81,3 +81,44 @@ fn account_for(directory: &Path) -> String {
     }
     account
 }
+
+// Gerçek Windows Credential Manager'a yazar; yalnız geçici bir dizine ait kaydı kullanır
+// ve siler. Windows CI'da koşar.
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use std::path::PathBuf;
+
+    use keyring_core::api::CredentialStoreApi as _;
+
+    use super::*;
+
+    /// Testin yazdığı kimlik bilgisini, test başarısız olsa da siler.
+    struct Cleanup(PathBuf);
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Ok(store) = windows_native_keyring_store::Store::new()
+                && let Ok(entry) = store.build(SERVICE, &account_for(&self.0), None)
+            {
+                let _ = entry.delete_credential();
+            }
+        }
+    }
+
+    #[test]
+    fn key_round_trips_through_windows_credential_manager() {
+        let directory = tempfile::tempdir().unwrap();
+        let _cleanup = Cleanup(directory.path().to_path_buf());
+
+        // Veritabanı varken kayıt yoksa yeni anahtar üretilmez.
+        assert!(matches!(
+            load_key(directory.path(), true),
+            Err(StoreError::MissingKey)
+        ));
+        // İlk açılış anahtar üretir, sonraki açılış aynısını okur.
+        let created = load_key(directory.path(), false).unwrap();
+        let loaded = load_key(directory.path(), true).unwrap();
+        assert_eq!(*created, *loaded);
+        assert_ne!(*created, [0; KEY_LEN]);
+    }
+}
