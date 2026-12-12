@@ -3,4 +3,4 @@
 /**
  * Arayüze iletilebilen hata kodları.
  */
-export type ErrorCode = "invalid_input" | "no_face" | "missing_view" | "model_unavailable" | "gpu_unavailable" | "timeout" | "cancelled" | "internal";
+export type ErrorCode = "invalid_input" | "no_face" | "missing_view" | "model_unavailable" | "gpu_unavailable" | "timeout" | "cancelled" | "not_found" | "conflict" | "internal";

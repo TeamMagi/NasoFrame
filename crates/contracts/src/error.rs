@@ -18,6 +18,10 @@ pub enum ErrorCode {
     Timeout,
     /// İptal.
     Cancelled,
+    /// İstenen kayıt (ör. iş) bulunamadı.
+    NotFound,
+    /// Kaydın mevcut durumu isteğe izin vermiyor (ör. biten işi iptal etmek).
+    Conflict,
     /// İç hata.
     Internal,
 }
