@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State, rejection::PathRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    middleware::map_response,
+    middleware::{from_fn, from_fn_with_state, map_response},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::{
     error::{ApiError, ApiJson},
+    security::{SecurityPolicy, access_log, cors_layer, guard},
     sse,
 };
 
@@ -26,17 +27,30 @@ pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 #[derive(Clone)]
 pub struct AppState {
     queue: Arc<dyn JobQueue>,
+    security: Arc<SecurityPolicy>,
 }
 
 impl AppState {
-    /// İş kuyruğunun istemci yüzünü saran durum kurar.
+    /// İş kuyruğunu varsayılan yerel güvenlik ilkesiyle saran durum kurar.
     pub fn new(queue: Arc<dyn JobQueue>) -> Self {
-        Self { queue }
+        Self {
+            queue,
+            security: Arc::new(SecurityPolicy::local_default()),
+        }
+    }
+
+    /// İzin listesi özelleştirilmiş durum döndürür.
+    pub fn with_security(mut self, policy: SecurityPolicy) -> Self {
+        self.security = Arc::new(policy);
+        self
     }
 }
 
-/// Bütün `/v1` yollarını kuran yönlendirici; durum içeride bağlıdır.
+/// `/v1` yollarını ortak başlıklar, erişim günlüğü, Host/Origin denetimi ve CORS ile kurar.
+/// Güvenlik katmanları bulunamayan yol ve desteklenmeyen yöntem yanıtlarını da sarar.
 pub fn router(state: AppState) -> Router {
+    let policy = Arc::clone(&state.security);
+    let cors = cors_layer(&policy);
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/jobs", post(create_job))
@@ -47,6 +61,10 @@ pub fn router(state: AppState) -> Router {
         .fallback(unknown_route)
         .method_not_allowed_fallback(unsupported_method)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(cors)
+        // SAM-15: kimlik doğrulama guard ile CORS arasına eklenecek.
+        .layer(from_fn_with_state(policy, guard))
+        .layer(from_fn(access_log))
         .layer(map_response(common_headers))
         .with_state(state)
 }

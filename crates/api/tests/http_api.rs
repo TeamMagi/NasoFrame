@@ -58,7 +58,11 @@ fn json_request(value: &JobRequest) -> Request<Body> {
         .unwrap()
 }
 
-async fn send(app: &Router, request: Request<Body>) -> Response {
+async fn send(app: &Router, mut request: Request<Body>) -> Response {
+    request
+        .headers_mut()
+        .entry("host")
+        .or_insert("127.0.0.1:48080".parse().unwrap());
     timeout(WAIT, app.clone().oneshot(request))
         .await
         .expect("HTTP yanıtı zamanında gelmeli.")
