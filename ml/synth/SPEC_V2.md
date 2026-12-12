@@ -54,7 +54,7 @@ def face_scene_mesh(mesh: EvaluatedMesh) -> SceneMesh   # v1 EvaluatedMesh → S
 @dataclass(frozen=True)
 class SampleParamsV2(SampleParams):
     pitch_deg: float                   # [-50, 25]; ~%25 bazal [-50, -18), ~%75 [-18, 25]
-    yaw_deg: float                     # [-60, 60]
+    yaw_deg: float                     # [-95, 95]
     hair_params: dict[str, float]      # style, length_m, offset_m, density, color_r/g/b, enabled
     glasses_params: dict[str, float]   # enabled, style, frame_r_m, lens_alpha, tint_r/g/b
     hat_params: dict[str, float]       # enabled, style (0 cap | 1 beanie | 2 band), height_m
@@ -76,10 +76,14 @@ class HairTexture:
     alpha: np.ndarray                  # (H, W) float32 [0, 1]
     roughness: np.ndarray              # (H, W) float32 [0.2, 0.9]
 
+def eye_uv_centers_from_asset(asset) -> tuple[tuple[float, float], tuple[float, float]] | None
 def generate_eyebrow_uv_mask(tex_size: int, brow_params: dict[str, float], eye_uv_centers: tuple | None = None) -> np.ndarray  # bool
-def apply_brows(tex: ProceduralTexture, brow_mask: np.ndarray, rng, brow_params) -> ProceduralTexture
+def apply_brows(tex: ProceduralTexture, brow_mask: np.ndarray, rng, brow_params, *, eye_uv_centers: tuple | None = None) -> ProceduralTexture
+def apply_anatomical_skin_v2(tex: ProceduralTexture, asset, rng) -> ProceduralTexture
 def generate_hair_texture(rng, tex_size=512, params=None) -> HairTexture
 ```
+`eye_uv_centers_from_asset` topolojideki `right_eye`/`left_eye` bölgelerinden UV göz merkezlerini çıkarır.
+`apply_anatomical_skin_v2` dudak tonu, göz sklera/irisi ve alt yüz sakal dokusu ekler.
 
 ### `accessories.py`
 ```python
@@ -126,7 +130,7 @@ class SceneBuffers:
     scene_uv: np.ndarray               # (H, W, 2) float32 (ağın kendi UV'si)
     lens_alpha: np.ndarray             # (H, W) float32 (0 = cam yok)
 
-def rasterize_scene(meshes: list[SceneMesh], cam, alpha_textures: dict[str, np.ndarray] | None = None, near=0.05) -> SceneBuffers
+def rasterize_scene(meshes: list[SceneMesh], cam, alpha_textures: dict[str, np.ndarray] | None = None, near=0.05, region_names: tuple[str, ...] | None = None) -> SceneBuffers
 def shadow_visibility(meshes, light_pos_world, pts_world, size=128) -> np.ndarray   # (N,) [0,1], derinlik haritası testi
 ```
 Opak ağlar z-buffer'a yazar; alfa dokulu ağlarda (saç) `alpha < 0.35` pikseller atlanır; cam (`alpha < 1`) ayrı katman.
@@ -137,14 +141,18 @@ Opak ağlar z-buffer'a yazar; alfa dokulu ağlarda (saç) `alpha < 0.35` piksell
 @dataclass(frozen=True)
 class RenderedSampleV2:
     # RenderedSample alanları + seg (H,W) uint8 0..10, occlusion (H,W) uint8 {0,1}
-def render_and_label_v2(scene, cam, skin_tex, hair_tex, rig, params, rng) -> RenderedSampleV2
+def render_and_label_v2(scene, cam, skin_tex, hair_tex, rig, params, rng, *, region_names: tuple[str, ...], eyebrow_mask: np.ndarray | None = None, ref_points_world: Mapping[str, np.ndarray] | None = None, eye_uv_centers: tuple | None = None) -> RenderedSampleV2
 ```
 `occlusion = face_raw_mask & ~face_visible` (bozulma ve 2B örtücü sonrası). Landmark görünürlüğü tam sahne derinliği ve
-2B örtücüye karşı sınanır. `seg` yüz pikselleri: nose→2, lips→3, left/right_eye→4, kaş maskesi→5, ear (topolojide varsa)→7, diğer→1.
+2B örtücüye karşı sınanır. Radyal bozulmada kadraj dışı köşeler RGB için `border_mode="nearest"` ile prosedürel arka plan
+dolgusu alırken geometri ve etiket haritaları 0 kalır. `seg` yüz pikselleri: nose→2, lips→3, left/right_eye→4, kaş maskesi→5,
+ear (topolojide varsa)→7, diğer→1.
 
 ### `pipeline.py`
 `SynthConfig` yeni alanlar: `version: int = 1`, `workers: int = 1`, `shard_size: int = 1000`.
 `version == 2` → `sample_params_v2` + `assemble_scene` + `render_and_label_v2`, generator `"nasoframe.gor5.synth.v2"`.
+`generate_dataset(store, config, resume_dir=None)` / CLI `--resume-dir`: tamamlanmış shard'ları `shard_manifest.json` ve
+`sXXXX.jsonl` üzerinden doğrulayıp atlar, eksik shard'ları tamamlar.
 
 ## 3. Veri seti düzeni (v2)
 
@@ -157,7 +165,8 @@ def render_and_label_v2(scene, cam, skin_tex, hair_tex, rig, params, rng) -> Ren
   shards/s0000/shard_manifest.json   # shard dosyalarının path/sha256/bytes listesi
   shards/s0000/synthetic-000000/{rgb.jpg, labels.npz}
 ```
-`samples.jsonl` v1 alanlarına ek: `accessories` (hangi aksesuarlar), `lighting.lights`, `lighting.flash`, `augment`.
+`samples.jsonl` v1 alanlarına ek: `params.pitch_deg`, `params.yaw_deg`, `params.blur_sigma_px`, `params.exposure_gain`,
+`accessories` (hangi aksesuarlar), `lighting.lights`, `lighting.flash`, `lighting.params`, `augment`.
 `sample_id` v2'de 6 hane (`synthetic-000000`).
 
 ## 4. Çok işlemli üretim ve determinizm

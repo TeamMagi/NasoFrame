@@ -455,6 +455,184 @@ def test_resume_dir_recovers_partial_and_corrupted_shards_byte_identical(
     assert file_bytes(rebuilt) == file_bytes(snapshot)
 
 
+def test_resume_dir_staging_lock_blocks_concurrent_writer_without_deleting_shards(
+    dataset, tmp_path
+):
+    _, config, snapshot = dataset
+    resume_dir = tmp_path / "resume-locked"
+    store = tmp_path / "store-locked"
+    real_render = synth_pipeline._render_sample_v2
+
+    def fail_on_shard_1(cfg, asset, envs, index):
+        if index == 7:
+            raise RuntimeError("interrupted shard 1")
+        return real_render(cfg, asset, envs, index)
+
+    with (
+        patch.object(synth_pipeline, "_render_sample_v2", side_effect=fail_on_shard_1),
+        pytest.raises(RuntimeError, match="interrupted shard 1"),
+    ):
+        generate_dataset(store, config, resume_dir=resume_dir)
+
+    staging = next(resume_dir.iterdir())
+    shard0_manifest = staging / "content" / "shards" / "s0000" / "shard_manifest.json"
+    shard0_sidecar = staging / "s0000.jsonl"
+    assert shard0_manifest.is_file()
+    assert shard0_sidecar.is_file()
+    assert (staging / "resume_meta.json").is_file()
+
+    with synth_pipeline._staging_lock(staging):
+        with pytest.raises(RuntimeError, match="başka bir üretim süreci"):
+            generate_dataset(store, config, resume_dir=resume_dir)
+        assert shard0_manifest.is_file()
+        assert shard0_sidecar.is_file()
+
+    resumed = generate_dataset(store, config, resume_dir=resume_dir)
+    assert resumed.name == snapshot.name
+    assert file_bytes(resumed) == file_bytes(snapshot)
+
+
+def test_resume_dir_code_fingerprint_change_invalidates_old_shards(
+    dataset, tmp_path
+):
+    _, config, snapshot = dataset
+    resume_dir = tmp_path / "resume-fp"
+    store = tmp_path / "store-fp"
+    real_render = synth_pipeline._render_sample_v2
+    real_write_shard = synth_pipeline._write_shard_v2
+
+    def fail_on_shard_1(cfg, asset, envs, index):
+        if index == 7:
+            raise RuntimeError("interrupted shard 1")
+        return real_render(cfg, asset, envs, index)
+
+    with (
+        patch.object(synth_pipeline, "_render_sample_v2", side_effect=fail_on_shard_1),
+        pytest.raises(RuntimeError, match="interrupted shard 1"),
+    ):
+        generate_dataset(store, config, resume_dir=resume_dir)
+
+    seen_shards = []
+
+    def tracked_write(task):
+        seen_shards.append(task[2])
+        return real_write_shard(task)
+
+    with (
+        patch.object(synth_pipeline, "_v2_code_fingerprint", return_value="0" * 64),
+        patch.object(synth_pipeline, "_write_shard_v2", side_effect=tracked_write),
+    ):
+        resumed = generate_dataset(store, config, resume_dir=resume_dir)
+
+    assert seen_shards == [0, 1, 2]
+    assert resumed.name == snapshot.name
+    assert file_bytes(resumed) == file_bytes(snapshot)
+
+    # Corrupting/staling resume_meta.json in-place also purges cached shards.
+    resume_dir2 = tmp_path / "resume-meta-stale"
+    store2 = tmp_path / "store-meta-stale"
+    with (
+        patch.object(synth_pipeline, "_render_sample_v2", side_effect=fail_on_shard_1),
+        pytest.raises(RuntimeError, match="interrupted shard 1"),
+    ):
+        generate_dataset(store2, config, resume_dir=resume_dir2)
+
+    staging2 = next(resume_dir2.iterdir())
+    meta_path = staging2 / "resume_meta.json"
+    stale_meta = json.loads(meta_path.read_bytes())
+    stale_meta["code_fingerprint"] = "f" * 64
+    meta_path.write_bytes(_json_bytes(stale_meta))
+
+    rebuilt_shards = []
+
+    def tracked_rebuild(task):
+        rebuilt_shards.append(task[2])
+        return real_write_shard(task)
+
+    with patch.object(synth_pipeline, "_write_shard_v2", side_effect=tracked_rebuild):
+        rebuilt = generate_dataset(store2, config, resume_dir=resume_dir2)
+
+    assert rebuilt_shards == [0, 1, 2]
+    assert rebuilt.name == snapshot.name
+    assert file_bytes(rebuilt) == file_bytes(snapshot)
+
+
+@pytest.mark.parametrize("field", ["source", "split", "consent_ref"])
+def test_resume_dir_rejects_corrupted_sidecar_row_and_rebuilds(
+    dataset, tmp_path, field
+):
+    _, config, snapshot = dataset
+    resume_dir = tmp_path / f"resume-sidecar-{field}"
+    store = tmp_path / f"store-sidecar-{field}"
+    real_render = synth_pipeline._render_sample_v2
+    real_write_shard = synth_pipeline._write_shard_v2
+
+    def fail_on_shard_2(cfg, asset, envs, index):
+        if index == 10:
+            raise RuntimeError("interrupted shard 2")
+        return real_render(cfg, asset, envs, index)
+
+    with (
+        patch.object(synth_pipeline, "_render_sample_v2", side_effect=fail_on_shard_2),
+        pytest.raises(RuntimeError, match="interrupted shard 2"),
+    ):
+        generate_dataset(store, config, resume_dir=resume_dir)
+
+    staging = next(resume_dir.iterdir())
+    sidecar_path = staging / "s0000.jsonl"
+    sidecar_rows = [json.loads(line) for line in sidecar_path.read_bytes().splitlines()]
+    if field == "source":
+        sidecar_rows[0]["source"] = "photo"
+    elif field == "split":
+        sidecar_rows[0]["split"] = (
+            "train" if sidecar_rows[0]["split"] == "validation" else "validation"
+        )
+    else:
+        sidecar_rows[0]["consent_ref"] = "x"
+    sidecar_path.write_bytes(b"".join(_json_bytes(row) for row in sidecar_rows))
+
+    rebuilt_shards = []
+
+    def tracked_rebuild(task):
+        rebuilt_shards.append(task[2])
+        return real_write_shard(task)
+
+    with patch.object(synth_pipeline, "_write_shard_v2", side_effect=tracked_rebuild):
+        rebuilt = generate_dataset(store, config, resume_dir=resume_dir)
+
+    assert rebuilt_shards == [0, 2]
+    assert rebuilt.name == snapshot.name
+    assert file_bytes(rebuilt) == file_bytes(snapshot)
+
+
+def test_resume_dir_lazy_loads_environments_only_when_shards_pending(
+    dataset, tmp_path
+):
+    _, config, snapshot = dataset
+    resume_dir = tmp_path / "resume-lazy-env"
+    store = tmp_path / "store-lazy-env"
+
+    with (
+        patch.object(
+            synth_pipeline,
+            "_publish_content",
+            side_effect=RuntimeError("interrupted publish"),
+        ),
+        pytest.raises(RuntimeError, match="interrupted publish"),
+    ):
+        generate_dataset(store, config, resume_dir=resume_dir)
+
+    with patch.object(
+        synth_pipeline,
+        "_load_environments",
+        side_effect=AssertionError("_load_environments should not be called"),
+    ):
+        resumed = generate_dataset(store, config, resume_dir=resume_dir)
+
+    assert resumed.name == snapshot.name
+    assert file_bytes(resumed) == file_bytes(snapshot)
+
+
 def test_cli_supports_resume_dir(dataset, tmp_path):
     _, config, _ = dataset
     resume_dir = tmp_path / "cli-resume"

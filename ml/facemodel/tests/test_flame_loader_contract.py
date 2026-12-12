@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import pickle
 import struct
 import subprocess
@@ -21,6 +22,7 @@ from ml.synth.model import load_face_asset
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TOPOLOGY_PATH = REPO_ROOT / "docs/contracts/topology/flame2023_open.topology.json"
 DOWNLOADER_PATH = REPO_ROOT / "ml/facemodel/download_flame_open.ps1"
+HDRI_DOWNLOADER_PATH = REPO_ROOT / "ml/synth/download_hdri_cc0.ps1"
 LICENSE_PATH = REPO_ROOT / "docs/lisanslar/flame-2023-open-2026-12-12.txt"
 REAL_FLAME_NFM_PATH = REPO_ROOT / "models/flame/flame2023_open.nfm"
 
@@ -122,6 +124,7 @@ class FlameLoaderContractTests(unittest.TestCase):
 
     def test_download_script_contract(self) -> None:
         self.assertTrue(DOWNLOADER_PATH.is_file(), f"İndirici betik eksik: {DOWNLOADER_PATH}")
+        self.assertTrue(DOWNLOADER_PATH.read_bytes().startswith(b"\xef\xbb\xbf"))
         text = DOWNLOADER_PATH.read_text(encoding="utf-8-sig")
 
         # İndirme adresi ve kimlik akışı
@@ -130,6 +133,28 @@ class FlameLoaderContractTests(unittest.TestCase):
         self.assertIn("FLAME_USERNAME", text)
         self.assertIn("FLAME_PASSWORD", text)
         self.assertIn("-AsSecureString", text)
+
+        # Dış try/finally içinde HttpClient / HttpClientHandler ve iç kimlik temizliği
+        fn_start = text.index("function Invoke-FlameZipDownload")
+        fn_end = text.index("function Expand-FlameOpenCleanRoom")
+        fn_body = text[fn_start:fn_end]
+        outer_try_idx = fn_body.index("    try {")
+        inner_try_idx = fn_body.index("        try {")
+        client_idx = fn_body.index("$client = New-Object System.Net.Http.HttpClient($handler)")
+        zero_idx = fn_body.index("ZeroFreeGlobalAllocUnicode($ptr)")
+        outer_finally_idx = fn_body.rindex("    finally {")
+        self.assertLess(outer_try_idx, inner_try_idx)
+        self.assertLess(inner_try_idx, client_idx)
+        self.assertLess(client_idx, zero_idx)
+        self.assertLess(zero_idx, outer_finally_idx)
+        outer_finally = fn_body[outer_finally_idx:]
+        self.assertIn("$response.Dispose()", outer_finally)
+        self.assertIn("$client.Dispose()", outer_finally)
+        self.assertIn("$handler.Dispose()", outer_finally)
+
+        # Göreli -OutDir yolunun $RepoRoot'a göre çözülmesi
+        self.assertIn("[System.IO.Path]::IsPathRooted($OutDir)", text)
+        self.assertIn("Join-Path $RepoRoot $OutDir", text)
 
         # ZIP magic imza kontrolü (PK\x03\x04)
         for byte_hex in ("0x50", "0x4B", "0x03", "0x04"):
@@ -148,10 +173,30 @@ class FlameLoaderContractTests(unittest.TestCase):
         self.assertIn("cargo", text)
         self.assertIn("naso-facemodel", text)
 
+        # Özel -OutDir için Rust parite atlama koruması
+        self.assertIn('Join-Path $RepoRoot "models\\flame"', text)
+        self.assertIn("crates/facemodel/tests/parity.rs", text)
+        self.assertIn("models/flame/flame2023_open.nfm", text)
+
         # MinGW bozuk dlltool PATH koruması (yalnız cargo parity kapsamında)
         self.assertIn(r"C:\MinGW\bin", text)
         self.assertIn("Get-Command dlltool", text)
         self.assertIn("$env:PATH = $oldPath", text)
+
+    def test_hdri_download_script_contract(self) -> None:
+        self.assertTrue(HDRI_DOWNLOADER_PATH.is_file(), f"HDRI betiği eksik: {HDRI_DOWNLOADER_PATH}")
+        self.assertTrue(HDRI_DOWNLOADER_PATH.read_bytes().startswith(b"\xef\xbb\xbf"))
+        text = HDRI_DOWNLOADER_PATH.read_text(encoding="utf-8-sig")
+
+        self.assertIn('$ProgressPreference = "SilentlyContinue"', text)
+        self.assertIn(
+            "[Net.ServicePointManager]::SecurityProtocol = "
+            "[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12",
+            text,
+        )
+        self.assertIn('$response.PSObject.Properties["hdri"]', text)
+        self.assertIn('$hdriObj.PSObject.Properties["1k"]', text)
+        self.assertIn('$oneK.PSObject.Properties["hdr"]', text)
 
     def test_synthetic_flame_pickle_roundtrip_and_cli(self) -> None:
         data = _make_synthetic_flame_dict()
@@ -209,7 +254,8 @@ class FlameLoaderContractTests(unittest.TestCase):
                 cwd=REPO_ROOT,
                 check=True,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             )
             self.assertIn("6 köşe, 4 yüz, 3 şekil, 2 ifade", proc.stdout)
             cli_reloaded = read_nfm(cli_nfm_path)

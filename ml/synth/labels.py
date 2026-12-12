@@ -322,7 +322,8 @@ def render_and_label_v2(
         params.light_params.get("shadow_strength", 1.0),
     )
     aug = params.aug_params
-    rgb = generate_background(rng, cam.height, cam.width, int(aug.get("bg_style", 0)))
+    bg_raw = generate_background(rng, cam.height, cam.width, int(aug.get("bg_style", 0)))
+    rgb = bg_raw.copy()
     rgb[buffers.mesh_index >= 0] = shaded
     _blend_scene_lenses(rgb, scene, buffers, cam)
     rgb = apply_color_exposure(
@@ -357,6 +358,15 @@ def render_and_label_v2(
     depth = np.where(face, buffers.depth, 0)
     region = np.where(face, buffers.region_id, 0)
     rgb = distort_image(rgb, cam, border_mode="nearest")
+    in_bounds = distort_image(
+        np.ones((cam.height, cam.width), dtype=np.uint8), cam, nearest=True
+    ).astype(bool)
+    if not in_bounds.all():
+        bg_exposed = apply_color_exposure(
+            bg_raw, aug.get("exposure", 0.0), aug.get("gamma_jitter", 0.0)
+        )
+        bg_warped = distort_image(bg_exposed, cam, border_mode="nearest")
+        rgb[~in_bounds] = bg_warped[~in_bounds]
     mask = distort_image(face.astype(np.uint8), cam, nearest=True)
     foreground = mask.astype(bool)
     coverage = distort_image(face.astype(np.float32), cam)

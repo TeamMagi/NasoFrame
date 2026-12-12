@@ -460,6 +460,52 @@ class LabelsV2Tests(unittest.TestCase):
         for name in ("cam_normal", "uv", "depth"):
             np.testing.assert_array_equal(getattr(rendered, name)[0, 0], 0)
 
+    def test_barrel_distortion_out_of_frame_corners_keep_clean_background_not_occluder(self):
+        cam = build_phone_camera(
+            -self.cam.translation @ self.cam.rotation,
+            (self.mesh.vertices_world.min(0) + self.mesh.vertices_world.max(0)) / 2,
+            [0, 1, 0], 64, 64, 24, -0.08, 0.0,
+        )
+        in_bounds = distort_image(
+            np.ones((64, 64), dtype=np.uint8), cam, nearest=True
+        ).astype(bool)
+        self.assertFalse(in_bounds[0, 0])
+
+        occluder = np.zeros((64, 64), dtype=bool)
+        occluder[0, :] = True
+        occluder[:, 0] = True
+        occluder[:12, :12] = True
+
+        def red_edge_occluder(rng, rgb):
+            result = rgb.copy()
+            result[occluder] = [1.0, 0.0, 0.0]
+            return result, occluder
+
+        base_params = replace(
+            self.params,
+            sensor_noise_sigma=0.0,
+            blur_sigma_px=0.0,
+            jpeg_quality=100,
+            aug_params={**self.params.aug_params, "bg_style": 0.0, "occluder_prob": 0.0},
+        )
+        clean_bg = self.render(cam=cam, params=base_params)
+        occluded_params = replace(
+            base_params,
+            aug_params={**base_params.aug_params, "occluder_prob": 1.0},
+        )
+        with patch("ml.synth.labels.apply_partial_occluder", side_effect=red_edge_occluder):
+            rendered = self.render(cam=cam, params=occluded_params)
+
+        self.assert_dense_contract(rendered)
+        self.assertEqual(rendered.seg[0, 0], 0)
+        # Out-of-frame corner keeps clean background RGB rather than black or smeared red.
+        self.assertTrue(np.all(rendered.rgb_u8[0, 0] > 10))
+        self.assertFalse(rendered.rgb_u8[0, 0, 0] > 200 and rendered.rgb_u8[0, 0, 1] < 20)
+        np.testing.assert_allclose(rendered.rgb_u8[0, 0], clean_bg.rgb_u8[0, 0], atol=6)
+        warped_occ = distort_image(occluder, cam, nearest=True)
+        self.assertTrue((warped_occ & in_bounds).any())
+        self.assertTrue(np.all(rendered.seg[warped_occ] == SEG_CLASSES.index("occluder")))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,9 +14,10 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 
 # PowerShell 5.1 uyumluluğu için TLS 1.2 zorunlu kılınır.
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $Assets = @(
     # 5 stüdyo / yumuşak ışık
@@ -63,11 +64,29 @@ function Ensure-HdriAsset {
     $apiUrl = "https://api.polyhaven.com/files/$assetId"
     $response = Invoke-RestMethod -Uri $apiUrl -Headers $Headers -Method Get
 
-    if ($null -eq $response -or $null -eq $response.hdri -or $null -eq $response.hdri."1k" -or $null -eq $response.hdri."1k".hdr) {
+    $hdriObj = $null
+    $oneK = $null
+    $hdrMeta = $null
+    if ($null -ne $response -and $null -ne $response.PSObject.Properties["hdri"]) {
+        $hdriObj = $response.hdri
+    }
+    if ($null -ne $hdriObj -and $null -ne $hdriObj.PSObject.Properties["1k"]) {
+        $oneK = $hdriObj."1k"
+    }
+    if ($null -ne $oneK -and $null -ne $oneK.PSObject.Properties["hdr"]) {
+        $hdrMeta = $oneK.hdr
+    }
+    if ($null -eq $hdrMeta) {
         throw "Poly Haven API yanitinda '$assetId' icin hdri.1k.hdr alani bulunamadi: $apiUrl"
     }
+    if (
+        $null -eq $hdrMeta.PSObject.Properties["url"] -or
+        $null -eq $hdrMeta.PSObject.Properties["md5"] -or
+        $null -eq $hdrMeta.PSObject.Properties["size"]
+    ) {
+        throw "Poly Haven API '$assetId' icin gecersiz dosya ust verisi dondurdu."
+    }
 
-    $hdrMeta = $response.hdri."1k".hdr
     $downloadUrl = [string]$hdrMeta.url
     $expectedMd5 = ([string]$hdrMeta.md5).ToLowerInvariant()
     $expectedBytes = [int64]$hdrMeta.size
