@@ -21,58 +21,58 @@ import type { Severity } from '@contracts/Severity';
 import type { SkippedView } from '@contracts/SkippedView';
 import type { ViewUse } from '@contracts/ViewUse';
 
-type Guard<T> = (value: unknown) => value is T;
+export type Guard<T> = (value: unknown) => value is T;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 // Alan haritası tüm zorunlu alanları kapsar; bindings değişirse derleme uyarır.
-function objectOf<T extends object>(fields: { [K in keyof T]-?: Guard<T[K]> }): Guard<T> {
+export function objectOf<T extends object>(fields: { [K in keyof T]-?: Guard<T[K]> }): Guard<T> {
   return (value: unknown): value is T => isRecord(value)
     && Object.entries<Guard<unknown>>(fields).every(([key, guard]) => guard(value[key]));
 }
 
-const isString: Guard<string> = (value): value is string => typeof value === 'string';
-const isNumber: Guard<number> = (value): value is number => typeof value === 'number' && Number.isFinite(value);
-const isBoolean: Guard<boolean> = (value): value is boolean => typeof value === 'boolean';
-const isVersion: Guard<number> = (value): value is number => value === 1;
-const isIndex: Guard<number> = (value): value is number => isNumber(value) && Number.isInteger(value) && value >= 0;
-const isProgress: Guard<number> = (value): value is number => isNumber(value) && value >= 0 && value <= 1;
+export const isString: Guard<string> = (value): value is string => typeof value === 'string';
+export const isNumber: Guard<number> = (value): value is number => typeof value === 'number' && Number.isFinite(value);
+export const isBoolean: Guard<boolean> = (value): value is boolean => typeof value === 'boolean';
+export const isVersion: Guard<number> = (value): value is number => value === 1;
+export const isIndex: Guard<number> = (value): value is number => isNumber(value) && Number.isInteger(value) && value >= 0;
+export const isProgress: Guard<number> = (value): value is number => isNumber(value) && value >= 0 && value <= 1;
 
-function nullable<T>(guard: Guard<T>): Guard<T | null> {
+export function nullable<T>(guard: Guard<T>): Guard<T | null> {
   return (value): value is T | null => value === null || guard(value);
 }
 
-function arrayOf<T>(guard: Guard<T>): Guard<T[]> {
+export function arrayOf<T>(guard: Guard<T>): Guard<T[]> {
   return (value): value is T[] => Array.isArray(value) && value.every((item: unknown) => guard(item));
 }
 
 // Eksik veya kaldırılmış enum üyeleri derlemede yakalanır.
-function oneOf<T extends string>() {
+export function oneOf<T extends string>() {
   return <const Values extends readonly T[]>(values: Values & (Exclude<T, Values[number]> extends never ? unknown : never)): Guard<T> =>
     (value): value is T => typeof value === 'string' && values.some((allowed) => allowed === value);
 }
 
 const isQuality = oneOf<QualityMode>()(['fast', 'high'] as const satisfies readonly QualityMode[]);
-const isState = oneOf<JobState>()(['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const satisfies readonly JobState[]);
-const isStage = oneOf<StageKind>()(['ingest', 'perceive', 'fit', 'refine', 'texture', 'package'] as const satisfies readonly StageKind[]);
-const isView = oneOf<ViewLabel>()(['front', 'left_oblique', 'right_oblique', 'left_profile', 'right_profile', 'basal'] as const satisfies readonly ViewLabel[]);
+export const isState = oneOf<JobState>()(['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const satisfies readonly JobState[]);
+export const isStage = oneOf<StageKind>()(['ingest', 'perceive', 'fit', 'refine', 'texture', 'package'] as const satisfies readonly StageKind[]);
+export const isView = oneOf<ViewLabel>()(['front', 'left_oblique', 'right_oblique', 'left_profile', 'right_profile', 'basal'] as const satisfies readonly ViewLabel[]);
 const isMediaKind = oneOf<MediaKind>()(['photo', 'video'] as const satisfies readonly MediaKind[]);
-const isErrorCode = oneOf<ErrorCode>()(['invalid_input', 'no_face', 'missing_view', 'model_unavailable', 'gpu_unavailable', 'timeout', 'cancelled', 'not_found', 'conflict', 'internal'] as const satisfies readonly ErrorCode[]);
+export const isErrorCode = oneOf<ErrorCode>()(['invalid_input', 'no_face', 'missing_view', 'model_unavailable', 'gpu_unavailable', 'timeout', 'cancelled', 'not_found', 'conflict', 'internal'] as const satisfies readonly ErrorCode[]);
 const isScaleSource = oneOf<ScaleSource>()(['known_ipd', 'iris', 'ipd_prior', 'combined'] as const satisfies readonly ScaleSource[]);
 const isFrameSource = oneOf<FrameSource>()(['photo', 'video_frame'] as const satisfies readonly FrameSource[]);
 const isIntrinsicsSource = oneOf<IntrinsicsSource>()(['exif', 'assumed'] as const satisfies readonly IntrinsicsSource[]);
 const isSeverity = oneOf<Severity>()(['blocking', 'warning'] as const satisfies readonly Severity[]);
 const isIssueCode = oneOf<IssueCode>()(['blurry', 'too_dark', 'too_bright', 'face_too_small', 'no_face', 'multiple_faces', 'wrong_slot', 'missing_required_view', 'glasses', 'hair_occlusion'] as const satisfies readonly IssueCode[]);
 
-const isMediaInput = objectOf<MediaInput>({ file_id: isString, kind: isMediaKind, view: nullable(isView) });
-const isErrorInfo = objectOf<ErrorInfo>({
+export const isMediaInput = objectOf<MediaInput>({ file_id: isString, kind: isMediaKind, view: nullable(isView) });
+export const isErrorInfo = objectOf<ErrorInfo>({
   code: isErrorCode, message: isString, stage: nullable(isStage),
   file_id: nullable(isString), view: nullable(isView), retryable: isBoolean,
 });
-const isScaleInfo = objectOf<ScaleInfo>({ factor: isNumber, sigma_rel: isNumber, source: isScaleSource, estimated: isBoolean });
-const isMeasurements = objectOf<NoseMeasurements>({
+export const isScaleInfo = objectOf<ScaleInfo>({ factor: isNumber, sigma_rel: isNumber, source: isScaleSource, estimated: isBoolean });
+export const isMeasurements = objectOf<NoseMeasurements>({
   nose_length_mm: nullable(isNumber), tip_projection_mm: nullable(isNumber),
   alar_width_mm: nullable(isNumber), nasofrontal_angle_deg: nullable(isNumber),
   nasolabial_angle_deg: nullable(isNumber), dorsal_deviation_mm: nullable(isNumber),

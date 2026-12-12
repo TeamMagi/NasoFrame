@@ -33,3 +33,14 @@ Bu dosyalar repo kökünde `cargo test` ile üretilir; elle değiştirilmez.
 Dil seçimi yalnızca bellekte tutulur. Hasta verisi ve API bağlantısı bu iskelette yoktur.
 Sahne +Y yukarı, +Z ileri, +X kişinin solu olacak şekilde metre kullanır;
 kamera +Z üzerinde 0,6 m uzaktan orijine bakar. WebGL yoksa hata mesajı gösterilir.
+
+## API ve sahte API (SAD-2)
+
+- `src/api/`: yerel API istemcisi (`docs/api/openapi.json`, ADR 0006). İlerleme SSE akışı `fetch` ile okunur (ileride `Authorization` başlığı için).
+- `VITE_API_MODE=mock` (varsayılan): tarayıcı içi sahte API, Rust sunucusu gerekmez; Samet'in sahte hattıyla aynı davranır (6 aşama, `fake:no_face`, iptal/409, kuyruk sınırları).
+- `VITE_API_MODE=real`: `VITE_API_URL` (varsayılan `http://127.0.0.1:48080`) üzerindeki `naso-api`. Örnek: `.env.example`.
+- Gerçek sunucuya karşı sözleşme testi: kökte `cargo run -p naso-api`, sonra `web/` içinde `NASO_API_URL=http://127.0.0.1:48080 npx vitest run src/api`.
+
+## Sentetik kafa ve rig fikstürü
+
+`fixtures/synthetic-head/` (`head.glb`, `head.rig.json`): parametrik, gerçek yüz ya da FLAME verisi içermez. Rig, `docs/contracts/rig/README.md` sözleşmesine uyar; `template_hash` Rust'taki FNV-1a ile aynı hesaplanır. Üreteç `src/fixtures/synthetic/`; yeniden üretim `npm run fixtures:update`, testler diskteki dosyanın bayt bayt aynı üretildiğini denetler.
