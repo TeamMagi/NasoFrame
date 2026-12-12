@@ -7,14 +7,20 @@ license.workspace = true
 publish = false
 
 [dependencies]
+axum = "0.8"
 naso-contracts = { path = "../contracts" }
 naso-glb = { path = "../glb" }
 naso-mesh = { path = "../mesh" }
 naso-queue = { path = "../queue" }
-tokio = { version = "1", features = ["rt"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
+tokio-stream = "0.1"
 
 [dev-dependencies]
+http-body-util = "0.1"
+serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true
