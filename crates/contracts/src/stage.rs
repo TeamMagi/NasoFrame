@@ -1,4 +1,4 @@
-use crate::{ErrorCode, GeometryResult, JobId, JobRequest, StageError};
+use crate::{ErrorCode, GeometryResult, JobId, JobRequest, MediaInput, PhotoInfo, StageError};
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
@@ -34,6 +34,33 @@ pub struct PackagedOutput {
     pub glb: Vec<u8>,
     /// Geometri sonucu.
     pub result: GeometryResult,
+}
+
+/// Yönü düzeltilmiş, serileştirilmeyen fotoğraf çıktısı.
+#[derive(Clone)]
+pub struct IngestedPhoto {
+    /// Düzeltilmiş boyutlar ve yalnız gerekli kamera bilgileri.
+    pub info: PhotoInfo,
+    /// Satır sıralı RGB8; uzunluğu genişlik × yükseklik × 3 bayttır.
+    pub rgb: Vec<u8>,
+}
+
+impl std::fmt::Debug for IngestedPhoto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IngestedPhoto")
+            .field("info", &self.info)
+            .field("rgb_bayt_sayisi", &self.rgb.len())
+            .finish()
+    }
+}
+
+/// Ingest aşamasının serileştirilmeyen ara çıktısı.
+#[derive(Debug, Clone)]
+pub struct IngestedPhotos {
+    /// Girdi sırasını koruyan, çözülmüş fotoğraflar.
+    pub photos: Vec<IngestedPhoto>,
+    /// Kare seçimi aşamasına bırakılan, çözülmemiş videolar.
+    pub videos: Vec<MediaInput>,
 }
 
 /// Türe göre saklanan aşama çıktıları.
