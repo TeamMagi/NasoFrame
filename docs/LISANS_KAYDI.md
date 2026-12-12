@@ -60,6 +60,7 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | SciPy (`ml/synth`, çevrimdışı) | 1.15.3 | https://github.com/scipy/scipy/blob/v1.15.3/LICENSE.txt | BSD-3-Clause | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-12 |
 | Pillow (`ml/synth`, `ml/train`, çevrimdışı JPEG okuma/yazma) | 12.1.1 | https://github.com/python-pillow/Pillow/blob/12.1.1/LICENSE | MIT-CMU (HPND) | — | — | **Karar bekliyor**: HPND izin listesinde açıkça yok (izin verici, MIT benzeri); yalnız çevrimdışı ML, ürüne girmez | Evet (lisans metni + telif bildirimi) | Claude (orkestratör) | 2026-12-12 |
 | Poly Haven HDRI paketi (16 adet 1k .hdr, ml/synth) | indirildi 2026-12-12 (MD5/SHA-256 özeti `data/hdri/manifest.json` içinde) | https://polyhaven.com/hdris | — | — | CC0-1.0 (ortam haritası) | Evet | Hayır ([Lisans metni](lisanslar/cc0-1.0-2026-12-12.txt)) | Codex (site ve API doğrulandı) | 2026-12-12 |
+| `wasm-bindgen` + `wasm-bindgen-cli` (Rust crate, `nose` WASM; CLI yalnız derleme aracı) | 0.2.130 | https://crates.io/crates/wasm-bindgen ; https://crates.io/crates/wasm-bindgen-cli | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-12 |
 
 SAM-4'te eklenen Rust bağımlılıklarının MIT lisans metinleri kayda eklendi. [Lisans metinleri](lisanslar/sam4-2026-12-12.txt)
 

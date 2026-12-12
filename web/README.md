@@ -54,3 +54,12 @@ kamera +Z üzerinde 0,6 m uzaktan orijine bakar. WebGL yoksa hata mesajı göste
 - Model yükleyici GLB içindeki dış kaynak isteklerini engeller.
 - Köşe sırası kaynak taraması ve GLB testleriyle korunur.
 - Yerel GLB dosyası açma yalnız geliştirme modunda kullanılabilir.
+
+## Burun araçları (SAD-4)
+
+Rust toolchain ve `rustup target add wasm32-unknown-unknown` gerekir.
+`Cargo.lock` içindeki `wasm-bindgen` sürümüyle `cargo install --locked wasm-bindgen-cli --version <sürüm>` çalıştırın.
+`web/` içinde `npm run wasm`, Rust çekirdeğini ve tarayıcı paketini derler.
+Üretilen `src/nose/pkg/` Git'e eklenmez; WASM dosyası uygulamayla birlikte sunulur.
+Rust kodu değişince `npm run wasm` ile yeniden derleyin; `npm run build` de her seferinde derler.
+`typecheck` ve `test`, yalnız paket eksikse WASM derlemesini başlatır.

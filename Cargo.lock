@@ -1190,6 +1190,15 @@ dependencies = [
 [[package]]
 name = "naso-nose"
 version = "0.1.0"
+dependencies = [
+ "naso-contracts",
+ "naso-facemodel",
+ "naso-glb",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "naso-perceive"

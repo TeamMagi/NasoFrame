@@ -67,10 +67,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v7
         if: hashFiles('web/package.json') != ''
         with:
           node-version: 24
+      - name: Cargo.lock sürümünde wasm-bindgen-cli kur
+        shell: bash
+        run: |
+          version=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const entry = readFileSync("Cargo.lock", "utf8").split(/^\[\[package\]\]\s*$/m).find(block => /^name = "wasm-bindgen"\s*$/m.test(block)); const version = entry?.match(/^version = "([^"]+)"\s*$/m)?.[1]; if (!version) throw new Error("Cargo.lock içinde wasm-bindgen sürümü bulunamadı."); console.log(version);')
+          if [ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $version" ]; then
+            cargo install --locked wasm-bindgen-cli --version "$version" --force
+          fi
       - run: npm ci
         if: hashFiles('web/package.json') != ''
         working-directory: web

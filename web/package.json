@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "npm run wasm && tsc -b && vite build",
+    "wasm": "node scripts/build-wasm.mjs",
+    "pretypecheck": "node scripts/build-wasm.mjs --if-missing",
     "typecheck": "tsc -b",
+    "pretest": "node scripts/build-wasm.mjs --if-missing",
     "test": "vitest run",
     "fixtures:update": "node scripts/update-fixtures.mjs",
     "preview": "vite preview",

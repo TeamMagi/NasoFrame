@@ -5,6 +5,7 @@
 # Web
 node_modules/
 web/dist/
+web/src/nose/pkg/
 
 # Python (ml/)
 .venv/

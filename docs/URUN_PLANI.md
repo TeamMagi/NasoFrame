@@ -543,7 +543,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 | ✅ | SAD-1 | Arayüz iskeleti: React + TS + Three.js (Tauri içinde), yönlendirme, tasarım sistemi, i18n altyapısı | Boş uygulama + CI | 2 | — |
 | ✅ | SAD-2 | Sahte API (sözleşme tipleriyle) + **kendi ürettiği** sentetik kafa ve rig fikstürü | Backend'siz geliştirme | 3 | ORT-2 |
 | ✅ | SAD-3 | Viewer: GLB yükleme, orbit, 6 kamera görünümü, köşe sırası koruma testi | Testler | 3–4 | SAD-2 |
-| ⬜ | SAD-4 | `nose` crate: 6 temel araç (öteleme/döndürme/genişletme), kontrol köşesi garantisi, native + WASM, parite testi | Delta ≤0,05 mm, parite <0,01 mm | 3–6 | SAD-2 |
+| ✅ | SAD-4 | `nose` crate: 6 temel araç (öteleme/döndürme/genişletme), kontrol köşesi garantisi, native + WASM, parite testi | Delta ≤0,05 mm, parite <0,01 mm | 3–6 | SAD-2 |
 | ⬜ | SAD-5 | Araç arayüzü: kaydırıcılar, birimler, geri al/sıfırla, araç → kamera, delta normal | Değer 0'da model bayt düzeyinde aynı | 6–8 | SAD-3, SAD-4 |
 | ⬜ | SAD-6 | Yükleme + iş ilerleme ekranı (SSE), hata mesajları; sahte API'den gerçek API'ye geçiş | Gerçek backend'le çalışır | 5–6 | SAD-2, **SAM-3** |
 | ⬜ | SAD-7 | Çekim uygulaması v1 (React Native + VisionCamera): eşleştirme, klinik kullanıcı girişi, seans seçimi, rehberli foto çekimi (canlı landmark, otomatik çekim, kalite kontrolleri), video çekimi, galeriden yükleme, telefonda iz bırakmama; masaüstünde cihaz ekleme ve canlı ilerleme ekranı | iPhone ve Android'de tam çözünürlük | 7–11 | SAD-6, ORT-6, **SAM-13** (gerçek aktarma) |
