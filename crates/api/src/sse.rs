@@ -13,6 +13,8 @@ use naso_queue::{JobQueue, Subscription};
 use tokio::sync::{broadcast::error::RecvError, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
 
+use crate::routes::queue_call;
+
 type EventSender = mpsc::Sender<Result<Event, Infallible>>;
 
 /// İşin artık ilerleme üretmeyecek durumda olup olmadığını bildirir.
@@ -66,7 +68,10 @@ async fn pump(
                 // Kaçan olaylar yerine yeniden abone olunur: kuyruk anlık görüntüyü ve yeni
                 // alıcıyı aynı kilit altında verdiği için araya giren olay yinelenmez veya
                 // geri gitmez.
-                let Ok(fresh) = queue.subscribe(&job_id) else {
+                let id = job_id.clone();
+                let Ok(fresh) =
+                    queue_call(Arc::clone(&queue), move |queue| queue.subscribe(&id)).await
+                else {
                     return;
                 };
                 let done = terminal(fresh.snapshot.state);
@@ -81,7 +86,7 @@ async fn pump(
             }
             Err(RecvError::Closed) => {
                 // Son olay kaybolmuşsa da istemciye en güncel durum iletilir.
-                if let Ok(status) = queue.status(&job_id) {
+                if let Ok(status) = queue_call(queue, move |queue| queue.status(&job_id)).await {
                     let _ = send_event(&tx, snapshot(status), &mut next_id).await;
                 }
                 return;

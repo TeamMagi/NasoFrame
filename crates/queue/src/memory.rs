@@ -1,18 +1,18 @@
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use naso_contracts::{
-    CancelToken, ContractError, ErrorInfo, GeometryResult, JOB_SCHEMA_VERSION, JobId, JobRequest,
-    JobState, JobStatusResponse, ProgressEvent, StageKind,
+    CancelToken, ErrorInfo, GeometryResult, JobId, JobRequest, JobState, JobStatusResponse,
+    ProgressEvent, StageKind,
 };
 use tokio::sync::{Notify, broadcast};
 
+use crate::transition::{
+    EVENT_CAPACITY, queued_status, require_running, snapshot, validate_result,
+};
 use crate::{BoxFuture, ClaimedJob, JobQueue, JobWorkSource, QueueError, Subscription};
-
-const EVENT_CAPACITY: usize = 256;
 
 /// Bellek içi kuyruğun sınırları.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,37 +55,10 @@ struct Entry {
 }
 
 impl Entry {
-    fn snapshot(&self, message: Option<String>) -> ProgressEvent {
-        let at_unix_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
-            .unwrap_or(0);
-        ProgressEvent {
-            schema_version: JOB_SCHEMA_VERSION,
-            job_id: self.status.job_id.clone(),
-            state: self.status.state,
-            stage: self.status.stage,
-            stage_progress: self.status.stage_progress,
-            message,
-            error: self.status.error.clone(),
-            at_unix_ms,
-        }
-    }
-
     // Çağıran kuyruk kilidini tutar; abonelik ile yayın arasında yarış oluşmaz.
     fn publish(&self, message: Option<String>) {
         if let Some(sender) = &self.events {
-            let _ = sender.send(self.snapshot(message));
-        }
-    }
-
-    fn require_running(&self) -> Result<(), QueueError> {
-        if self.status.state == JobState::Running {
-            Ok(())
-        } else {
-            Err(QueueError::InvalidState {
-                state: self.status.state,
-            })
+            let _ = sender.send(snapshot(&self.status, message));
         }
     }
 
@@ -154,15 +127,7 @@ impl JobQueue for MemoryJobQueue {
                 break candidate;
             }
         };
-        let status = JobStatusResponse {
-            schema_version: JOB_SCHEMA_VERSION,
-            job_id: job_id.clone(),
-            state: JobState::Queued,
-            stage: None,
-            stage_progress: None,
-            error: None,
-            result: None,
-        };
+        let status = queued_status(job_id.clone());
         let (sender, _) = broadcast::channel(EVENT_CAPACITY);
         let entry = Entry {
             request,
@@ -189,7 +154,7 @@ impl JobQueue for MemoryJobQueue {
         let inner = self.lock();
         let entry = inner.jobs.get(job_id).ok_or(QueueError::NotFound)?;
         Ok(Subscription {
-            snapshot: entry.snapshot(None),
+            snapshot: snapshot(&entry.status, None),
             updates: entry.events.as_ref().map(broadcast::Sender::subscribe),
         })
     }
@@ -272,7 +237,7 @@ impl JobWorkSource for MemoryJobQueue {
     ) -> Result<(), QueueError> {
         let mut inner = self.lock();
         let entry = inner.jobs.get_mut(job_id).ok_or(QueueError::NotFound)?;
-        entry.require_running()?;
+        require_running(&entry.status)?;
         if progress.is_finite() {
             entry.status.stage = Some(stage);
             entry.status.stage_progress = Some(progress.clamp(0.0, 1.0));
@@ -294,16 +259,11 @@ impl JobWorkSource for MemoryJobQueue {
                 return Err(QueueError::NotFound);
             }
         }
-        result.validate().map_err(QueueError::InvalidRequest)?;
-        if &result.job_id != job_id {
-            return Err(QueueError::InvalidRequest(ContractError::InvalidValue(
-                "result.job_id".into(),
-            )));
-        }
+        validate_result(job_id, &result)?;
         let glb = Arc::<[u8]>::from(glb);
         let mut inner = self.lock();
         let entry = inner.jobs.get_mut(job_id).ok_or(QueueError::NotFound)?;
-        entry.require_running()?;
+        require_running(&entry.status)?;
         entry.status.result = Some(result);
         entry.status.error = None;
         entry.status.stage_progress = Some(1.0);
@@ -316,7 +276,7 @@ impl JobWorkSource for MemoryJobQueue {
     fn fail(&self, job_id: &JobId, error: ErrorInfo) -> Result<(), QueueError> {
         let mut inner = self.lock();
         let entry = inner.jobs.get_mut(job_id).ok_or(QueueError::NotFound)?;
-        entry.require_running()?;
+        require_running(&entry.status)?;
         entry.status.error = Some(error);
         entry.status.result = None;
         entry.finish(JobState::Failed, "İş başarısız oldu.");
@@ -327,7 +287,7 @@ impl JobWorkSource for MemoryJobQueue {
     fn mark_cancelled(&self, job_id: &JobId) -> Result<(), QueueError> {
         let mut inner = self.lock();
         let entry = inner.jobs.get_mut(job_id).ok_or(QueueError::NotFound)?;
-        entry.require_running()?;
+        require_running(&entry.status)?;
         entry.status.error = None;
         entry.status.result = None;
         entry.finish(JobState::Cancelled, "İş iptal edildi.");

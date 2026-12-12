@@ -412,7 +412,11 @@ async fn preflight_exposes_only_the_declared_methods_and_headers() {
     );
     assert_eq!(
         header_tokens(response.headers(), "access-control-allow-headers"),
-        BTreeSet::from(["content-type".into(), "last-event-id".into()])
+        BTreeSet::from([
+            "authorization".into(),
+            "content-type".into(),
+            "last-event-id".into()
+        ])
     );
     assert_eq!(response.headers()["access-control-max-age"], "600");
 }

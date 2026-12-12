@@ -7,7 +7,7 @@ Hedef 10–15 yetişkin gönüllüden ilk rızalı veriyi almak ve uygun kayıtl
 | [Aydınlatma metni](aydinlatma-metni.md) ve [açık rıza formu](acik-riza-formu.md) | Ayrı taslaklar. Veri sorumlusu ve hukuk incelemesi bekliyor. |
 | [Çevrimdışı örnek envanteri](../../ml/volunteers/README.md) | Sentetik provada sınanabilir. |
 | [Tarama cihazı veya hizmeti](tarama-hizmeti.md) | Pilot için yerinde hizmet önerisi ve cihaz kabul protokolü hazır. Tedarik ve fiziksel prova bekliyor. |
-| İlk 10–15 gönüllü ve rızalı ilk veri | Saha uygulaması bekliyor. |
+| İlk 10–15 gönüllü ve rızalı ilk veri | 5 gönüllüden imzalı rızayla 34 telefon fotoğrafı alındı (10 Ara 2026); kalite ve açı ön incelemesi yapıldı. 10–15 hedefinin altında; kalan 5–10 kişi, video ve referans tarama sonraki çekim turunda eklenecek. |
 
 ## Saha açılışı
 

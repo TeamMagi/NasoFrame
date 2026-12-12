@@ -231,6 +231,7 @@ pub(crate) fn cors_layer(policy: &SecurityPolicy) -> CorsLayer {
             Method::OPTIONS,
         ]))
         .allow_headers(AllowHeaders::list([
+            header::AUTHORIZATION,
             header::CONTENT_TYPE,
             header::HeaderName::from_static("last-event-id"),
         ]))
@@ -238,7 +239,8 @@ pub(crate) fn cors_layer(policy: &SecurityPolicy) -> CorsLayer {
         .max_age(MaxAge::exact(Duration::from_secs(600)))
 }
 
-fn log_path(request: &Request) -> String {
+/// Günlük için sorgu dizgisini dışlayan, uzunluğu sınırlı yol döndürür.
+pub(crate) fn log_path(request: &Request) -> String {
     request.uri().path().chars().take(96).collect()
 }
 

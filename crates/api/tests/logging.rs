@@ -10,7 +10,7 @@ use axum::{
     body::Body,
     http::{Method, Request, StatusCode},
 };
-use naso_api::{AppState, router};
+use naso_api::{AppState, SessionToken, router};
 use naso_contracts::{JOB_SCHEMA_VERSION, JobRequest, MediaInput, MediaKind, QualityMode};
 use naso_queue::MemoryJobQueue;
 use tokio::time::timeout;
@@ -94,19 +94,39 @@ async fn access_and_rejection_logs_never_include_request_secrets() {
         assert_eq!(response.status(), status);
     }
 
+    let correct = "sentetik-dogru-belirtec-0123456789abcdef";
+    let incorrect = "sentetik-yanlis-belirtec-0123456789abcdef";
+    let protected = router(
+        AppState::new(Arc::new(MemoryJobQueue::new()))
+            .with_token(SessionToken::new(correct).unwrap()),
+    );
+    let request = Request::builder()
+        .uri("/v1/health")
+        .header("host", "127.0.0.1:48080")
+        .header("authorization", format!("Bearer {incorrect}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = timeout(WAIT, protected.oneshot(request))
+        .await
+        .expect("Kimlik denetimi zamanında yanıtlamalı.")
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
     let logs = String::from_utf8(writer.0.lock().unwrap().clone()).unwrap();
     for expected in [
         "/v1/jobs",
         "/v1/health",
         "202",
         "403",
+        "401",
+        "kimlik",
         "istek tamamlandı",
         "istek reddedildi",
     ] {
         assert!(logs.contains(expected), "Günlük alanı eksik: {expected}");
     }
-    assert_eq!(logs.matches("istek tamamlandı").count(), 3);
-    assert_eq!(logs.matches("istek reddedildi").count(), 1);
+    assert_eq!(logs.matches("istek tamamlandı").count(), 4);
+    assert_eq!(logs.matches("istek reddedildi").count(), 2);
     for secret in [
         "gizli-anahtar",
         "gizli-dosya-adi",
@@ -116,6 +136,8 @@ async fn access_and_rejection_logs_never_include_request_secrets() {
         "cookie",
         "token",
         "evil.example",
+        correct,
+        incorrect,
     ] {
         assert!(
             !logs.contains(secret),

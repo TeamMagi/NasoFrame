@@ -1,0 +1,234 @@
+﻿"""CPU integration tests for M6 checkpoint export."""
+
+import hashlib
+import json
+import math
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import onnxruntime as ort
+import torch
+
+from ml.export.m6 import export_m6, main
+from ml.train.m6_core import POSE_CLASSES, QUALITY_CLASSES, M6Net
+
+
+def _assert_m6_contract_manifest(
+    testcase: unittest.TestCase,
+    package: Path,
+    *,
+    version: str,
+    size: int = 128,
+    attribution: str | None = None,
+) -> dict:
+    manifest_bytes = (package / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
+    testcase.assertEqual(
+        set(manifest),
+        {
+            "schema_version",
+            "name",
+            "version",
+            "file",
+            "inputs",
+            "outputs",
+            "preprocess",
+            "license",
+            "encrypted",
+        },
+    )
+    testcase.assertEqual(manifest["schema_version"], 1)
+    testcase.assertEqual(manifest["name"], "m6")
+    testcase.assertEqual(manifest["version"], version)
+    onnx_bytes = (package / "m6.onnx").read_bytes()
+    testcase.assertEqual(
+        manifest["file"],
+        {
+            "path": "m6.onnx",
+            "sha256": hashlib.sha256(onnx_bytes).hexdigest(),
+            "size_bytes": len(onnx_bytes),
+        },
+    )
+    testcase.assertEqual(
+        manifest["inputs"],
+        [{"name": "rgb", "dtype": "f32", "shape": [None, 3, size, size]}],
+    )
+    testcase.assertEqual(
+        manifest["outputs"],
+        [
+            {"name": "pose_probs", "dtype": "f32", "shape": [None, 6]},
+            {"name": "quality_probs", "dtype": "f32", "shape": [None, 4]},
+        ],
+    )
+    for tensor in (*manifest["inputs"], *manifest["outputs"]):
+        testcase.assertEqual(tensor["dtype"], "f32")
+        testcase.assertIsNone(tensor["shape"][0])
+    preprocess = manifest["preprocess"]
+    testcase.assertEqual(preprocess["width"], size)
+    testcase.assertEqual(preprocess["height"], size)
+    testcase.assertEqual(preprocess["color"], "rgb")
+    testcase.assertEqual(preprocess["layout"], "nchw")
+    testcase.assertTrue(math.isclose(preprocess["pixel_scale"], 1.0 / 255.0, rel_tol=0.0, abs_tol=1e-12))
+    testcase.assertEqual(preprocess["mean"], [0.0, 0.0, 0.0])
+    testcase.assertEqual(preprocess["std"], [1.0, 1.0, 1.0])
+    testcase.assertEqual(
+        manifest["license"],
+        {
+            "code": "NasoFrame-Proprietary",
+            "weights": "NasoFrame-Proprietary",
+            "training_data": "sentetik",
+            "attribution": attribution,
+        },
+    )
+    testcase.assertIs(manifest["encrypted"], False)
+    package_manifest = json.loads((package / "package.json").read_text(encoding="utf-8"))
+    entries = {entry["path"]: entry for entry in package_manifest["files"]}
+    testcase.assertIn("manifest.json", entries)
+    testcase.assertEqual(
+        entries["manifest.json"]["sha256"],
+        hashlib.sha256(manifest_bytes).hexdigest(),
+    )
+    testcase.assertEqual(entries["manifest.json"]["bytes"], len(manifest_bytes))
+    return manifest
+
+
+class M6ExportTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.checkpoint = self.root / "checkpoint.pt"
+        self.data = {
+            "schema_version": 1, "arch": M6Net.arch, "config": {"size": 128},
+            "state_dict": M6Net().state_dict(), "dataset_version": "synthetic-test",
+            "seed": 42, "epoch": 1,
+            "metrics": {"pose_accuracy": 0.5, "pose_confusion_matrix": [[0] * 6 for _ in range(6)],
+                        "quality_confusion_matrix": [[0] * 4 for _ in range(4)]},
+            "pose_classes": list(POSE_CLASSES), "quality_classes": list(QUALITY_CLASSES),
+            "class_counts": {"pose": [1] * 6, "quality": [1] * 4},
+        }
+        torch.save(self.data, self.checkpoint)
+
+    def test_export_package_and_probabilities(self):
+        package = export_m6(self.checkpoint, self.root, "1.0.0-synth", parity_samples=3)
+        self.assertEqual(package, self.root / "m6" / "1.0.0-synth")
+        self.assertEqual({p.name for p in package.iterdir()}, {
+            "m6.onnx", "manifest.json", "io_schema.json", "preprocess.json", "metrics.json", "MODEL_CARD.md", "package.json",
+        })
+        _assert_m6_contract_manifest(self, package, version="1.0.0-synth", size=128, attribution=None)
+        metrics = json.loads((package / "metrics.json").read_text(encoding="utf-8"))
+        self.assertLess(max(metrics["max_abs_error"].values()), 1e-5)
+        self.assertEqual(metrics["class_counts"], self.data["class_counts"])
+        self.assertEqual(metrics["pose_confusion_matrix"], self.data["metrics"]["pose_confusion_matrix"])
+        self.assertIn("CPUExecutionProvider", metrics["latency_ms"])
+        schema = json.loads((package / "io_schema.json").read_text(encoding="utf-8"))
+        self.assertEqual(schema["outputs"]["pose_probs"]["classes"], list(POSE_CLASSES))
+        self.assertEqual(schema["outputs"]["quality_probs"]["classes"], list(QUALITY_CLASSES))
+        self.assertEqual(
+            schema["capture_contract_mapping"],
+            {
+                "pose": {
+                    "basal": "basal",
+                    "frontal": "front",
+                    "left_3_4": "left_oblique",
+                    "right_3_4": "right_oblique",
+                    "left_profile": "left_profile",
+                    "right_profile": "right_profile",
+                },
+                "quality": {
+                    "acceptable": None,
+                    "blurry": "blurry",
+                    "overexposed": "too_bright",
+                    "underexposed": "too_dark",
+                },
+            },
+        )
+        card = (package / "MODEL_CARD.md").read_text(encoding="utf-8")
+        self.assertIn("- Şablon geometrisi: sentetik (şablon köşe sayısı kaydedilmedi).", card)
+        self.assertNotIn("FLAME 2023 Open", card)
+        self.assertIn("0.50", card)
+        self.assertNotIn("0,26", card)
+        session = ort.InferenceSession(str(package / "m6.onnx"), providers=["CPUExecutionProvider"])
+        outputs = session.run(None, {"rgb": np.random.default_rng(1).random((2, 3, 128, 128), dtype=np.float32)})
+        self.assertEqual([output.shape for output in outputs], [(2, 6), (2, 4)])
+        for output in outputs:
+            np.testing.assert_allclose(output.sum(axis=1), 1, atol=1e-6)
+
+    def test_dynamic_pose_accuracy_and_missing_metric_in_model_card(self):
+        self.data["metrics"]["pose_accuracy"] = 0.84
+        torch.save(self.data, self.checkpoint)
+        package = export_m6(self.checkpoint, self.root, "1.0.0-acc", parity_samples=1)
+        card = (package / "MODEL_CARD.md").read_text(encoding="utf-8")
+        self.assertIn("0.84", card)
+        self.assertNotIn("0,26", card)
+
+        del self.data["metrics"]["pose_accuracy"]
+        torch.save(self.data, self.checkpoint)
+        missing_pkg = export_m6(self.checkpoint, self.root, "1.0.0-missing", parity_samples=1)
+        missing_card = (missing_pkg / "MODEL_CARD.md").read_text(encoding="utf-8")
+        self.assertIn("raporlanmadı", missing_card)
+        self.assertNotIn("0,26", missing_card)
+
+    def test_template_source_from_snapshot_checkpoint_and_cli(self):
+        flame_snapshot = self.root / "snap-flame"
+        flame_snapshot.mkdir()
+        (flame_snapshot / "manifest.json").write_text(
+            json.dumps({"model": {"vertex_count": 5023}}),
+            encoding="utf-8",
+        )
+        main([
+            "--checkpoint", str(self.checkpoint),
+            "--out", str(self.root),
+            "--version", "1.0.0-flame",
+            "--snapshot", str(flame_snapshot),
+        ])
+        flame_pkg = self.root / "m6" / "1.0.0-flame"
+        flame_card = (flame_pkg / "MODEL_CARD.md").read_text(encoding="utf-8")
+        self.assertIn("- Şablon geometrisi: FLAME 2023 Open (5023 köşe, CC-BY-4.0).", flame_card)
+        _assert_m6_contract_manifest(
+            self,
+            flame_pkg,
+            version="1.0.0-flame",
+            size=128,
+            attribution="FLAME 2023 Open (CC-BY-4.0) şablon geometrisi üzerinde sentetik eğitim",
+        )
+
+        tiny_snapshot = self.root / "snap-tiny"
+        tiny_snapshot.mkdir()
+        (tiny_snapshot / "manifest.json").write_text(
+            json.dumps({"model": {"vertex_count": 222}}),
+            encoding="utf-8",
+        )
+        tiny_pkg = export_m6(self.checkpoint, self.root, "1.0.0-tiny", snapshot=tiny_snapshot, parity_samples=1)
+        tiny_card = (tiny_pkg / "MODEL_CARD.md").read_text(encoding="utf-8")
+        self.assertIn("- Şablon geometrisi: sentetik fikstür (222 köşe; FLAME 2023 Open değil).", tiny_card)
+        self.assertNotIn("CC-BY-4.0", tiny_card)
+        _assert_m6_contract_manifest(self, tiny_pkg, version="1.0.0-tiny", size=128, attribution=None)
+
+        self.data["model"] = {"vertex_count": 222}
+        torch.save(self.data, self.checkpoint)
+        ckpt_pkg = export_m6(self.checkpoint, self.root, "1.0.0-ckpt", parity_samples=1)
+        ckpt_card = (ckpt_pkg / "MODEL_CARD.md").read_text(encoding="utf-8")
+        self.assertIn("- Şablon geometrisi: sentetik fikstür (222 köşe; FLAME 2023 Open değil).", ckpt_card)
+        _assert_m6_contract_manifest(self, ckpt_pkg, version="1.0.0-ckpt", size=128, attribution=None)
+
+    def test_rejects_old_architecture(self):
+        self.data["arch"] = "m6_net_v1"
+        torch.save(self.data, self.checkpoint)
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            export_m6(self.checkpoint, self.root, "old")
+
+    def test_rejects_class_mismatch(self):
+        for key in ("pose_classes", "quality_classes"):
+            with self.subTest(key=key):
+                bad = dict(self.data)
+                bad[key] = list(reversed(bad[key]))
+                torch.save(bad, self.checkpoint)
+                with self.assertRaisesRegex(ValueError, "class lists"):
+                    export_m6(self.checkpoint, self.root, "bad")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,31 +13,36 @@ use tokio::{
 
 pub const WAIT: Duration = Duration::from_secs(5);
 pub const TABLE: &[(&str, &str, &str, &[u16])] = &[
-    ("/v1/health", "get", "getHealth", &[200, 403]),
+    ("/v1/health", "get", "getHealth", &[200, 401, 403]),
     (
         "/v1/jobs",
         "post",
         "createJob",
-        &[202, 400, 403, 413, 415, 503],
+        &[202, 400, 401, 403, 413, 415, 503],
     ),
-    ("/v1/jobs/{job_id}", "get", "getJob", &[200, 403, 404]),
+    (
+        "/v1/jobs/{job_id}",
+        "get",
+        "getJob",
+        &[200, 401, 403, 404, 503],
+    ),
     (
         "/v1/jobs/{job_id}/events",
         "get",
         "streamJobEvents",
-        &[200, 204, 403, 404],
+        &[200, 204, 401, 403, 404, 503],
     ),
     (
         "/v1/jobs/{job_id}/glb",
         "get",
         "getJobGlb",
-        &[200, 403, 404, 409],
+        &[200, 401, 403, 404, 409, 503],
     ),
     (
         "/v1/jobs/{job_id}/cancel",
         "post",
         "cancelJob",
-        &[200, 403, 404, 409],
+        &[200, 401, 403, 404, 409, 503],
     ),
 ];
 

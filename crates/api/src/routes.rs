@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{DefaultBodyLimit, Path, State, rejection::PathRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{from_fn, from_fn_with_state, map_response},
@@ -9,10 +10,11 @@ use axum::{
     routing::{get, post},
 };
 use naso_contracts::{ErrorCode, JOB_SCHEMA_VERSION, JobId, JobRequest, JobStatusResponse};
-use naso_queue::JobQueue;
+use naso_queue::{JobQueue, QueueError};
 use serde::Serialize;
 
 use crate::{
+    auth::{SessionToken, require_token},
     error::{ApiError, ApiJson},
     security::{SecurityPolicy, access_log, cors_layer, guard},
     sse,
@@ -28,15 +30,24 @@ pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 pub struct AppState {
     queue: Arc<dyn JobQueue>,
     security: Arc<SecurityPolicy>,
+    token: Option<SessionToken>,
 }
 
 impl AppState {
-    /// İş kuyruğunu varsayılan yerel güvenlik ilkesiyle saran durum kurar.
+    /// İş kuyruğunu varsayılan yerel güvenlik ilkesiyle, kimlik doğrulaması kapalı sarar.
     pub fn new(queue: Arc<dyn JobQueue>) -> Self {
         Self {
             queue,
             security: Arc::new(SecurityPolicy::local_default()),
+            token: None,
         }
+    }
+
+    /// Oturum belirteciyle kimlik doğrulamasını açar.
+    /// Ürün kabuğu (SAM-9) açılışta rastgele belirteç üretip vermek zorundadır.
+    pub fn with_token(mut self, token: SessionToken) -> Self {
+        self.token = Some(token);
+        self
     }
 
     /// İzin listesi özelleştirilmiş durum döndürür.
@@ -51,7 +62,7 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     let policy = Arc::clone(&state.security);
     let cors = cors_layer(&policy);
-    Router::new()
+    let app = Router::new()
         .route("/v1/health", get(health))
         .route("/v1/jobs", post(create_job))
         .route("/v1/jobs/{job_id}", get(job_status))
@@ -60,9 +71,14 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/jobs/{job_id}/cancel", post(cancel_job))
         .fallback(unknown_route)
         .method_not_allowed_fallback(unsupported_method)
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(cors)
-        // SAM-15: kimlik doğrulama guard ile CORS arasına eklenecek.
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
+    // Kimlik denetimi CORS içindedir; ön kontroller belirteç gerektirmez.
+    let app = if let Some(token) = state.token.clone() {
+        app.layer(from_fn_with_state(token, require_token))
+    } else {
+        app
+    };
+    app.layer(cors)
         .layer(from_fn_with_state(policy, guard))
         .layer(from_fn(access_log))
         .layer(map_response(common_headers))
@@ -88,7 +104,7 @@ async fn create_job(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<JobRequest>,
 ) -> Result<Response, ApiError> {
-    let status = state.queue.submit(request)?;
+    let status = queue_call(state.queue, move |queue| queue.submit(request)).await?;
     let location =
         HeaderValue::from_str(&format!("/v1/jobs/{}", status.job_id.0)).map_err(|_| {
             ApiError::new(
@@ -111,7 +127,9 @@ async fn job_status(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<JobStatusResponse>, ApiError> {
     let Path(job_id) = path?;
-    Ok(Json(state.queue.status(&JobId(job_id))?))
+    Ok(Json(
+        queue_call(state.queue, move |queue| queue.status(&JobId(job_id))).await?,
+    ))
 }
 
 async fn cancel_job(
@@ -119,7 +137,12 @@ async fn cancel_job(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<JobStatusResponse>, ApiError> {
     let Path(job_id) = path?;
-    Ok(Json(state.queue.request_cancel(&JobId(job_id))?))
+    Ok(Json(
+        queue_call(state.queue, move |queue| {
+            queue.request_cancel(&JobId(job_id))
+        })
+        .await?,
+    ))
 }
 
 async fn job_glb(
@@ -127,10 +150,10 @@ async fn job_glb(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let Path(job_id) = path?;
-    let bytes = state.queue.result_glb(&JobId(job_id))?;
+    let bytes = queue_call(state.queue, move |queue| queue.result_glb(&JobId(job_id))).await?;
     Ok((
         [(header::CONTENT_TYPE, "model/gltf-binary")],
-        bytes.to_vec(),
+        Bytes::from_owner(bytes),
     )
         .into_response())
 }
@@ -142,11 +165,22 @@ async fn job_events(
 ) -> Result<Response, ApiError> {
     let Path(job_id) = path?;
     let job_id = JobId(job_id);
-    let subscription = state.queue.subscribe(&job_id)?;
+    let id = job_id.clone();
+    let subscription =
+        queue_call(Arc::clone(&state.queue), move |queue| queue.subscribe(&id)).await?;
     if headers.contains_key("last-event-id") && sse::terminal(subscription.snapshot.state) {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     Ok(sse::response(state.queue, job_id, subscription))
+}
+
+pub(crate) async fn queue_call<T: Send + 'static>(
+    queue: Arc<dyn JobQueue>,
+    call: impl FnOnce(&dyn JobQueue) -> Result<T, QueueError> + Send + 'static,
+) -> Result<T, ApiError> {
+    Ok(tokio::task::spawn_blocking(move || call(queue.as_ref()))
+        .await
+        .map_err(|_| QueueError::Storage)??)
 }
 
 async fn unknown_route() -> ApiError {

@@ -22,4 +22,14 @@ pub enum QueueError {
     /// Bekleyen iş sınırı doldu.
     #[error("Kuyruk dolu.")]
     Full,
+    /// Kalıcı iş deposu işlemi tamamlanamadı.
+    #[error("İş deposuna erişilemedi.")]
+    Storage,
+}
+
+impl From<naso_store::StoreError> for QueueError {
+    fn from(error: naso_store::StoreError) -> Self {
+        tracing::error!(%error, "İş deposu işlemi başarısız oldu.");
+        Self::Storage
+    }
 }
