@@ -7,6 +7,7 @@ mod files;
 mod jobs;
 mod keys;
 mod link;
+mod users;
 
 pub use backup::{
     BackupReport, RecoveryKey, RestoreReport, destroy, destroy_with, restore, restore_with,
@@ -17,6 +18,7 @@ pub use jobs::{JobStore, StoredJobStatus};
 pub use link::{
     DevicePlatform, DeviceState, LinkDevice, LinkServerIdentity, LinkStore, LinkUpload, UploadState,
 };
+pub use users::{UserRecord, UserStore, normalize_username};
 
 // SQLite ayarları tüm depoların dayanıklı yazım ve silme politikasını korur.
 fn configure(conn: &rusqlite::Connection) -> Result<(), StoreError> {

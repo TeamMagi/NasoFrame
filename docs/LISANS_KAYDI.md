@@ -79,6 +79,17 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | target-lexicon (yalnız Linux derlemesinde system-deps üzerinden; ürüne girmez) | 0.13.5 | https://github.com/bytecodealliance/target-lexicon | Apache-2.0 WITH LLVM-exception (`deny.toml` istisnası) | — | — | Evet | Hayır | Claude (orkestratör) | 2026-12-12 |
 | @tauri-apps/cli (npm, `desktop`; yalnız paketleme aracı) | 2.13.0 | https://www.npmjs.com/package/@tauri-apps/cli | MIT OR Apache-2.0 | — | — | Evet | Hayır (ürüne girmez) | Claude (orkestratör) | 2026-12-12 |
 | Microsoft Edge WebView2 Runtime (Windows sistem bileşeni; dağıtılmaz, eksikse kurulum Microsoft'un indiricisini çalıştırır) | sistemdeki sürüm | https://developer.microsoft.com/microsoft-edge/webview2/ | Microsoft lisans koşulları (sistem bileşeni) | — | — | Evet | — | Claude (orkestratör) | 2026-12-12 |
+| argon2 + password-hash, blake2, base64ct (Rust crate, `auth`, parola özeti) | 0.5.3 / 0.5.0 / 0.10.6 / 1.8.3 | https://crates.io/crates/argon2 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| hmac + sha1 (Rust crate, `auth`, TOTP) | 0.12.1 / 0.10.7 | https://crates.io/crates/hmac ; https://crates.io/crates/sha1 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| data-encoding (Rust crate, `auth` ve `link`, base32/base64/onaltılık) | 2.11.1 | https://crates.io/crates/data-encoding | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| rustls + rustls-pki-types, rustls-webpki (Rust crate, `link`, TLS 1.3; kripto sağlayıcısı ring) | 0.23.49 / 1.16.0 / 0.103.17 | https://crates.io/crates/rustls | Apache-2.0 OR ISC OR MIT (rustls-webpki: ISC) | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| ring (rustls ve rcgen'in kripto sağlayıcısı) | 0.17.14 | https://crates.io/crates/ring | Apache-2.0 AND ISC | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| tokio-rustls (Rust crate, `link`) | 0.26.6 | https://crates.io/crates/tokio-rustls | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| rcgen + time (Rust crate, `link`, öz imzalı sertifika) | 0.14.12 / 0.3.55 | https://crates.io/crates/rcgen | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| hyper + hyper-util (Rust crate, `link`, bağlantı döngüsü) | 1.13.1 / 0.1.22 | https://crates.io/crates/hyper | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| mdns-sd + flume, socket-pktinfo (Rust crate, `link`, mDNS keşfi) | 0.22.1 / 0.12.0 / 0.4.3 | https://crates.io/crates/mdns-sd | Apache-2.0 OR MIT (socket-pktinfo: MIT) | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| if-addrs (Rust crate, `link`, yerel ağ adresleri) | 0.15.0 | https://crates.io/crates/if-addrs | MIT OR BSD-3-Clause | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
+| qrcode (Rust crate, `link`, QR SVG; yalnız `svg`) | 0.14.1 | https://crates.io/crates/qrcode | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-13 |
 
 SAM-4'te eklenen Rust bağımlılıklarının MIT lisans metinleri kayda eklendi. [Lisans metinleri](lisanslar/sam4-2026-12-12.txt)
 

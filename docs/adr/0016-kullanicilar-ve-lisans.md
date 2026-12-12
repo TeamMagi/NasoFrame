@@ -34,8 +34,13 @@ korunuyor (ADR 0006).
   (`Authorization` kabuk belirteci olarak kalır). Bellekte tutulur; 15 dakika
   boşta, en çok 12 saat. Parola değişimi ve devre dışı bırakma oturumları
   düşürür. Son admin devre dışı bırakılamaz ya da rolü düşürülemez.
-- Yeni hata kodları: `unauthorized` (401, oturum yok ya da bitmiş) ve
-  `forbidden` (403, rol ya da lisans).
+- Admin başka kullanıcının parolasını sıfırlayabilir; hedefin oturumları düşer,
+  kilidi kalkar, 2FA'sı değişmez.
+- Kullanıcı adında İ, I, ı, i aynı harf sayılır ("İbrahim" = "ibrahim").
+- Parola doğru ama 2FA kodu gönderilmemişse giriş "kod gerekli" yanıtı verir ve
+  hatalı deneme sayılmaz; yanlış kod hatalı denemedir.
+- Yeni hata kodları: `unauthorized` (401, oturum yok ya da bitmiş),
+  `forbidden` (403, rol ya da lisans) ve `second_factor_required` (401).
 
 ### Lisans (`naso-license`, sunucu `naso-license-server`)
 
@@ -66,6 +71,16 @@ korunuyor (ADR 0006).
 - Lisans sunucusunun barındırılması ve anahtar yönetimi ayrıca kararlaştırılır.
 - Aynı bilgisayar hesabında çalışan kötü niyetli süreç sınırı aşılamaz
   (ADR 0006); kullanıcı oturumu fiziksel erişimdeki başka kişiye karşıdır.
+- İptal edilen lisans ya da bırakılan kurulum (`release`), elindeki belirtecin
+  çevrimdışı süresi dolana kadar (en çok 30 gün) çalışabilir.
+
+## Açık kararlar (Samet)
+
+- `users.sqlite3` silinirse uygulama sessizce kurulum moduna döner ve API
+  oturumsuz açılır. Kapalı kalması (kilitlenme riski) ya da uyarıyla açılması
+  seçilmeli.
+- Tek admin parolasını ya da 2FA aygıtını ve kurtarma kodlarını kaybederse
+  kurtarma yolu yoktur.
 
 ## Değerlendirilen alternatifler
 
