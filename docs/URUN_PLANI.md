@@ -352,7 +352,7 @@ Kendi modellerimiz hazır olana kadar ürün, ticari kullanıma açık bileşenl
 - **Müşteri verisi bize gelmez** (yerel model) ve eğitimde kullanılmaz; ileride ancak ayrı ve açık bir rıza/sözleşmeyle. Destek sırasında da hasta verisi istenmez.
 - **Kod asistanları ve dış servisler:** gerçek yüz verisi hiçbir dış LLM'e, kodlama asistanına veya SaaS deney takip aracına gönderilmez.
 
-[GOR-2 gönüllü pilotu](gonullu/README.md) aydınlatma ve rıza taslaklarını, envanteri ve tarama hizmeti kabul akışını içerir.
+[GOR-2 gönüllü pilotu](gonullu/README.md) aydınlatma ve rıza metinlerini, envanteri ve tarama hizmeti kabul akışını içerir. İlk turda 5 gönüllüden imzalı rızayla telefon fotoğrafları alındı.
 
 ---
 
@@ -522,13 +522,13 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 | Durum | Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
 |---|---|---|---|---|---|
 | ✅ | GOR-1 | Metrik kütüphanesi: chamfer, burun ölçüleri, silüet, landmark px (sentetik mesh'lerle test) | `ml/eval` | 2–4 | ORT-4 |
-| ⬜ | GOR-2 | Gönüllü veri programı: rıza formu, envanter, tarama cihazı/hizmeti, ilk 10–15 kişi | Rızalı ilk veri | 2–8 | — |
-| ⬜ | GOR-3 | ML altyapısı: kendi sunucumuzda MLflow, veri sürümleme, bulut GPU erişimi | Çalışan altyapı | 3–4 | — |
-| ⬜ | GOR-4 | Python FLAME 2023 Open yükleyici + sentetik hat v1 (şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası, render, otomatik etiketler) | İlk sentetik veri seti | 4–8 | **SER-2** |
-| ⬜ | GOR-5 | Sentetik hat v2: saç/gözlük/aksesuar, ışık çeşitliliği, artırma; 100–300 bin görüntü | Sürümlü veri seti | 9–12 | GOR-4 |
-| ⬜ | GOR-6 | M1 v1 (yoğun öncül), sentetik veriyle: eğitim + ONNX export + parite testi + model kartı | Model paketi | 9–14 | GOR-4, GOR-3, **SAM-7** (yalnız Rust entegrasyon testi) |
-| ⬜ | GOR-7 | M6: açı/kalite doğrulayıcı (küçük model) | Model paketi | 10–12 | GOR-5 |
-| ⬜ | GOR-8 | Referans set değerlendirme hattı: pipeline CLI çıktısından rapor, gece koşusu | Otomatik rapor | 12–14 | GOR-1, GOR-2, **E2** |
+| ⬜ | GOR-2 | Gönüllü veri programı: rıza formu, envanter, tarama cihazı/hizmeti, ilk 10–15 kişi | Rızalı ilk veri (5 kişi; 10–15 hedefinin altında, video/tarama sonraki tura) | 2–8 | — |
+| ✅ | GOR-3 | ML altyapısı: kendi sunucumuzda MLflow, veri sürümleme, bulut GPU erişimi | Çalışan altyapı | 3–4 | — |
+| ✅ | GOR-4 | Python FLAME 2023 Open yükleyici + sentetik hat v1 (şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası, render, otomatik etiketler) | İlk sentetik veri seti | 4–8 | **SER-2** |
+| ⬜ | GOR-5 | Sentetik hat v2: saç/gözlük/aksesuar, ışık çeşitliliği, artırma; 100–300 bin görüntü | Sürümlü veri seti (4.000 kare üretildi; 100–300 bin hedefi için ölçeklendirme sürüyor) | 9–12 | GOR-4 |
+| ✅ | GOR-6 | M1 v1 (yoğun öncül), sentetik veriyle: eğitim + ONNX export + parite testi + model kartı | Model paketi (0.1.0-flame; normal 14,11°, UV 18,99 px; Rust entegrasyonu SAM-7'de) | 9–14 | GOR-4, GOR-3, **SAM-7** (yalnız Rust entegrasyon testi) |
+| ✅ | GOR-7 | M6: açı/kalite doğrulayıcı (küçük model) | Model paketi (0.2.0-flame; poz 0,605, kalite 0,515) | 10–12 | GOR-5 |
+| ✅ | GOR-8 | Referans set değerlendirme hattı: pipeline CLI çıktısından rapor, gece koşusu | Otomatik rapor | 12–14 | GOR-1, GOR-2, **E2** |
 | ⬜ | GOR-9 | M2: yüz ayrıştırma (sentetik + etiketli gerçek veri) | Model paketi | 15–20 | GOR-5 |
 | ⬜ | GOR-10 | M1 v2: kaydedilmiş gerçek taramalarla ince ayar | Gerçek sette iyileşme | 18–22 | GOR-6, **SER-13** |
 | ⬜ | GOR-11 | Gönüllü programını 30–50 kişiye genişletme; grup bazlı yanlılık raporu | Genişletilmiş set + rapor | 17–30 | GOR-2 |

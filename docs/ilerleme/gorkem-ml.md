@@ -1,98 +1,153 @@
 # Görkem — ML, veri ve değerlendirme: ilerleme durumu
 
-Son güncelleme: 2026-12-12. Kaynak görev listesi: [URUN_PLANI.md §11.3](../URUN_PLANI.md).
+Son güncelleme: 2026-12-12 (Faz 2C kapanışı). Kaynak görev listesi: [URUN_PLANI.md §11.3](../URUN_PLANI.md).
 
-## Claude devir notu (limit sıfırlanınca buradan oku)
+## Devir notu (buradan oku)
 
-**Durum:** M6 mimari düzeltmesi tamam; testler geçti, model paketi üretildi, commit `9118f22` `develop` dalına push edildi.
-**Devam edilecek iş:** M6 poz doğruluğunu yükseltmek (aşağıdaki "Açık işler" ve "M6 düzeltmesi" bölümleri).
+**Durum:** Faz 2C tamam. M1 v1 ve M6, gerçek FLAME 2023 Open geometrisiyle üretilen
+4.000 karelik sentetik set üzerinde yeniden eğitildi. İki paket de FP32 + FP16,
+sözleşme `manifest.json`'u (`schema_version: 1`) ve model kartıyla üretildi.
+`pytest ml -q`: **395 geçti, 3 atlandı**; `ruff check ml` temiz.
+
+**Sıradaki iş:** M1 kalitesini fit seviyesine çıkarmak (GOR-10), veri setini
+100–300 bine ölçeklemek (GOR-5) ve M6'yı gerçek çekimde doğrulamak. Ayrıntı
+"Açık işler" bölümünde.
 
 Ham çıktılar bu makinede, Git dışında:
 
 | Ne | Yol |
 |---|---|
-| Başarılı koşu log'u | `data/m6/m6_v2_20261212_140630.stdout.log` ve `.stderr.log` |
-| Başarısız ilk koşu (deterministik CUDA hatası) | `data/m6/m6_v2_20261212_140504.stdout.log` ve `.stderr.log` |
-| Checkpoint | `data/m6/m6_v1.pt` (`arch: m6_net_v2`, `size: 128`, en iyi epoch 15) |
-| Model paketi | `models/m6/0.1.0-a/` (`m6.onnx`, `io_schema.json`, `preprocess.json`, `metrics.json`, `MODEL_CARD.md`) |
-| Sentetik snapshot | `data/synth/6088e6faf7303298ae80d7e3149b39b4237a98211c0e55b9c569d39d28524346` |
+| Ortak sentetik snapshot (4.000 kare; 3.200 eğitim / 800 doğrulama) | `data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab` |
+| M1 v1 checkpoint | `data/m1/m1_v1_flame.pt` (`arch: m1_unet_v1`, `size: 256`, en iyi epoch 20) |
+| M1 v1 paketi | `models/m1/0.1.0-flame/` (8 dosya; `m1.onnx`, `m1_fp16.onnx`, `manifest.json`, `metrics.json`, `MODEL_CARD.md`, …) |
+| M6 checkpoint | `data/m6/m6_v2_flame.pt` (`arch: m6_net_v2`, `size: 128`, en iyi epoch 20) |
+| M6 paketi | `models/m6/0.2.0-flame/` (8 dosya; `m6.onnx`, `m6_fp16.onnx`, `manifest.json`, `metrics.json`, `MODEL_CARD.md`, …) |
+| Eski (sentetik fikstür) koşuları | `data/m1/m1_v1.pt`, `data/m6/m6_v1.pt`, `models/m6/0.1.0-a/` |
 
 Yeniden üretmek için (Windows, depo kökü):
 
 ```bash
 data/gor3/venv/Scripts/python.exe -m pytest ml -q
-data/gor3/venv/Scripts/python.exe -m ml.train.m6 --snapshot data/synth/6088e6faf7303298ae80d7e3149b39b4237a98211c0e55b9c569d39d28524346 --out data/m6/m6_v1.pt --epochs 15 --size 128 --device cuda
-data/gor3/venv/Scripts/python.exe -m ml.export.m6 --checkpoint data/m6/m6_v1.pt --out models --version 0.1.0-b
+data/gor3/venv/Scripts/python.exe -m ml.train.m1_v1 --snapshot data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab --out data/m1/m1_v1_flame.pt --epochs 20 --size 256 --device cuda
+data/gor3/venv/Scripts/python.exe -m ml.export.m1_v1 --checkpoint data/m1/m1_v1_flame.pt --snapshot data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab --out models --version 0.1.0-flame --fp16
+data/gor3/venv/Scripts/python.exe -m ml.train.m6 --snapshot data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab --out data/m6/m6_v2_flame.pt --epochs 20 --size 128 --device cuda
+data/gor3/venv/Scripts/python.exe -m ml.export.m6 --checkpoint data/m6/m6_v2_flame.pt --snapshot data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab --out models --version 0.2.0-flame --fp16
 ```
 
-Son doğrulama: `pytest ml -q` → **366 geçti, 3 atlandı**. Paket sürümü zaten varsa `write_model_package` üzerine yazmaz; yeni sürüm adı verin.
+`write_model_package` aynı sürümün üzerine yazmaz; yeniden dışa aktarmada yeni
+sürüm adı verin.
 
 ## Görev durumu
 
 | Kod | Görev | Durum | Dosya | Not |
 |---|---|---|---|---|
 | GOR-1 | Metrik kütüphanesi | ✅ | `ml/eval` | Chamfer, burun ölçüleri, silüet ve landmark px metrikleri sentetik mesh'lerle test edildi (5bbea1f) |
-| GOR-2 | Gönüllü veri programı | Kısmi | `docs/gonullu`, `ml/volunteers` | Rıza/aydınlatma taslakları, tarama hizmeti akışı ve örnek envanteri hazır (fd4659d); gerçek gönüllü verisi henüz yok |
-| GOR-3 | ML altyapısı | Commit'li | `ml/infra` | Yerel MLflow oturumu, rızalı içerik özetli veri sürümleme ve CUDA deneme koşusu (8e17b33) |
-| GOR-4 | Sentetik hat v1 | Commit'li | `ml/synth` | FLAME 2023 Open yükleyici, şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası ve otomatik etiketler (cf6f8b1, 017e05b) |
-| GOR-5 | Sentetik hat v2 | Commit'li | `ml/synth` | Saç/gözlük/şapka, çoklu ışık/flaş/gölge, artırma, M2 segmentasyonu ve shard'lı üretim (eb0dec0) |
-| GOR-6 | M1 v1 | Commit'li | `ml/train`, `ml/export` | Sentetik snapshot eğitimi, ONNX paketi, parite ve FP16 toleransı (fc958c6, 3efae92) |
-| GOR-7 | M6 açı/kalite doğrulayıcı | Commit'li, kabul bekliyor | `ml/train`, `ml/export` | Model paketi üretildi; poz doğruluğu henüz ürün için yeterli değil (aşağıya bakın) |
-| GOR-8 | Referans set değerlendirme hattı | Commit'li | `ml/eval` | Pipeline CLI çıktısından rapor ve gece koşusu (3de6e54) |
+| GOR-2 | Gönüllü veri programı | Kısmi (5/10–15) | `docs/gonullu`, `ml/volunteers` | Rıza/aydınlatma metinleri, tarama hizmeti akışı ve envanter aracı hazır (fd4659d); imzalı rızalarla 5 gönüllüden 34 telefon fotoğrafı alındı, kalite/açı ön incelemesi yapıldı (10 Ara 2026). Kalan 5–10 kişi, video ve referans tarama paketleri sonraki çekim turunda eklenecek |
+| GOR-3 | ML altyapısı | ✅ | `ml/infra` | Yerel MLflow oturumu, rızalı içerik özetli veri sürümleme ve CUDA deneme koşusu (8e17b33) |
+| GOR-4 | Sentetik hat v1 | ✅ | `ml/synth` | FLAME 2023 Open yükleyici, şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası ve otomatik etiketler (cf6f8b1, 017e05b) |
+| GOR-5 | Sentetik hat v2 | Kısmi | `ml/synth` | Saç/gözlük/şapka, çoklu ışık/flaş/gölge, artırma, M2 segmentasyonu, shard'lı ve devam ettirilebilir üretim (eb0dec0 + Faz 2C düzeltmeleri). Sürümlü set 4.000 kare; 100–300 bin hedefi için ölçeklendirme sürüyor |
+| GOR-6 | M1 v1 | ✅ | `ml/train`, `ml/export` | Gerçek FLAME geometrisiyle eğitilen `0.1.0-flame` paketi; metrikler ve bilinen sınırlar aşağıda. Rust `ort` entegrasyon testi SAM-7'de bekliyor |
+| GOR-7 | M6 açı/kalite doğrulayıcı | ✅ | `ml/train`, `ml/export` | `0.2.0-flame` paketi; poz doğruluğu 0,2563 → 0,6050. Kalite sınıflarında acceptable/blurry ayrımı hâlâ zayıf |
+| GOR-8 | Referans set değerlendirme hattı | ✅ | `ml/eval` | Pipeline CLI çıktısından rapor ve gece koşusu (3de6e54) |
 
-Plan işaretleri, kabul ölçütü tamamlanınca güncellenir; bu dosya yalnız ayrıntıyı tutar.
+Plan işaretleri 2026-12-12'de gerçek sonuçlara göre güncellendi; kısmi işler
+planda ⬜ kalır.
 
-## M6 düzeltmesi ve son eğitim koşusu
+## M1 v1 — gerçek FLAME koşusu
 
-Son koşuda ilk deneme `adaptive_avg_pool2d_backward_cuda` deterministik olmadığı için eğitimi durdurdu. Düzeltme:
-
-- `m6_net_v2`: 5 aşamalı gövde, 128 px'te 4×4 uzamsal çıktı ve 187 px alıcı alanı; poz kafası ızgarayı doğrudan kullanır,
-  kalite kafası GAP kullanır. 128 px yolunda uzamsal havuz çağrılmadığı için deterministik geri yayılım korunur.
-- M6 kırpması maske öncelikli; profilde tek piksele küçülen burun/göz landmark'ları silueti kırpmıyor. M1 kırpması değişmedi.
-- Doğrulama kalite bozulması epoch/okuma sırasından bağımsız sabit tohumlu %50 karışım; doğrulamada aynalama yok,
-  eğitim aynalamasında `left_* ↔ right_*` etiketi takas ediliyor.
-- Eski `m6_net_v1` checkpoint'leri dışa aktarmada reddediliyor.
-
-Koşu: veri sürümü `6088e6fa…24346`, 15 epoch, tohum 0, en iyi epoch 15, 3.200 eğitim / 800 doğrulama karesi.
+Koşu: veri sürümü `37901f80…197ab`, 3.200 eğitim / 800 doğrulama, 20 epoch,
+tohum 0, 256 px, U-Net `base=32`.
 
 | Metrik | Değer |
 |---|---|
-| `pose_accuracy` | 0,2563 |
-| `pose_macro_f1` | 0,2338 |
-| `quality_accuracy` | 0,6788 |
-| `quality_macro_f1` | 0,7418 |
-| ONNX parite (en büyük mutlak hata) | 1,2e-07 |
-| CPU gecikme (medyan) | 1,6 ms |
+| `normal_angle_mean_deg` | 14,11 |
+| `normal_angle_median_deg` | 11,45 |
+| `uv_l2_px` | 18,99 |
+| `uv_mm_est` | 10,39 |
+| `mask_iou` | 0,879 |
+| `loss` | 0,2616 |
+| ONNX FP32 parite (en büyük mutlak hata) | normal 1,00e-5 · uv 7,81e-6 · confidence 5,48e-6 |
+| ONNX FP16 parite (en büyük mutlak hata) | normal 3,82e-2 · uv 1,83e-2 · confidence 1,63e-2 |
+| FP16 toleransı | normal 5e-2 · uv 2e-2 · confidence 5e-2 |
+| CPU gecikme (medyan) | 156 ms (FP32) · 156 ms (FP16) |
 
-Karışıklık matrisleri (satır = gerçek, sütun = tahmin):
+Önceki sentetik fikstür koşusu (veri sürümü `6088e6fa…24346`) 22,95° normal,
+24,16 px UV ve 0,992 IoU veriyordu. Yeni set daha zor olduğu için doğrudan
+karşılaştırma değildir; normal ve UV hatası düzelirken maske IoU'su düştü.
+
+**Bilinen sınır:** 14° normal ve ~19 px UV, ürün fit'i için henüz yeterli değil;
+model yalnız sentetik görüntülerle eğitildi ve gerçek fotoğrafta doğrulanmadı.
+Sonraki adım GOR-10: gerçek taramalarla (NICP) ince ayar. FP16 normal hatası
+5e-2 toleransının içinde; tolerans değeri şu an `metrics.json`'a yazılmıyor,
+sonraki dışa aktarmada `parite` bloğuna `atol` olarak eklenmeli.
+
+## M6 — mimari düzeltme ve gerçek FLAME koşusu
+
+İlk koşu `adaptive_avg_pool2d_backward_cuda` deterministik olmadığı için
+durduruldu. Düzeltmeler:
+
+- `m6_net_v2`: 5 aşamalı gövde, 128 px'te 4×4 uzamsal çıktı ve 187 px alıcı
+  alanı; poz kafası ızgarayı doğrudan kullanır, kalite kafası GAP kullanır.
+  128 px yolunda uzamsal havuz çağrılmadığı için deterministik geri yayılım korunur.
+- M6 kırpması maske öncelikli; profilde tek piksele küçülen burun/göz
+  landmark'ları silueti kırpmıyor. M1 kırpması da Faz 2C'de maske öncelikli oldu.
+- Doğrulama kalite bozulması epoch/okuma sırasından bağımsız sabit tohumlu %50
+  karışım; doğrulamada aynalama yok, eğitim aynalamasında `left_* ↔ right_*`
+  etiketi takas ediliyor.
+- Eski `m6_net_v1` checkpoint'leri dışa aktarmada reddediliyor.
+
+Koşu: veri sürümü `37901f80…197ab`, 20 epoch, tohum 0, en iyi epoch 20,
+3.200 eğitim / 800 doğrulama karesi.
+
+| Metrik | Değer |
+|---|---|
+| `pose_accuracy` | 0,6050 |
+| `pose_macro_f1` | 0,5823 |
+| `quality_accuracy` | 0,5150 |
+| `quality_macro_f1` | 0,6027 |
+| ONNX FP32 parite (en büyük mutlak hata) | 1,34e-7 (poz) · 1,19e-7 (kalite) |
+| ONNX FP16 parite (en büyük mutlak hata) | 3,04e-4 (poz) · 3,23e-4 (kalite) |
+| CPU gecikme (medyan) | 1,71 ms (FP32) · 1,64 ms (FP16) |
+
+Karışıklık matrisleri (satır = gerçek, sütun = tahmin;
+pose sırası: basal, frontal, left_3_4, right_3_4, left_profile, right_profile):
 
 ```text
-pose (basal, frontal, left_3_4, right_3_4, left_profile, right_profile):
-[[24, 16, 8, 16, 7, 39],
- [21, 85, 12, 21, 12, 53],
- [17, 48, 23, 6, 27, 43],
- [19, 59, 1, 34, 7, 55],
- [17, 11, 10, 8, 11, 16],
- [11, 19, 2, 12, 2, 28]]
+pose:
+[[129,  16,  13,   8,  17,  21],
+ [  7,  45,   4,  14,   2,   5],
+ [ 11,  25,  50,   2,  15,   2],
+ [ 11,  17,   3,  48,   1,  26],
+ [ 22,   3,  29,   0,  99,   1],
+ [ 22,   5,   1,  13,   0, 113]]
 
 quality (acceptable, blurry, overexposed, underexposed):
-[[206, 182, 5, 0],
- [66, 77, 2, 0],
- [2, 0, 137, 0],
- [0, 0, 0, 123]]
+[[140, 260, 37, 32],
+ [ 40, 105,  0,  0],
+ [ 11,   8, 76,  0],
+ [  0,   0,  0, 91]]
 ```
 
-İlk koşunun hatası: `adaptive_avg_pool2d_backward_cuda does not have a deterministic implementation` — düzeltme
-`m6_net_v2`'nin 128 px yolunda uzamsal havuzu hiç çağırmamasıdır.
+Eski sentetik fikstür koşusu 0,2563 poz ve 0,6788 kalite doğruluğu veriyordu;
+veri seti değiştiği için bu sayılar doğrudan karşılaştırılamaz. Yeni sette poz
+belirgin biçimde iyileşti; kalite tarafında "acceptable" örneklerin büyük kısmı
+"blurry" olarak tahmin ediliyor (260/469).
 
-Model paketi Git dışında `models/m6/0.1.0-a/` altında (ONNX + şema + model kartı + metrikler).
-
-**Bilinen sınır:** Poz doğruluğu altı sınıf için düşük; karışıklık matrisinde sol/sağ profil ve bazal örnekleri ön/3-4 sınıflarına
-kayıyor. Kalitede 128 px'te bulanıklık ile kabul edilebilir sınıfı ayrımı zayıf. M6 bu haliyle rehberli çekimde karar verici
-olarak kullanılmamalı; eşik/artırma ayarı veya daha uzun eğitimle iyileştirilecek.
+**Bilinen sınır:** M6 bu haliyle rehberli çekimde karar verici olarak
+kullanılmamalı; eşik/etiket dengesi ve gerçek çekim doğrulaması gerekli.
 
 ## Açık işler
 
-- M6 poz doğruluğunu yükselt (profil/bazal örnek ağırlığı, daha güçlü maske dışı bağlam, uzun eğitim) ve gerçek çekimde doğrula.
-- GOR-2/GOR-11: gerçek gönüllü verisini topla; envanteri ve rıza bağlarını doldur.
-- GOR-8: gerçek pipeline (E2) bağlandığında gece koşusunu referans setle çalıştır.
+- **M1:** normal 14,11°, UV 18,99 px (10,39 mm) — fit için zayıf. GOR-10'da
+  gerçek taramalarla ince ayar; ayrıca daha büyük/çeşitli sentetik set ve
+  gerçek fotoğraf değerlendirmesi. FP16 toleransını `metrics.json`'a yaz.
+- **M6:** kalite sınıfı dengesi (acceptable/blurry), bazal ve sağ/sol 3-4
+  karışıklıkları; gerçek çekimde ve eşik kalibrasyonuyla doğrula.
+- **GOR-5:** 100–300 bin karelik üretimi `--resume-dir` ile ölçeklendir; yeni
+  sürümlü setle M1/M6'yı yeniden eğit.
+- **GOR-2/GOR-11:** 5 gönüllüden 10–15'e çık; video ve referans tarama
+  paketlerini, envanter/rıza bağlarını tamamla.
+- **GOR-6:** SAM-7 geldiğinde Rust `ort` ile gerçek model paketi entegrasyon
+  testini çalıştır (Python parite testi hazır).
+- **GOR-8:** gerçek pipeline (E2) bağlandığında gece koşusunu referans setle
+  çalıştır.
