@@ -6,7 +6,10 @@ use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305,
     aead::{Aead, Payload},
 };
-use naso_contracts::{GeometryResult, JobRequest, JobState, JobStatusResponse};
+use naso_contracts::{
+    CAPTURE_SCHEMA_VERSION, CaptureValidation, GeometryResult, IssueCode, JobRequest, JobState,
+    JobStatusResponse, Severity, ValidationIssue,
+};
 use naso_store::{FileStore, JobStore, RecoveryKey, StoreError, destroy_with, restore_with};
 
 const KEY: [u8; 32] = [83; 32];
@@ -58,6 +61,17 @@ fn jobs_glb_and_multichunk_files_round_trip_to_another_directory() {
     record.status.state = JobState::Succeeded;
     record.status.result = Some(geometry);
     record.status.stage_progress = Some(1.0);
+    record.validation = Some(CaptureValidation {
+        schema_version: CAPTURE_SCHEMA_VERSION,
+        photos: vec![],
+        issues: vec![ValidationIssue {
+            code: IssueCode::Blurry,
+            severity: Severity::Warning,
+            message: "Sentetik yedek bulgusu.".into(),
+            view: None,
+            file_id: None,
+        }],
+    });
     let glb = b"glTF-sentetik-yedek";
     jobs.save_status(&record, Some(glb)).unwrap();
     let payloads = [
@@ -100,6 +114,10 @@ fn jobs_glb_and_multichunk_files_round_trip_to_another_directory() {
     assert_eq!(report.missing, backup.missing);
     let restored_files = FileStore::open_with_key(&target, &KEY).unwrap();
     let restored_jobs = JobStore::open_with_key(&target, &KEY).unwrap();
+    assert_eq!(
+        restored_jobs.status(&id).unwrap().unwrap().validation,
+        record.validation
+    );
     assert_eq!(
         restored_jobs.status(&id).unwrap().unwrap().status,
         record.status

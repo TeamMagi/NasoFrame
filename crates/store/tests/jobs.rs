@@ -1,7 +1,10 @@
 //! Şema, anahtar doğrulaması ve disk üzerindeki iş kayıtları.
 
-use naso_contracts::{GeometryResult, JobRequest, JobState, JobStatusResponse};
-use naso_store::{JobStore, StoreError};
+use naso_contracts::{
+    CAPTURE_SCHEMA_VERSION, CaptureValidation, GeometryResult, IssueCode, JobRequest, JobState,
+    JobStatusResponse, Severity, ValidationIssue,
+};
+use naso_store::{JobStore, StoreError, StoredJobStatus};
 use rusqlite::Connection;
 
 const KEY: [u8; 32] = [58; 32];
@@ -35,6 +38,18 @@ fn job_payloads_are_encrypted_and_completion_is_atomic() {
     assert_eq!(store.oldest_queued().unwrap().unwrap().1, request);
     let mut record = store.status(&id).unwrap().unwrap();
     record.status.state = JobState::Running;
+    let validation = CaptureValidation {
+        schema_version: CAPTURE_SCHEMA_VERSION,
+        photos: vec![],
+        issues: vec![ValidationIssue {
+            code: IssueCode::Blurry,
+            severity: Severity::Warning,
+            message: "sentetik-dogrulama-disk-isareti".into(),
+            view: None,
+            file_id: None,
+        }],
+    };
+    record.validation = Some(validation.clone());
     store.save_status(&record, None).unwrap();
 
     let mut result: GeometryResult = serde_json::from_str(include_str!(
@@ -60,6 +75,7 @@ fn job_payloads_are_encrypted_and_completion_is_atomic() {
     for marker in [
         request.media[0].file_id.as_bytes(),
         result.rig_file_id.as_bytes(),
+        validation.issues[0].message.as_bytes(),
         glb,
     ] {
         assert!(
@@ -74,10 +90,25 @@ fn job_payloads_are_encrypted_and_completion_is_atomic() {
     ));
     let store = JobStore::open_with_key(directory.path(), &KEY).unwrap();
     assert_eq!(
+        store.status(&id).unwrap().unwrap().validation,
+        Some(validation)
+    );
+    assert_eq!(
         store.status(&id).unwrap().unwrap().status.result,
         Some(result)
     );
     assert_eq!(store.glb(&id).unwrap().as_deref(), Some(glb.as_slice()));
+}
+
+#[test]
+fn legacy_status_without_validation_remains_readable() {
+    let legacy = serde_json::json!({
+        "status": queued_status(),
+        "cancel_requested": false,
+    });
+    let record: StoredJobStatus = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(record.validation.is_none());
+    assert_eq!(serde_json::to_value(record).unwrap(), legacy);
 }
 
 #[test]

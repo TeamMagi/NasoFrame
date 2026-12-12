@@ -5,8 +5,8 @@ use std::{
 };
 
 use naso_contracts::{
-    CancelToken, ErrorInfo, GeometryResult, JobId, JobRequest, JobState, JobStatusResponse,
-    ProgressEvent, StageKind,
+    CancelToken, CaptureValidation, ErrorInfo, GeometryResult, JobId, JobRequest, JobState,
+    JobStatusResponse, ProgressEvent, StageKind,
 };
 use naso_store::{JobStore, StoredJobStatus};
 use tokio::sync::{Notify, broadcast};
@@ -181,6 +181,14 @@ impl JobQueue for SqliteJobQueue {
         }
     }
 
+    fn validation(&self, job_id: &JobId) -> Result<CaptureValidation, QueueError> {
+        let record = self.lock().record(job_id)?;
+        record.validation.ok_or(match record.status.state {
+            JobState::Queued | JobState::Running => QueueError::ResultNotReady,
+            _ => QueueError::NotFound,
+        })
+    }
+
     fn request_cancel(&self, job_id: &JobId) -> Result<JobStatusResponse, QueueError> {
         let mut inner = self.lock();
         let mut record = inner.record(job_id)?;
@@ -238,6 +246,20 @@ impl JobWorkSource for SqliteJobQueue {
                 let _ = active.events.send(snapshot(&record.status, message));
             }
         }
+        Ok(())
+    }
+
+    fn report_validation(
+        &self,
+        job_id: &JobId,
+        validation: CaptureValidation,
+    ) -> Result<(), QueueError> {
+        let inner = self.lock();
+        let mut record = inner.record(job_id)?;
+        require_running(&record.status)?;
+        validation.validate().map_err(QueueError::InvalidRequest)?;
+        record.validation = Some(validation);
+        inner.store.save_status(&record, None)?;
         Ok(())
     }
 

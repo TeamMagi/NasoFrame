@@ -3,7 +3,7 @@ use std::{
     path::Path,
 };
 
-use naso_contracts::{JobId, JobRequest, JobState, JobStatusResponse};
+use naso_contracts::{CaptureValidation, JobId, JobRequest, JobState, JobStatusResponse};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -20,6 +20,9 @@ pub struct StoredJobStatus {
     pub status: JobStatusResponse,
     /// Çalışan işi bitirmeden kapanırsa iptal isteğini korur.
     pub cancel_requested: bool,
+    /// Şifreli iş kaydındaki çekim doğrulama sonucu; eski kayıtlarda bulunmayabilir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation: Option<CaptureValidation>,
 }
 
 /// Tek süreç tarafından açılabilen, şifreli SQLite iş deposu.
@@ -149,6 +152,7 @@ impl JobStore {
                 record.cancel_requested = false;
             } else {
                 record.status.state = JobState::Queued;
+                record.validation = None;
                 record.status.stage = None;
                 record.status.stage_progress = None;
             }
@@ -192,6 +196,7 @@ impl JobStore {
         let record = StoredJobStatus {
             status,
             cancel_requested: false,
+            validation: None,
         };
         if record.status.state != JobState::Queued {
             return Err(StoreError::InvalidRecord);

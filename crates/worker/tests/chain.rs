@@ -2,14 +2,213 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex, atomic::Ordering};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::Duration;
 
 use common::*;
-use naso_contracts::{ErrorCode, JobState, StageKind};
-use naso_queue::{GpuSemaphore, JobQueue, MemoryJobQueue, SqliteJobQueue};
+use naso_contracts::{
+    CAPTURE_SCHEMA_VERSION, CaptureValidation, ContractError, ErrorCode, ErrorInfo, GeometryResult,
+    IssueCode, JobId, JobState, Severity, StageKind, ValidationIssue, ViewLabel,
+};
+use naso_queue::{
+    BoxFuture, ClaimedJob, GpuSemaphore, JobQueue, JobWorkSource, MemoryJobQueue, QueueError,
+    SqliteJobQueue,
+};
 use naso_store::JobStore;
 use naso_worker::{Pipeline, PipelineError, Worker, WorkerConfig};
+
+fn capture_validation(severity: Severity) -> CaptureValidation {
+    CaptureValidation {
+        schema_version: CAPTURE_SCHEMA_VERSION,
+        photos: vec![],
+        issues: vec![ValidationIssue {
+            code: IssueCode::MissingRequiredView,
+            severity,
+            message: "Sentetik zorunlu görünüm eksik.".into(),
+            view: Some(ViewLabel::LeftProfile),
+            file_id: Some("sentetik-girdi".into()),
+        }],
+    }
+}
+
+struct ValidationSource {
+    queue: Arc<MemoryJobQueue>,
+    reports: AtomicUsize,
+    rejection: Option<QueueError>,
+}
+
+impl JobWorkSource for ValidationSource {
+    fn next_job(&self) -> BoxFuture<'_, ClaimedJob> {
+        self.queue.next_job()
+    }
+
+    fn try_claim(&self) -> Option<ClaimedJob> {
+        self.queue.try_claim()
+    }
+
+    fn report_progress(
+        &self,
+        id: &JobId,
+        stage: StageKind,
+        progress: f32,
+        message: Option<String>,
+    ) -> Result<(), QueueError> {
+        self.queue.report_progress(id, stage, progress, message)
+    }
+
+    fn report_validation(
+        &self,
+        id: &JobId,
+        validation: CaptureValidation,
+    ) -> Result<(), QueueError> {
+        self.reports.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = &self.rejection {
+            return Err(error.clone());
+        }
+        self.queue.report_validation(id, validation)
+    }
+
+    fn complete(&self, id: &JobId, result: GeometryResult, glb: Vec<u8>) -> Result<(), QueueError> {
+        self.queue.complete(id, result, glb)
+    }
+
+    fn fail(&self, id: &JobId, error: ErrorInfo) -> Result<(), QueueError> {
+        self.queue.fail(id, error)
+    }
+
+    fn mark_cancelled(&self, id: &JobId) -> Result<(), QueueError> {
+        self.queue.mark_cancelled(id)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn capture_findings_are_saved_once_and_only_blocking_stops_following_stages() {
+    for severity in [Severity::Blocking, Severity::Warning] {
+        let queue = Arc::new(MemoryJobQueue::new());
+        let validation = capture_validation(severity);
+        let perceive = Fake::new(
+            StageKind::Perceive,
+            "algı",
+            [Action::Validation(validation.clone())],
+        );
+        let fit = Fake::new(StageKind::Fit, "oturtma", []);
+        let package = Fake::new(StageKind::Package, "paket", []);
+        let fallback = Fake::new(StageKind::Perceive, "yedek-algı", []);
+        let source = Arc::new(ValidationSource {
+            queue: queue.clone(),
+            reports: AtomicUsize::new(0),
+            rejection: None,
+        });
+        let id = submit(queue.as_ref());
+        let handle = Worker::spawn(
+            source.clone(),
+            Arc::new(
+                Pipeline::new(vec![
+                    step(&perceive).with_fallback(fallback.clone()),
+                    step(&fit),
+                    step(&package),
+                ])
+                .unwrap(),
+            ),
+            GpuSemaphore::default(),
+            config(),
+        );
+        let status = terminal(queue.as_ref(), &id).await;
+        if severity == Severity::Blocking {
+            let error = failed(status, ErrorCode::MissingView, StageKind::Perceive);
+            assert_eq!(Some(error), validation.blocking_error());
+            assert_eq!((fit.count(), package.count()), (0, 0));
+        } else {
+            assert_eq!(status.state, JobState::Succeeded);
+            assert_eq!((fit.count(), package.count()), (1, 1));
+        }
+        assert_eq!(perceive.count(), 1);
+        assert_eq!(fallback.count(), 0);
+        assert_eq!(source.reports.load(Ordering::SeqCst), 1);
+        assert_eq!(queue.validation(&id).unwrap(), validation);
+        shutdown(handle).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn capture_reporting_failure_stops_pipeline_and_only_storage_is_retryable() {
+    for rejection in [
+        QueueError::Storage,
+        QueueError::InvalidRequest(ContractError::InvalidValue("sentetik".into())),
+    ] {
+        let queue = Arc::new(MemoryJobQueue::new());
+        let perceive = Fake::new(
+            StageKind::Perceive,
+            "algı",
+            [Action::Validation(capture_validation(Severity::Blocking))],
+        );
+        let next = Fake::new(StageKind::Package, "paket", []);
+        let retryable = rejection == QueueError::Storage;
+        let source = Arc::new(ValidationSource {
+            queue: queue.clone(),
+            reports: AtomicUsize::new(0),
+            rejection: Some(rejection),
+        });
+        let id = submit(queue.as_ref());
+        let handle = Worker::spawn(
+            source.clone(),
+            Arc::new(Pipeline::new(vec![step(&perceive), step(&next)]).unwrap()),
+            GpuSemaphore::default(),
+            config(),
+        );
+        let error = failed(
+            terminal(queue.as_ref(), &id).await,
+            ErrorCode::Internal,
+            StageKind::Perceive,
+        );
+        assert_eq!(error.retryable, retryable);
+        assert_eq!((perceive.count(), next.count()), (1, 0));
+        assert_eq!(source.reports.load(Ordering::SeqCst), 1);
+        assert_eq!(queue.validation(&id), Err(QueueError::NotFound));
+        shutdown(handle).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_worker_retains_capture_validation_after_reopening() {
+    for severity in [Severity::Blocking, Severity::Warning] {
+        let directory = tempfile::tempdir().unwrap();
+        let validation = capture_validation(severity);
+        let queue = Arc::new(SqliteJobQueue::new(
+            JobStore::open_with_key(directory.path(), &[6; 32]).unwrap(),
+        ));
+        let id = submit(queue.as_ref());
+        let perceive = Fake::new(
+            StageKind::Perceive,
+            "algı",
+            [Action::Validation(validation.clone())],
+        );
+        let next = Fake::new(StageKind::Package, "paket", []);
+        let handle = Worker::spawn(
+            queue.clone(),
+            Arc::new(Pipeline::new(vec![step(&perceive), step(&next)]).unwrap()),
+            GpuSemaphore::default(),
+            config(),
+        );
+        let status = terminal(queue.as_ref(), &id).await;
+        if severity == Severity::Blocking {
+            failed(status, ErrorCode::MissingView, StageKind::Perceive);
+            assert_eq!(next.count(), 0);
+        } else {
+            assert_eq!(status.state, JobState::Succeeded);
+            assert_eq!(next.count(), 1);
+        }
+        assert_eq!(queue.validation(&id).unwrap(), validation);
+        shutdown(handle).await;
+        drop(queue);
+        let reopened =
+            SqliteJobQueue::new(JobStore::open_with_key(directory.path(), &[6; 32]).unwrap());
+        assert_eq!(reopened.validation(&id).unwrap(), validation);
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn six_stages_preserve_artifacts_results_and_progress_order() {

@@ -8,9 +8,10 @@ use naso_contracts::{
 use naso_license::TrustedKeys;
 
 use crate::{
-    Error, ModelPackage, ModelSession, Provider, Tensor, TensorData,
+    Error, ModelPackage, ModelSession, Provider, Tensor, TensorData, ValidationConfig,
     detection::{decode, sigmoid, undo_letterbox, weighted_nms},
     geometry::{Roi, crop, project_landmarks},
+    validate_capture,
 };
 
 trait Network: Send + Sync {
@@ -33,6 +34,7 @@ struct Model {
 pub struct PerceiveStage {
     detector: Model,
     landmarker: Model,
+    validation_config: ValidationConfig,
 }
 
 fn shape(spec: &TensorSpec, expected: &[u32]) -> bool {
@@ -124,7 +126,14 @@ impl PerceiveStage {
         Ok(Self {
             detector: model(&detector)?,
             landmarker: model(&landmarker)?,
+            validation_config: ValidationConfig::default(),
         })
+    }
+
+    /// Çekim görünümü ve kalite doğrulaması için eşikleri ayarlar.
+    pub fn with_validation_config(mut self, config: ValidationConfig) -> Self {
+        self.validation_config = config;
+        self
     }
 
     fn perceive(
@@ -261,9 +270,10 @@ impl Stage for PerceiveStage {
             return Err(attach(error, None));
         }
         let mut output = Artifacts::new();
-        output
-            .insert(PerceivedPhotos { photos })
-            .map_err(|e| attach(e, None))?;
+        let perceived = PerceivedPhotos { photos };
+        let validation = validate_capture(input, &perceived, &self.validation_config);
+        output.insert(perceived).map_err(|e| attach(e, None))?;
+        output.insert(validation).map_err(|e| attach(e, None))?;
         ctx.report_progress(1.0);
         Ok(output)
     }

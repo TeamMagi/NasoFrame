@@ -406,6 +406,10 @@ fn assert_error(response: &RawResponse, code: &str, message: &str, retryable: bo
 struct UnavailableStore;
 
 impl JobQueue for UnavailableStore {
+    fn validation(&self, _: &JobId) -> Result<naso_contracts::CaptureValidation, QueueError> {
+        Err(QueueError::Storage)
+    }
+
     fn submit(&self, _: JobRequest) -> Result<JobStatusResponse, QueueError> {
         Err(QueueError::Storage)
     }

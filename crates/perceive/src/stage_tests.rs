@@ -1,6 +1,8 @@
 use super::*;
 use crate::geometry_tests::{photo, pre};
-use naso_contracts::{CancelToken, JobId, JobRequest, QualityMode, ViewLabel};
+use naso_contracts::{
+    CancelToken, CaptureValidation, IssueCode, JobId, JobRequest, QualityMode, ViewLabel,
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -72,6 +74,7 @@ fn stage(count: usize, presence: f32, error: Option<Error>) -> (PerceiveStage, A
         PerceiveStage {
             detector,
             landmarker,
+            validation_config: ValidationConfig::default(),
         },
         calls,
     )
@@ -140,6 +143,42 @@ fn coklu_yuz_sayisi_en_iyi_yuz_ve_ilerleme() {
     }
     assert_eq!(calls.load(Ordering::SeqCst), 4);
     assert_eq!(*progress.lock().unwrap(), vec![0.0, 0.5, 1.0]);
+    let validation = result.require::<CaptureValidation>().unwrap();
+    validation.validate().unwrap();
+    assert_eq!(validation.photos.len(), 2);
+    assert!(
+        validation
+            .issues
+            .iter()
+            .any(|i| i.code == IssueCode::MultipleFaces)
+    );
+}
+
+#[test]
+fn engelleyici_dogrulama_asama_hatasi_degil_cikti_olur() {
+    let (stage, _) = stage(1, 10.0, None);
+    let stage = stage.with_validation_config(ValidationConfig {
+        required_views: vec![ViewLabel::Basal],
+        ..ValidationConfig::default()
+    });
+    let ctx = context(vec![photo(32, 32)], CancelToken::new(), Arc::new(|_| {}));
+    let result = stage.run(&ctx).unwrap();
+    assert!(
+        result.require::<PerceivedPhotos>().unwrap().photos[0]
+            .face
+            .is_some()
+    );
+    let validation = result.require::<CaptureValidation>().unwrap();
+    validation.validate().unwrap();
+    assert!(validation.has_blocking());
+    assert_eq!(
+        validation.issues.last().unwrap().code,
+        IssueCode::MissingRequiredView
+    );
+    assert_eq!(
+        validation.issues.last().unwrap().view,
+        Some(ViewLabel::Basal)
+    );
 }
 
 #[test]

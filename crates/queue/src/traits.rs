@@ -1,6 +1,6 @@
 use naso_contracts::{
-    CancelToken, ErrorInfo, GeometryResult, JobId, JobRequest, JobStatusResponse, ProgressEvent,
-    StageKind,
+    CancelToken, CaptureValidation, ErrorInfo, GeometryResult, JobId, JobRequest,
+    JobStatusResponse, ProgressEvent, StageKind,
 };
 
 use crate::QueueError;
@@ -47,6 +47,10 @@ pub trait JobQueue: Send + Sync {
     /// Çalışan işin belirtecini iptal eder; durum çalışan sonlandırana dek `Running` kalır.
     /// Çalışan işte yineleme zararsızdır; terminal işte `InvalidState`, yoksa `NotFound` döner.
     fn request_cancel(&self, job_id: &JobId) -> Result<JobStatusResponse, QueueError>;
+
+    /// Çekim doğrulamasını getirir; iş yoksa `NotFound` döner.
+    /// Sonuç yoksa etkin işte `ResultNotReady`, terminal işte `NotFound` döner.
+    fn validation(&self, job_id: &JobId) -> Result<CaptureValidation, QueueError>;
 }
 
 /// Çalışan yüzü: iş al, ilerleme bildir ve işi sonlandır.
@@ -58,6 +62,14 @@ pub trait JobWorkSource: Send + Sync {
 
     /// İş beklemeden sıradaki işi alır; bekleyen iş yoksa veya depoya erişilemiyorsa `None` döner.
     fn try_claim(&self) -> Option<ClaimedJob>;
+
+    /// Yalnız çalışan işin çekim doğrulamasını kaydeder; yoksa `NotFound` döner.
+    /// Diğer durumda `InvalidState`, geçersiz sonuçta `InvalidRequest` döner; kayıt değişmez.
+    fn report_validation(
+        &self,
+        job_id: &JobId,
+        validation: CaptureValidation,
+    ) -> Result<(), QueueError>;
 
     /// Yalnız çalışan işin aşamasını ve ilerlemesini güncelleyip verilen mesajla olay yayımlar.
     /// Sonlu olmayan ilerleme olay üretmeden yok sayılır; diğer değerler 0..=1'e kırpılır.

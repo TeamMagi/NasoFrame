@@ -301,6 +301,66 @@ fn blocking_issues_and_forward_compatible_fields() {
 }
 
 #[test]
+fn blocking_error_maps_first_blocker_and_preserves_issue_fields() {
+    for code in [
+        IssueCode::NoFace,
+        IssueCode::MissingRequiredView,
+        IssueCode::Blurry,
+        IssueCode::TooDark,
+        IssueCode::TooBright,
+        IssueCode::FaceTooSmall,
+        IssueCode::MultipleFaces,
+        IssueCode::WrongSlot,
+        IssueCode::Glasses,
+        IssueCode::HairOcclusion,
+    ] {
+        let warning = ValidationIssue {
+            code: IssueCode::NoFace,
+            severity: Severity::Warning,
+            message: "Sentetik uyarı.".into(),
+            view: None,
+            file_id: None,
+        };
+        let blocker = ValidationIssue {
+            code,
+            severity: Severity::Blocking,
+            message: "Sentetik engelleyici bulgu.".into(),
+            view: Some(ViewLabel::LeftProfile),
+            file_id: Some("sentetik-dosya".into()),
+        };
+        let mut validation = CaptureValidation {
+            schema_version: CAPTURE_SCHEMA_VERSION,
+            photos: vec![],
+            issues: vec![],
+        };
+        assert_eq!(validation.blocking_error(), None);
+        validation.issues.push(warning);
+        assert_eq!(validation.blocking_error(), None);
+        validation.issues.push(blocker.clone());
+        validation.issues.push(ValidationIssue {
+            code: IssueCode::MissingRequiredView,
+            message: "Sonraki bulgu.".into(),
+            ..blocker.clone()
+        });
+        assert_eq!(
+            validation.blocking_error(),
+            Some(ErrorInfo {
+                code: match code {
+                    IssueCode::NoFace => ErrorCode::NoFace,
+                    IssueCode::MissingRequiredView => ErrorCode::MissingView,
+                    _ => ErrorCode::InvalidInput,
+                },
+                message: blocker.message,
+                stage: Some(StageKind::Perceive),
+                file_id: blocker.file_id,
+                view: blocker.view,
+                retryable: false,
+            })
+        );
+    }
+}
+
+#[test]
 fn error_conversion_drops_log_detail() {
     let error = StageError {
         info: ErrorInfo {

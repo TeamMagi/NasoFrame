@@ -12,6 +12,7 @@ cuda = ["ort/cuda"]
 directml = ["ort/directml"]
 
 [dependencies]
+nalgebra = "0.33"
 naso-contracts = { path = "../contracts" }
 naso-license = { path = "../license" }
 # Derleme sırasında ikili indirilmez: resmî ONNX Runtime 1.31.0 çalışma anında yüklenir.

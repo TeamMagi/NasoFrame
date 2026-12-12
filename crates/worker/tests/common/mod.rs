@@ -10,10 +10,10 @@ use std::{
 };
 
 use naso_contracts::{
-    Artifacts, CancelState, ErrorCode, ErrorInfo, GEOMETRY_SCHEMA_VERSION, GeometryResult,
-    JOB_SCHEMA_VERSION, JobId, JobRequest, JobState, JobStatusResponse, MediaInput, MediaKind,
-    NoseMeasurements, PackagedOutput, QualityMode, ScaleInfo, ScaleSource, Stage, StageContext,
-    StageError, StageKind,
+    Artifacts, CancelState, CaptureValidation, ErrorCode, ErrorInfo, GEOMETRY_SCHEMA_VERSION,
+    GeometryResult, JOB_SCHEMA_VERSION, JobId, JobRequest, JobState, JobStatusResponse, MediaInput,
+    MediaKind, NoseMeasurements, PackagedOutput, QualityMode, ScaleInfo, ScaleSource, Stage,
+    StageContext, StageError, StageKind,
 };
 use naso_queue::{GpuSemaphore, JobQueue, MemoryJobQueue};
 use naso_worker::{Pipeline, Step, StepPolicy, Worker, WorkerConfig, WorkerHandle};
@@ -175,6 +175,8 @@ impl Drop for Release {
 #[derive(Clone)]
 pub(super) enum Action {
     Ok,
+    /// Başarılı aşamada çekim doğrulama sonucu üretir.
+    Validation(CaptureValidation),
     Fail(ErrorCode, bool),
     Panic,
     Cooperative,
@@ -312,6 +314,7 @@ impl Stage for Fake {
         self.calls.fetch_add(1, Ordering::SeqCst);
         match action {
             Action::Ok | Action::ForeignResult => {}
+            Action::Validation(validation) => output.insert(validation)?,
             Action::Fail(code, retryable) => {
                 // Başarısız denemenin yerel çıktısı sonraki denemeye taşınamaz.
                 output.insert(Discarded)?;

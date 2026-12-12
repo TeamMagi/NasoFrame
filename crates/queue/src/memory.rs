@@ -4,8 +4,8 @@ use std::{
 };
 
 use naso_contracts::{
-    CancelToken, ErrorInfo, GeometryResult, JobId, JobRequest, JobState, JobStatusResponse,
-    ProgressEvent, StageKind,
+    CancelToken, CaptureValidation, ErrorInfo, GeometryResult, JobId, JobRequest, JobState,
+    JobStatusResponse, ProgressEvent, StageKind,
 };
 use tokio::sync::{Notify, broadcast};
 
@@ -51,6 +51,7 @@ struct Entry {
     status: JobStatusResponse,
     cancel: CancelToken,
     glb: Option<Arc<[u8]>>,
+    validation: Option<CaptureValidation>,
     events: Option<broadcast::Sender<ProgressEvent>>,
 }
 
@@ -134,6 +135,7 @@ impl JobQueue for MemoryJobQueue {
             status: status.clone(),
             cancel: CancelToken::new(),
             glb: None,
+            validation: None,
             events: Some(sender),
         };
         entry.publish(Some("İş kuyruğa alındı.".into()));
@@ -167,6 +169,15 @@ impl JobQueue for MemoryJobQueue {
             JobState::Queued | JobState::Running => Err(QueueError::ResultNotReady),
             state => Err(QueueError::InvalidState { state }),
         }
+    }
+
+    fn validation(&self, job_id: &JobId) -> Result<CaptureValidation, QueueError> {
+        let inner = self.lock();
+        let entry = inner.jobs.get(job_id).ok_or(QueueError::NotFound)?;
+        entry.validation.clone().ok_or(match entry.status.state {
+            JobState::Queued | JobState::Running => QueueError::ResultNotReady,
+            _ => QueueError::NotFound,
+        })
     }
 
     fn request_cancel(&self, job_id: &JobId) -> Result<JobStatusResponse, QueueError> {
@@ -243,6 +254,19 @@ impl JobWorkSource for MemoryJobQueue {
             entry.status.stage_progress = Some(progress.clamp(0.0, 1.0));
             entry.publish(message);
         }
+        Ok(())
+    }
+
+    fn report_validation(
+        &self,
+        job_id: &JobId,
+        validation: CaptureValidation,
+    ) -> Result<(), QueueError> {
+        let mut inner = self.lock();
+        let entry = inner.jobs.get_mut(job_id).ok_or(QueueError::NotFound)?;
+        require_running(&entry.status)?;
+        validation.validate().map_err(QueueError::InvalidRequest)?;
+        entry.validation = Some(validation);
         Ok(())
     }
 

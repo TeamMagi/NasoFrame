@@ -2928,6 +2928,7 @@ name = "naso-perceive"
 version = "0.1.0"
 dependencies = [
  "image",
+ "nalgebra",
  "naso-contracts",
  "naso-license",
  "ort",

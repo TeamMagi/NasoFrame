@@ -108,6 +108,14 @@ impl ObservedSource {
 }
 
 impl JobWorkSource for ObservedSource {
+    fn report_validation(
+        &self,
+        job_id: &JobId,
+        validation: naso_contracts::CaptureValidation,
+    ) -> Result<(), QueueError> {
+        self.queue.report_validation(job_id, validation)
+    }
+
     fn next_job(&self) -> BoxFuture<'_, ClaimedJob> {
         Box::pin(async move {
             let job = self.queue.next_job().await;

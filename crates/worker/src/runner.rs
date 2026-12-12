@@ -9,7 +9,8 @@ use std::{
 };
 
 use naso_contracts::{
-    Artifacts, CancelToken, ErrorCode, ErrorInfo, PackagedOutput, Stage, StageContext, StageKind,
+    Artifacts, CancelToken, CaptureValidation, ErrorCode, ErrorInfo, PackagedOutput, Stage,
+    StageContext, StageKind,
 };
 use naso_queue::{ClaimedJob, GpuSemaphore, JobWorkSource, QueueError};
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
@@ -182,6 +183,7 @@ impl Execution {
             CancelToken::new(),
             Arc::new(|_| {}),
         );
+        let mut validation_reported = false;
         for step in &pipeline.steps {
             let kind = step.stages[0].kind();
             if let Some(reason) = self.stop_reason() {
@@ -192,6 +194,29 @@ impl Execution {
             if let Err(failure) = self.run_step(step, &mut ctx).await {
                 self.finish(failure, Some(kind));
                 return;
+            }
+            if !validation_reported
+                && let Some(validation) = ctx.artifacts().get::<CaptureValidation>()
+            {
+                if let Err(error) = self
+                    .source
+                    .report_validation(&self.job.job_id, validation.clone())
+                {
+                    self.finish(
+                        Failure::Error(error_info(
+                            ErrorCode::Internal,
+                            "Çekim doğrulama sonucu kaydedilemedi.",
+                            matches!(error, QueueError::Storage),
+                        )),
+                        Some(kind),
+                    );
+                    return;
+                }
+                validation_reported = true;
+                if let Some(error) = validation.blocking_error() {
+                    self.finish(Failure::Error(error), Some(kind));
+                    return;
+                }
             }
         }
         if let Some(reason) = self.stop_reason() {

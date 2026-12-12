@@ -148,6 +148,26 @@ pub struct CaptureValidation {
     pub issues: Vec<ValidationIssue>,
 }
 impl CaptureValidation {
+    /// İlk engelleyici bulguyu algılama aşamasına ait iş hatasına dönüştürür.
+    pub fn blocking_error(&self) -> Option<crate::ErrorInfo> {
+        let issue = self
+            .issues
+            .iter()
+            .find(|issue| issue.severity == Severity::Blocking)?;
+        Some(crate::ErrorInfo {
+            code: match issue.code {
+                IssueCode::NoFace => crate::ErrorCode::NoFace,
+                IssueCode::MissingRequiredView => crate::ErrorCode::MissingView,
+                _ => crate::ErrorCode::InvalidInput,
+            },
+            message: issue.message.clone(),
+            stage: Some(crate::StageKind::Perceive),
+            file_id: issue.file_id.clone(),
+            view: issue.view,
+            retryable: false,
+        })
+    }
+
     /// Sürümü ve sözleşmenin değişmezlerini doğrular.
     pub fn validate(&self) -> Result<(), ContractError> {
         crate::error::validate_version(self.schema_version, CAPTURE_SCHEMA_VERSION)?;
