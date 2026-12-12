@@ -158,7 +158,8 @@ def train_m6(
     """En yüksek doğrulama macro-F1 toplamına sahip checkpoint'i kaydet.
 
     class_counts, en iyi epoch'un artırılmış eğitim etiketlerini sayar. Ağırlıklar
-    her epoch bu sayılardan yeniden hesaplanır; doğrulama artırmasızdır.
+    her epoch bu sayılardan yeniden hesaplanır. Doğrulama, epoch'tan bağımsız
+    sabit tohumlu %50 kalite bozulması içerir; yatay aynalama uygulanmaz.
     """
     if min(epochs, batch_size, size) < 1 or num_workers < 0 or seed < 0:
         raise ValueError("Epoch, batch ve boyut pozitif; işçi sayısı ve tohum negatif olmamalı.")
@@ -228,13 +229,16 @@ def train_m6(
             history.append({"epoch": epoch, "train_loss": loss_total / len(train),
                             "metrics": metrics, "class_counts": counts})
             print(f"Epoch {epoch}/{epochs}: kayıp={history[-1]['train_loss']:.6f}, "
+                  f"pose_accuracy={metrics['pose_accuracy']:.6f}, "
+                  f"pose_macro_f1={metrics['pose_macro_f1']:.6f}, "
+                  f"quality_macro_f1={metrics['quality_macro_f1']:.6f}, "
                   f"doğrulama F1 toplamı={score:.6f}")
             if score > best_score:
                 best_score = score
                 best_epoch, best_metrics, best_counts = epoch, metrics, counts
                 _save_checkpoint(out, {
                     "schema_version": 1,
-                    "arch": "m6_net_v1",
+                    "arch": M6Net.arch,
                     "config": {"size": int(size)},
                     "state_dict": {key: value.detach().cpu().clone()
                                    for key, value in model.state_dict().items()},
@@ -256,7 +260,7 @@ def train_m6(
     if tracking_uri is not None:
         summary["run_id"] = log_model_run(
             tracking_uri, "nasoframe-m6",
-            {"arch": "m6_net_v1", "dataset_version": dataset_version, "seed": seed,
+            {"arch": M6Net.arch, "dataset_version": dataset_version, "seed": seed,
              "epochs": epochs, "batch_size": batch_size, "size": size, "lr": lr,
              "device": str(target), "class_balance": class_balance, "best_epoch": best_epoch},
             {key: value for key, value in best_metrics.items() if isinstance(value, (int, float))},

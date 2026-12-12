@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -129,6 +130,55 @@ class SynthDatasetTests(unittest.TestCase):
                 self.assertTrue(1.6 <= meta['exposure_factor'] <= 2.2)
             elif meta['distortion'] == 'underexposed':
                 self.assertTrue(0.25 <= meta['exposure_factor'] <= 0.45)
+
+    def test_m6_preserves_mask_silhouette_with_sparse_visible_landmarks(self):
+        _, samples = load_synth_snapshot(self.root)
+        sample = samples[0]
+        with np.load(sample.labels_path) as archive:
+            labels = dict(archive)
+        rgb = np.asarray(Image.open(sample.rgb_path).convert('RGB'))
+        mask_box = compute_face_crop({}, labels['mask'], 64, 64)
+        expected = crop_and_resize(rgb, labels, mask_box, 32)['rgb']
+        for landmarks in ({}, {'nose': [32, 32, True]},
+                          {'nose': [32, 32, True], 'eye': [34, 30, True]}):
+            with self.subTest(landmarks=landmarks):
+                sparse = replace(sample, landmarks_2d=landmarks)
+                m6 = SynthM6Dataset([sparse], size=32, train=False,
+                                    quality_augmentation=False, label_fn=lambda s, m: (0, 0))
+                np.testing.assert_array_equal(m6[0]['rgb'].permute(1, 2, 0), expected)
+                # Regression guard: M1 retains its existing landmark-first crop.
+                old_box = compute_face_crop(landmarks, labels['mask'], 64, 64)
+                old = crop_and_resize(rgb, labels, old_box, 32)['rgb']
+                m1 = SynthM1Dataset([sparse], size=32, train=False)
+                np.testing.assert_array_equal(m1[0]['rgb'].permute(1, 2, 0), old)
+
+    def test_m6_validation_quality_is_fixed_across_epochs_and_read_order(self):
+        _, samples = load_synth_snapshot(self.root)
+        seen = []
+
+        def labels(sample, meta):
+            seen.append(meta.copy())
+            return 2, [None, 'blur', 'overexposed', 'underexposed'].index(meta['distortion'])
+
+        dataset = SynthM6Dataset(samples * 32, size=16, train=False, seed=7, label_fn=labels)
+        first = [dataset[i] for i in range(len(dataset))]
+        metadata = seen.copy()
+        counts = np.bincount([int(item['quality']) for item in first], minlength=4)
+        self.assertTrue(np.all(counts > 0), counts)
+        self.assertTrue(0.4 < counts[1:].sum() / len(dataset) < 0.6)
+        self.assertTrue(all(not meta['mirrored'] for meta in metadata))
+        dataset.set_epoch(99)
+        for i in reversed(range(len(dataset))):
+            repeated = dataset[i]
+            self.assertTrue(torch.equal(first[i]['rgb'], repeated['rgb']))
+            self.assertEqual(int(first[i]['quality']), int(repeated['quality']))
+            self.assertEqual(metadata[i], seen[-1])
+        for i, meta in enumerate(metadata):
+            if meta['distortion'] is not None:
+                clean = SynthM6Dataset(samples * 32, size=16, train=False, seed=7,
+                                       quality_augmentation=False, label_fn=labels)[i]
+                self.assertFalse(torch.equal(first[i]['rgb'], clean['rgb']))
+                break
 
 
 if __name__ == '__main__':

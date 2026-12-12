@@ -129,11 +129,16 @@ def derive_m6_labels(sample: Any, aug_meta: Mapping[str, Any]) -> tuple[int, int
 
 
 class M6Net(nn.Module):
-    """Compact image classifier with separate pose and quality heads."""
+    """Five-stage classifier preserving a 4x4 spatial grid for pose prediction.
+
+    At 128x128 input, the backbone has a 187-pixel receptive field.
+    """
+
+    arch = "m6_net_v2"
 
     def __init__(self):
         super().__init__()
-        channels = (3, 24, 48, 96, 128)
+        channels = (3, 24, 48, 96, 128, 128)
         blocks: list[nn.Module] = []
         for input_channels, output_channels in pairwise(channels):
             blocks.extend(
@@ -141,18 +146,26 @@ class M6Net(nn.Module):
                     nn.Conv2d(input_channels, output_channels, 3, stride=2, padding=1),
                     nn.BatchNorm2d(output_channels),
                     nn.SiLU(),
+                    nn.Conv2d(output_channels, output_channels, 3, padding=1),
+                    nn.BatchNorm2d(output_channels),
+                    nn.SiLU(),
                 )
             )
         self.features = nn.Sequential(*blocks)
         self.pool = nn.AdaptiveAvgPool2d(1)
+        self.pose_pool = nn.AdaptiveAvgPool2d(4)
         self.dropout = nn.Dropout(0.2)
-        self.pose_head = nn.Linear(128, len(POSE_CLASSES))
+        self.pose_head = nn.Linear(128 * 4 * 4, len(POSE_CLASSES))
         self.quality_head = nn.Linear(128, len(QUALITY_CLASSES))
 
     def forward(self, rgb: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        features = self.pool(self.features(rgb)).flatten(1)
-        features = self.dropout(features)
-        return self.pose_head(features), self.quality_head(features)
+        features = self.features(rgb)
+        # The native 128px path is already 4x4. Avoid adaptive pooling's
+        # nondeterministic CUDA backward when no spatial reduction is needed.
+        pose_grid = features if features.shape[-2:] == (4, 4) else self.pose_pool(features)
+        pose_features = self.dropout(pose_grid.flatten(1))
+        quality_features = self.dropout(self.pool(features).flatten(1))
+        return self.pose_head(pose_features), self.quality_head(quality_features)
 
 
 class M6Inference(nn.Module):

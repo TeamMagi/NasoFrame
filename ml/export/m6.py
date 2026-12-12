@@ -25,7 +25,7 @@ def export_m6(checkpoint, out_root, version, *, parity_samples=16, fp16=False) -
         raise ValueError(f"checkpoint missing fields: {sorted(required - data.keys())}")
     config = data["config"]
     if (type(data["schema_version"]) is not int or data["schema_version"] != 1
-            or data["arch"] != "m6_net_v1" or not isinstance(config, dict)
+            or data["arch"] != M6Net.arch or not isinstance(config, dict)
             or type(config.get("size")) is not int or config["size"] <= 0
             or not isinstance(data["state_dict"], dict)
             or not isinstance(data["dataset_version"], str) or not data["dataset_version"]
@@ -72,7 +72,8 @@ def export_m6(checkpoint, out_root, version, *, parity_samples=16, fp16=False) -
         spec = PackageSpec(
             model_name="m6", version=version, dataset_version=data["dataset_version"],
             seed=data["seed"], io_schema=io_schema, preprocess=preprocess, metrics=metrics,
-            extra_notes="M6 v1 yalnız sentetik; açı sınıfları kamera konumundan türetildi; kalite sınıfları kontrollü artırmayla; gerçek çekimde doğrulanmadı",
+            extra_notes="M6 v2 yalnız sentetik; açı sınıfları kamera konumundan türetildi; kalite sınıfları kontrollü artırmayla; "
+                        "gerçek çekimde doğrulanmadı. Ön testte poz doğruluğu düşük (0,26); eşik/etiket dengesi ayrıca ayarlanmalı",
         )
         return write_model_package(out_root, spec, onnx, fp16_onnx=fp16_path)
 

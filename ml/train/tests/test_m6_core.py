@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import torch
 
@@ -76,6 +77,31 @@ class M6ModelTests(unittest.TestCase):
         self.assertEqual(quality_probs.shape, (2, 4))
         torch.testing.assert_close(pose_probs.sum(1), torch.ones(2))
         torch.testing.assert_close(quality_probs.sum(1), torch.ones(2))
+
+    def test_spatial_pose_features_receptive_field_and_parameter_budget(self):
+        model = M6Net().eval()
+        self.assertEqual(model.arch, "m6_net_v2")
+        self.assertLessEqual(sum(p.numel() for p in model.parameters()), 1_000_000)
+        receptive_field, jump = 1, 1
+        for layer in model.features:
+            if isinstance(layer, torch.nn.Conv2d):
+                receptive_field += (layer.kernel_size[0] - 1) * jump
+                jump *= layer.stride[0]
+        self.assertGreaterEqual(receptive_field, 128)
+        features = model.features(torch.rand(2, 3, 128, 128))
+        self.assertEqual(features.shape, (2, 128, 4, 4))
+        # Equal channel means but different locations must reach different pose inputs.
+        shifted = features.roll(1, dims=3)
+        torch.testing.assert_close(model.pool(features), model.pool(shifted))
+        self.assertFalse(torch.equal(model.pose_pool(features), model.pose_pool(shifted)))
+        self.assertEqual(model.pose_pool(features).flatten(1).shape[1], model.pose_head.in_features)
+
+    def test_native_grid_backward_does_not_use_adaptive_pose_pool(self):
+        model = M6Net()
+        with patch.object(model.pose_pool, "forward", side_effect=AssertionError("unneeded pool")):
+            pose, quality = model(torch.rand(2, 3, 128, 128))
+            m6_loss(pose, quality, torch.tensor([1, 2]), torch.tensor([0, 1])).backward()
+        self.assertTrue(torch.isfinite(model.pose_head.weight.grad).all())
 
     def test_loss_is_finite_and_metrics_cover_all_samples(self):
         torch.manual_seed(4)

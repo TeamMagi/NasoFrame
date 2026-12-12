@@ -19,6 +19,9 @@ Mevcut `ml/train/m1.py` ve `ml/export/m1.py` (NASOM1V1 provası) değiştirilmez
   yeniden birimleştirme (arka plan 0); `uv` bilinear; `mask`, `region_seg` nearest.
 - `SynthM1Dataset`, `SynthM6Dataset` (`torch.utils.data.Dataset`): deterministik artırma (`seed + epoch`); M1 hafif parlaklık/kontrast;
   M6 kontrollü bulanıklık/pozlama + yatay aynalama (aynalamada `left_* ↔ right_*` takası).
+- M6 kırpması **maske öncelikli**: görünür landmark'lar (burun/göz) profilde tek piksele kadar küçülebildiği için kutu maskeden
+  hesaplanır; landmark'lar yalnız maske boşsa kullanılır. M1'in landmark öncelikli kırpması değişmez. Doğrulama kalite bozulması
+  epoch ve okuma sırasından bağımsız sabit tohumludur (%50 bozulma); doğrulamada yatay aynalama yoktur.
 
 ### `ml/train/tracking.py`
 - `log_model_run(tracking_uri, experiment, params, metrics, json_artifacts: dict[str, dict | str]) -> str`:
@@ -59,8 +62,11 @@ Mevcut `ml/train/m1.py` ve `ml/export/m1.py` (NASOM1V1 provası) değiştirilmez
 - Kalite (`QUALITY_CLASSES`, 4): `acceptable (0)`, `blurry (1)` (toplam bulanıklık σ ≥ 1.5 px; artırma GaussianBlur 1.8–3.5),
   `overexposed (2)` (pozlama çarpanı ≥ 1.6 veya ≥ 0.98 piksel oranı ≥ 0.15), `underexposed (3)` (çarpan ≤ 0.45 veya ortalama ≤ 0.20).
   Eğitimde örneklerin %50'si ham, %50'si tek bir bozulma sınıfına deterministik kaydırılır.
-- `M6Net`: giriş `[B,3,128,128]`; 4 blok (Conv3×3 stride 2 + BN + SiLU; `3→24→48→96→128`) + GAP + Dropout(0.2) +
-  iki kafa (`pose_logits: 6`, `quality_logits: 4`).
+- `M6Net` (`arch: "m6_net_v2"`): giriş `[B,3,128,128]`; 5 aşama (Conv3×3 stride 2 + BN + SiLU + Conv3×3 + BN + SiLU;
+  `3→24→48→96→128→128`), 128 px'te 4×4 uzamsal çıktı ve 187 px alıcı alanı. Poz kafası 4×4 ızgarayı düzleştirir
+  (`AdaptiveAvgPool2d(4)` yalnız farklı giriş boyutunda); kalite kafası GAP kullanır; Dropout(0.2) + iki kafa
+  (`pose_logits: 6`, `quality_logits: 4`). 128 px yolunda uzamsal havuz kullanılmaz, çünkü
+  `adaptive_avg_pool2d_backward_cuda` deterministik değildir. Eski `m6_net_v1` checkpoint'leri dışa aktarmada reddedilir.
 - Kayıp: `CrossEntropy(label_smoothing=0.05)` toplamı. Metrikler: `pose_accuracy`, `quality_accuracy`, `pose_macro_f1`,
   `quality_macro_f1`, `pose_confusion_matrix` (6×6), `quality_confusion_matrix` (4×4).
 - ONNX: giriş `rgb [B,3,128,128]`; çıkışlar `pose_probs [B,6]`, `quality_probs [B,4]` (softmax).

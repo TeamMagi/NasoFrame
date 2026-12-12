@@ -20,7 +20,7 @@ class M6ExportTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.checkpoint = self.root / "checkpoint.pt"
         self.data = {
-            "schema_version": 1, "arch": "m6_net_v1", "config": {"size": 64},
+            "schema_version": 1, "arch": M6Net.arch, "config": {"size": 128},
             "state_dict": M6Net().state_dict(), "dataset_version": "synthetic-test",
             "seed": 42, "epoch": 1,
             "metrics": {"pose_accuracy": 0.5, "pose_confusion_matrix": [[0] * 6 for _ in range(6)],
@@ -45,10 +45,16 @@ class M6ExportTest(unittest.TestCase):
         self.assertEqual(schema["outputs"]["pose_probs"]["classes"], list(POSE_CLASSES))
         self.assertEqual(schema["outputs"]["quality_probs"]["classes"], list(QUALITY_CLASSES))
         session = ort.InferenceSession(str(package / "m6.onnx"), providers=["CPUExecutionProvider"])
-        outputs = session.run(None, {"rgb": np.random.default_rng(1).random((2, 3, 64, 64), dtype=np.float32)})
+        outputs = session.run(None, {"rgb": np.random.default_rng(1).random((2, 3, 128, 128), dtype=np.float32)})
         self.assertEqual([output.shape for output in outputs], [(2, 6), (2, 4)])
         for output in outputs:
             np.testing.assert_allclose(output.sum(axis=1), 1, atol=1e-6)
+
+    def test_rejects_old_architecture(self):
+        self.data["arch"] = "m6_net_v1"
+        torch.save(self.data, self.checkpoint)
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            export_m6(self.checkpoint, self.root, "old")
 
     def test_rejects_class_mismatch(self):
         for key in ("pose_classes", "quality_classes"):

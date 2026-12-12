@@ -159,33 +159,51 @@ class SynthM1Dataset(_SynthDataset):
 
 
 class SynthM6Dataset(_SynthDataset):
-    def __init__(self, samples, size=128, train=True, seed=0, label_fn=None):
+    def __init__(self, samples, size=128, train=True, seed=0, label_fn=None,
+                 quality_augmentation=True):
         super().__init__(samples, size, train, seed)
         if label_fn is None:
             raise ValueError("label_fn gerekli")
         self.label_fn = label_fn
+        self.quality_augmentation = quality_augmentation
+
+    def _load(self, index):
+        # Pose needs the whole silhouette. Visible nose/eye landmarks can cover
+        # just one pixel or a small surface patch, especially in profile views.
+        # Keep this mask-first policy local to M6; M1's crop is unchanged.
+        sample = self.samples[index]
+        with Image.open(sample.rgb_path) as image:
+            rgb = np.asarray(image.convert("RGB"))
+        with np.load(sample.labels_path, allow_pickle=False) as data:
+            mask = data["mask"]
+        landmarks = {} if np.any(mask) else sample.landmarks_2d
+        box = compute_face_crop(landmarks, mask, *rgb.shape[:2])
+        rgb = _resize(_crop(rgb, box), self.size, Image.Resampling.BILINEAR) / 255.0
+        return sample, {"rgb": rgb}
 
     def __getitem__(self, index):
         sample, data = self._load(index)
         rgb = data["rgb"]
         meta = {"mirrored": False, "distortion": None, "blur_sigma": 0.0, "exposure_factor": 1.0}
-        if self.train:
-            rng = self._rng(index)
-            if rng.random() < 0.5:
-                kind = rng.choice(["blur", "overexposed", "underexposed"])
-                meta["distortion"] = str(kind)
-                if kind == "blur":
-                    sigma = float(rng.uniform(1.8, 3.5))
-                    meta["blur_sigma"] = sigma
-                    image = Image.fromarray(np.uint8(np.clip(rgb * 255, 0, 255)))
-                    rgb = np.asarray(image.filter(ImageFilter.GaussianBlur(sigma)), dtype=np.float32) / 255
-                else:
-                    factor = float(rng.uniform(*( (1.6, 2.2) if kind == "overexposed" else (0.25, 0.45) )))
-                    meta["exposure_factor"] = factor
-                    rgb = np.clip(rgb * factor, 0, 1)
-            if rng.random() < 0.5:
-                rgb = rgb[:, ::-1]
-                meta["mirrored"] = True
+        # Validation corruptions depend only on seed/index, never epoch or read
+        # order. Use the same 50% mixture as training, without validation flips.
+        rng = (self._rng(index) if self.train else
+               np.random.default_rng(np.random.SeedSequence([self.seed, 0, index])))
+        if self.quality_augmentation and rng.random() < 0.5:
+            kind = rng.choice(["blur", "overexposed", "underexposed"])
+            meta["distortion"] = str(kind)
+            if kind == "blur":
+                sigma = float(rng.uniform(1.8, 3.5))
+                meta["blur_sigma"] = sigma
+                image = Image.fromarray(np.uint8(np.clip(rgb * 255, 0, 255)))
+                rgb = np.asarray(image.filter(ImageFilter.GaussianBlur(sigma)), dtype=np.float32) / 255
+            else:
+                factor = float(rng.uniform(*( (1.6, 2.2) if kind == "overexposed" else (0.25, 0.45) )))
+                meta["exposure_factor"] = factor
+                rgb = np.clip(rgb * factor, 0, 1)
+        if self.train and rng.random() < 0.5:
+            rgb = rgb[:, ::-1]
+            meta["mirrored"] = True
         pose, quality = self.label_fn(sample, meta)
         return {"rgb": _tensor_image(rgb), "pose": torch.as_tensor(pose, dtype=torch.long),
                 "quality": torch.as_tensor(quality, dtype=torch.long)}

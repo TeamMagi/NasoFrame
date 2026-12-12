@@ -8,7 +8,7 @@ import math
 import shutil
 import unittest
 from contextlib import redirect_stdout
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -90,7 +90,7 @@ class M6TrainTests(unittest.TestCase):
             "epoch", "metrics", "pose_classes", "quality_classes", "class_counts",
         })
         self.assertEqual(checkpoint["schema_version"], 1)
-        self.assertEqual(checkpoint["arch"], "m6_net_v1")
+        self.assertEqual(checkpoint["arch"], M6Net.arch)
         self.assertEqual(checkpoint["config"], {"size": 64})
         self.assertEqual(checkpoint["dataset_version"], self.manifest["version"])
         self.assertEqual(checkpoint["seed"], 7)
@@ -127,12 +127,13 @@ class M6TrainTests(unittest.TestCase):
         model = M6Net()
         model.load_state_dict(checkpoint["state_dict"], strict=True)
         validation = SynthM6Dataset([s for s in samples if s.split == "validation"],
-                                    size=64, train=False, label_fn=m6._label_fn)
+                                    size=64, train=False, seed=7, label_fn=m6._label_fn)
         metrics = m6._evaluate(model, torch.utils.data.DataLoader(validation, batch_size=4), "cpu")
         self.assertEqual(metrics, checkpoint["metrics"])
         log.assert_called_once()
         args = log.call_args.args
         self.assertEqual(args[0], "http://127.0.0.1:5000")
+        self.assertEqual(args[2]["arch"], M6Net.arch)
         self.assertTrue(all(isinstance(value, (float, int)) for value in args[3].values()))
         self.assertEqual(set(args[4]), {"metrics.json", "manifest.json"})
         self.assertEqual(args[4]["metrics.json"]["pose_confusion_matrix"],
@@ -230,6 +231,23 @@ class M6TrainTests(unittest.TestCase):
         weights = m6._class_weights({"a": 8, "b": 2, "absent": 0}, "cpu")
         torch.testing.assert_close(weights, torch.tensor([0.625, 2.5, 0.0]))
         self.assertTrue(torch.isfinite(weights).all())
+
+    def test_dataset_mirror_flips_pixels_and_swaps_pose_exactly_once(self):
+        _, samples = load_synth_snapshot(self.root)
+        sample = replace(samples[0], camera={"eye_world": [1, 0, 1],
+                                             "target_world": [0, 0, 0]}, params={})
+        base = SynthM6Dataset([sample], size=32, train=False,
+                              quality_augmentation=False, label_fn=m6._label_fn)[0]
+        training = SynthM6Dataset([sample] * 32, size=32, seed=7,
+                                  quality_augmentation=False, label_fn=m6._label_fn)
+        seen = set()
+        for item in training:
+            pose = int(item['pose'])
+            seen.add(pose)
+            expected = base['rgb'] if pose == int(base['pose']) else base['rgb'].flip(2)
+            self.assertTrue(torch.equal(item['rgb'], expected))
+        self.assertEqual(seen, {POSE_CLASSES.index('left_3_4'),
+                                POSE_CLASSES.index('right_3_4')})
 
     def test_cuda_unavailable_and_empty_validation_fail_explicitly(self):
         with patch.object(torch.cuda, "is_available", return_value=False), \
