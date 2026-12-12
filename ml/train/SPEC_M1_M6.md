@@ -19,9 +19,9 @@ Mevcut `ml/train/m1.py` ve `ml/export/m1.py` (NASOM1V1 provası) değiştirilmez
   yeniden birimleştirme (arka plan 0); `uv` bilinear; `mask`, `region_seg` nearest.
 - `SynthM1Dataset`, `SynthM6Dataset` (`torch.utils.data.Dataset`): deterministik artırma (`seed + epoch`); M1 hafif parlaklık/kontrast;
   M6 kontrollü bulanıklık/pozlama + yatay aynalama (aynalamada `left_* ↔ right_*` takası).
-- M6 kırpması **maske öncelikli**: görünür landmark'lar (burun/göz) profilde tek piksele kadar küçülebildiği için kutu maskeden
-  hesaplanır; landmark'lar yalnız maske boşsa kullanılır. M1'in landmark öncelikli kırpması değişmez. Doğrulama kalite bozulması
-  epoch ve okuma sırasından bağımsız sabit tohumludur (%50 bozulma); doğrulamada yatay aynalama yoktur.
+- Hem **M1** hem **M6** kırpması **maske öncelikli**: gerçek FLAME 2023 Open'ın 4 referans landmark'ı profil veya örtülü
+  görünümlerde çöktüğü için kutu maskeden hesaplanır; `landmarks` yalnızca maske boşsa yedek olarak kullanılır.
+  M6 doğrulama kalite bozulması epoch ve okuma sırasından bağımsız sabit tohumludur (%50 bozulma); doğrulamada yatay aynalama yoktur.
 
 ### `ml/train/tracking.py`
 - `log_model_run(tracking_uri, experiment, params, metrics, json_artifacts: dict[str, dict | str]) -> str`:

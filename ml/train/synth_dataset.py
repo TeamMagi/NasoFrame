@@ -132,7 +132,8 @@ class _SynthDataset(Dataset):
         with np.load(sample.labels_path, allow_pickle=False) as data:
             labels = {key: data[key] for key in ("cam_normal", "uv", "mask", "region_seg")}
         h, w = rgb.shape[:2]
-        box = compute_face_crop(sample.landmarks_2d, labels["mask"], h, w)
+        landmarks = {} if np.any(labels["mask"]) else sample.landmarks_2d
+        box = compute_face_crop(landmarks, labels["mask"], h, w)
         return sample, crop_and_resize(rgb, labels, box, self.size)
 
 
@@ -168,9 +169,9 @@ class SynthM6Dataset(_SynthDataset):
         self.quality_augmentation = quality_augmentation
 
     def _load(self, index):
-        # Pose needs the whole silhouette. Visible nose/eye landmarks can cover
-        # just one pixel or a small surface patch, especially in profile views.
-        # Keep this mask-first policy local to M6; M1's crop is unchanged.
+        # Pose and silhouette need the whole face mask. Visible nose/eye landmarks
+        # can cover just one pixel or a small surface patch, especially in profile
+        # views. Both M1 and M6 use mask-first cropping (M1 via _SynthDataset).
         sample = self.samples[index]
         with Image.open(sample.rgb_path) as image:
             rgb = np.asarray(image.convert("RGB"))

@@ -146,11 +146,28 @@ class SynthDatasetTests(unittest.TestCase):
                 m6 = SynthM6Dataset([sparse], size=32, train=False,
                                     quality_augmentation=False, label_fn=lambda s, m: (0, 0))
                 np.testing.assert_array_equal(m6[0]['rgb'].permute(1, 2, 0), expected)
-                # Regression guard: M1 retains its existing landmark-first crop.
-                old_box = compute_face_crop(landmarks, labels['mask'], 64, 64)
-                old = crop_and_resize(rgb, labels, old_box, 32)['rgb']
                 m1 = SynthM1Dataset([sparse], size=32, train=False)
-                np.testing.assert_array_equal(m1[0]['rgb'].permute(1, 2, 0), old)
+                np.testing.assert_array_equal(m1[0]['rgb'].permute(1, 2, 0), expected)
+
+    def test_m1_falls_back_to_landmarks_when_mask_is_empty(self):
+        _, samples = load_synth_snapshot(self.root)
+        sample = samples[0]
+        with np.load(sample.labels_path) as archive:
+            labels = dict(archive)
+        zero_mask = np.zeros_like(labels['mask'])
+        labels['mask'] = zero_mask
+        empty_labels = self.root / 'empty_mask_labels.npz'
+        np.savez(empty_labels, **labels)
+
+        rgb = np.asarray(Image.open(sample.rgb_path).convert('RGB'))
+        landmarks = {'a': [4, 6, True], 'b': [20, 22, True]}
+        fallback_box = compute_face_crop(landmarks, zero_mask, 64, 64)
+        self.assertNotEqual(fallback_box, compute_face_crop({}, zero_mask, 64, 64))
+        expected = crop_and_resize(rgb, labels, fallback_box, 32)['rgb']
+
+        sparse = replace(sample, labels_path=empty_labels, landmarks_2d=landmarks)
+        m1 = SynthM1Dataset([sparse], size=32, train=False)
+        np.testing.assert_array_equal(m1[0]['rgb'].permute(1, 2, 0), expected)
 
     def test_m6_validation_quality_is_fixed_across_epochs_and_read_order(self):
         _, samples = load_synth_snapshot(self.root)

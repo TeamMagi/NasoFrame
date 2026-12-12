@@ -17,6 +17,8 @@ import numpy as np
 import torch
 from torch import nn
 
+FLAME_VERTEX_COUNT = 5023
+
 
 @dataclass
 class PackageSpec:
@@ -28,6 +30,97 @@ class PackageSpec:
     preprocess: dict
     metrics: dict
     extra_notes: str = ""
+    template_source: str = "sentetik (belirtilmedi)"
+    contract_manifest: dict | None = None
+
+
+def load_snapshot_manifest(snapshot: str | Path) -> Mapping:
+    """Read a snapshot manifest JSON object from a snapshot directory or file."""
+    path = Path(snapshot)
+    manifest_path = path if path.is_file() else path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, Mapping):
+        raise ValueError("snapshot manifest must be a JSON object")  # noqa: TRY004
+    return manifest
+
+
+def _extract_vertex_count(source: Mapping | None) -> int | None:
+    if not isinstance(source, Mapping):
+        return None
+    model = source.get("model")
+    config = source.get("config")
+    for candidate in (
+        model.get("vertex_count") if isinstance(model, Mapping) else None,
+        source.get("vertex_count"),
+        config.get("vertex_count") if isinstance(config, Mapping) else None,
+        source.get("template_vertex_count"),
+    ):
+        if type(candidate) is int and candidate > 0:
+            return candidate
+    nested = source.get("manifest")
+    if isinstance(nested, Mapping):
+        nested_model = nested.get("model")
+        candidate = nested_model.get("vertex_count") if isinstance(nested_model, Mapping) else nested.get("vertex_count")
+        if type(candidate) is int and candidate > 0:
+            return candidate
+    return None
+
+
+def resolve_template_metadata(
+    manifest: Mapping | None = None,
+    checkpoint: Mapping | None = None,
+) -> tuple[str, str | None]:
+    """Return (template_source, license_attribution) from snapshot or checkpoint metadata."""
+    vertex_count = _extract_vertex_count(manifest)
+    if vertex_count is None:
+        vertex_count = _extract_vertex_count(checkpoint)
+    if vertex_count == FLAME_VERTEX_COUNT:
+        return (
+            "FLAME 2023 Open (5023 köşe, CC-BY-4.0)",
+            "FLAME 2023 Open (CC-BY-4.0) şablon geometrisi üzerinde sentetik eğitim",
+        )
+    if vertex_count is not None:
+        return (
+            f"sentetik fikstür ({vertex_count} köşe; FLAME 2023 Open değil)",
+            None,
+        )
+    return ("sentetik (şablon köşe sayısı kaydedilmedi)", None)
+
+
+def build_contract_manifest(
+    *,
+    name: str,
+    version: str,
+    inputs: list[dict],
+    outputs: list[dict],
+    size: int,
+    attribution: str | None,
+) -> dict:
+    """Build a ModelManifest dictionary aligned with crates/contracts/src/model.rs."""
+    return {
+        "schema_version": 1,
+        "name": name,
+        "version": version,
+        "file": {"path": f"{name}.onnx", "sha256": "0" * 64, "size_bytes": 0},
+        "inputs": inputs,
+        "outputs": outputs,
+        "preprocess": {
+            "width": size,
+            "height": size,
+            "color": "rgb",
+            "layout": "nchw",
+            "pixel_scale": 1.0 / 255.0,
+            "mean": [0.0, 0.0, 0.0],
+            "std": [1.0, 1.0, 1.0],
+        },
+        "license": {
+            "code": "NasoFrame-Proprietary",
+            "weights": "NasoFrame-Proprietary",
+            "training_data": "sentetik",
+            "attribution": attribution,
+        },
+        "encrypted": False,
+    }
 
 
 def _outputs(value) -> tuple[torch.Tensor, ...]:
@@ -364,7 +457,7 @@ yalnız sentetik; veri sürümü {spec.dataset_version}; gerçek kişi verisi yo
 - PyTorch: BSD-3-Clause (BSD-3).
 - ONNX: Apache-2.0.
 - ONNX Runtime (ORT): MIT.
-- FLAME 2023 Open — şablon geometrisi; kendi lisans koşulları geçerlidir.
+- Şablon geometrisi: {spec.template_source}.
 
 ## Metrikler
 | Metrik | Değer |
@@ -408,7 +501,8 @@ def write_model_package(
     with TemporaryDirectory(prefix=".package-", dir=parent) as folder:
         candidate = Path(folder) / "payload"
         candidate.mkdir()
-        shutil.copyfile(onnx_path, candidate / f"{spec.model_name}.onnx")
+        packaged_onnx = candidate / f"{spec.model_name}.onnx"
+        shutil.copyfile(onnx_path, packaged_onnx)
         if fp16_onnx is not None:
             shutil.copyfile(fp16_onnx, candidate / f"{spec.model_name}_fp16.onnx")
         for name, value in (
@@ -417,6 +511,20 @@ def write_model_package(
             ("metrics.json", spec.metrics),
         ):
             (candidate / name).write_text(_json(value), encoding="utf-8")
+        if spec.contract_manifest is not None:
+            if not isinstance(spec.contract_manifest, Mapping):
+                raise TypeError("contract_manifest must be a mapping")
+            manifest = copy.deepcopy(dict(spec.contract_manifest))
+            if manifest.get("encrypted") is not False:
+                raise ValueError("contract_manifest.encrypted must be False")
+            with packaged_onnx.open("rb") as stream:
+                onnx_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+            manifest["file"] = {
+                "path": f"{spec.model_name}.onnx",
+                "sha256": onnx_sha256,
+                "size_bytes": packaged_onnx.stat().st_size,
+            }
+            (candidate / "manifest.json").write_text(_json(manifest), encoding="utf-8")
         (candidate / "MODEL_CARD.md").write_text(_model_card(spec), encoding="utf-8")
         files = []
         for path in sorted(candidate.iterdir()):

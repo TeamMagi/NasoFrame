@@ -15,7 +15,9 @@ from torch import nn
 from ml.export.package import (
     PackageSpec,
     _reference,
+    build_contract_manifest,
     export_onnx_with_parity,
+    resolve_template_metadata,
     write_model_package,
 )
 
@@ -291,7 +293,7 @@ class ModelPackageTests(unittest.TestCase):
             "yalnız sentetik",
             "veri sürümü deadbeef1234",
             "gerçek kişi verisi yok",
-            "FLAME 2023 Open",
+            "- Şablon geometrisi: sentetik (belirtilmedi).",
             "BSD-3",
             "Apache-2.0",
             "MIT",
@@ -303,6 +305,7 @@ class ModelPackageTests(unittest.TestCase):
             "Ek doğrulama gerekli.",
         ):
             self.assertIn(text, card)
+        self.assertNotIn("FLAME 2023 Open", card)
 
     def test_optional_fp16_is_omitted(self):
         target = self.write()
@@ -339,6 +342,83 @@ class ModelPackageTests(unittest.TestCase):
                 self.spec.version = value
                 with self.assertRaises(ValueError):
                     self.write()
+
+    def test_contract_manifest_written_hashed_and_not_mutated(self):
+        contract_manifest = build_contract_manifest(
+            name="tiny",
+            version="v1",
+            inputs=[{"name": "rgb", "dtype": "f32", "shape": [None, 3, 8, 8]}],
+            outputs=[{"name": "features", "dtype": "f32", "shape": [None, 2, 8, 8]}],
+            size=8,
+            attribution="FLAME 2023 Open (CC-BY-4.0) şablon geometrisi üzerinde sentetik eğitim",
+        )
+        original = copy.deepcopy(contract_manifest)
+        self.spec.template_source = "FLAME 2023 Open (5023 köşe, CC-BY-4.0)"
+        self.spec.contract_manifest = contract_manifest
+        target = self.write()
+        self.assertEqual(contract_manifest, original)
+        package_manifest = json.loads((target / "package.json").read_text(encoding="utf-8"))
+        file_entries = {entry["path"]: entry for entry in package_manifest["files"]}
+        self.assertIn("manifest.json", file_entries)
+        manifest_bytes = (target / "manifest.json").read_bytes()
+        self.assertEqual(
+            file_entries["manifest.json"]["sha256"],
+            hashlib.sha256(manifest_bytes).hexdigest(),
+        )
+        self.assertEqual(file_entries["manifest.json"]["bytes"], len(manifest_bytes))
+
+        written = json.loads(manifest_bytes.decode("utf-8"))
+        self.assertEqual(written["schema_version"], 1)
+        self.assertEqual(written["name"], "tiny")
+        self.assertEqual(written["version"], "v1")
+        self.assertEqual(
+            written["file"],
+            {
+                "path": "tiny.onnx",
+                "sha256": hashlib.sha256(self.onnx.read_bytes()).hexdigest(),
+                "size_bytes": len(self.onnx.read_bytes()),
+            },
+        )
+        self.assertEqual(written["inputs"][0]["dtype"], "f32")
+        self.assertIsNone(written["inputs"][0]["shape"][0])
+        self.assertEqual(written["preprocess"]["color"], "rgb")
+        self.assertEqual(written["preprocess"]["layout"], "nchw")
+        self.assertIs(written["encrypted"], False)
+        card = (target / "MODEL_CARD.md").read_text(encoding="utf-8")
+        self.assertIn("- Şablon geometrisi: FLAME 2023 Open (5023 köşe, CC-BY-4.0).", card)
+
+    def test_contract_manifest_rejects_encrypted_or_invalid_without_publishing(self):
+        for idx, bad in enumerate(({"encrypted": True}, {"schema_version": 1}, "invalid")):
+            with self.subTest(bad=bad):
+                self.spec.version = f"bad-{idx}"
+                self.spec.contract_manifest = bad
+                with self.assertRaises((ValueError, TypeError)):
+                    self.write()
+                self.assertFalse((self.root / "packages" / "tiny" / f"bad-{idx}").exists())
+
+    def test_resolve_template_metadata_variants(self):
+        self.assertEqual(
+            resolve_template_metadata(manifest={"model": {"vertex_count": 5023}}),
+            (
+                "FLAME 2023 Open (5023 köşe, CC-BY-4.0)",
+                "FLAME 2023 Open (CC-BY-4.0) şablon geometrisi üzerinde sentetik eğitim",
+            ),
+        )
+        self.assertEqual(
+            resolve_template_metadata(checkpoint={"model": {"vertex_count": 222}}),
+            ("sentetik fikstür (222 köşe; FLAME 2023 Open değil)", None),
+        )
+        self.assertEqual(
+            resolve_template_metadata(
+                manifest={"model": {"vertex_count": 222}},
+                checkpoint={"model": {"vertex_count": 5023}},
+            ),
+            ("sentetik fikstür (222 köşe; FLAME 2023 Open değil)", None),
+        )
+        self.assertEqual(
+            resolve_template_metadata(checkpoint={"vertex_count": True}),
+            ("sentetik (şablon köşe sayısı kaydedilmedi)", None),
+        )
 
 
 if __name__ == "__main__":
