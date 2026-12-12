@@ -17,6 +17,53 @@ env:
   RUST_TOOLCHAIN: "1.100.1"
 
 jobs:
+  inference:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            archive: onnxruntime-linux-x64-1.31.0.tgz
+            sha256: cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57
+            library: libonnxruntime.so
+          - os: macos-latest
+            archive: onnxruntime-osx-arm64-1.31.0.tgz
+            sha256: 1031b36dd3bdaa8d976a6130d9cf2a05e9be320b93ae804f8427b91dc3432afc
+            library: libonnxruntime.dylib
+          - os: windows-latest
+            archive: onnxruntime-win-x64-1.31.0.zip
+            sha256: 3958d8a44984160692c1b4ffd0de3cb48f8c39f9d34bb31e433db06e30b82195
+            library: onnxruntime.dll
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: ONNX Runtime indir ve doğrula
+        shell: bash
+        env:
+          ORT_ARCHIVE: ${{ matrix.archive }}
+          ORT_SHA256: ${{ matrix.sha256 }}
+          ORT_LIBRARY: ${{ matrix.library }}
+        run: |
+          curl --fail --location --retry 3 -o "$ORT_ARCHIVE" "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/$ORT_ARCHIVE"
+          echo "$ORT_SHA256  $ORT_ARCHIVE" | shasum -a 256 -c
+          mkdir -p ort-runtime
+          if [[ "$ORT_ARCHIVE" == *.zip ]]; then
+            unzip -q "$ORT_ARCHIVE" -d ort-runtime
+          else
+            tar -xzf "$ORT_ARCHIVE" -C ort-runtime
+          fi
+          library_path="$(pwd)/ort-runtime/${ORT_ARCHIVE%.tgz}"
+          library_path="${library_path%.zip}/lib/$ORT_LIBRARY"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            library_path="$(cygpath -w "$library_path")"
+          fi
+          echo "ORT_DYLIB_PATH=$library_path" >> "$GITHUB_ENV"
+          echo "NASO_REQUIRE_ORT=1" >> "$GITHUB_ENV"
+      - run: cargo test --locked -p naso-license -p naso-perceive
+
   fmt:
     runs-on: ubuntu-latest
     steps:
