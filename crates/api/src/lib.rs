@@ -15,8 +15,9 @@ mod server;
 mod sse;
 
 pub use auth::{SessionToken, TokenError};
-pub use fake::{FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, PackagedOutput, fake_stages};
+pub use fake::{FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, fake_stages};
 pub use fixture::{fixture_glb, fixture_mesh, fixture_result};
+pub use naso_contracts::PackagedOutput;
 pub use routes::{API_VERSION, AppState, MAX_BODY_BYTES, router};
 pub use security::{DEFAULT_ALLOWED_ORIGINS, SecurityError, SecurityPolicy, is_host_allowed};
 pub use server::{AddrError, DEFAULT_ADDR, bind, parse_listen_addr, serve};

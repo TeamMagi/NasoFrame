@@ -4,7 +4,7 @@ use std::{
 };
 
 use naso_contracts::{
-    Artifacts, CancelToken, ErrorCode, ErrorInfo, GeometryResult, Stage, StageContext, StageError,
+    Artifacts, CancelToken, ErrorCode, ErrorInfo, PackagedOutput, Stage, StageContext, StageError,
     StageKind,
 };
 use naso_queue::{ClaimedJob, JobWorkSource};
@@ -41,14 +41,6 @@ impl Default for FakeConfig {
 
 /// Bu medya kimliği, algılama aşamasında yüz bulunamadı hatasını tetikler.
 pub const FAKE_NO_FACE_FILE_ID: &str = "fake:no_face";
-
-/// Paketleme aşamasının çıktı deposuna yerleştirdiği sahte hat sonucu.
-pub struct PackagedOutput {
-    /// Fikstür GLB baytları.
-    pub glb: Vec<u8>,
-    /// Geçerli fikstür geometri sonucu.
-    pub result: GeometryResult,
-}
 
 struct IngestDone;
 struct PerceiveDone;

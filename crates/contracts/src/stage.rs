@@ -1,4 +1,4 @@
-use crate::{ErrorCode, JobId, JobRequest, StageError};
+use crate::{ErrorCode, GeometryResult, JobId, JobRequest, StageError};
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
@@ -25,6 +25,15 @@ pub enum StageKind {
     Texture,
     /// Çıktı paketleme.
     Package,
+}
+
+/// Paketleme aşamasının kuyruğa teslim edilecek son çıktısı.
+#[derive(Clone)]
+pub struct PackagedOutput {
+    /// Paketlenmiş GLB baytları.
+    pub glb: Vec<u8>,
+    /// Geometri sonucu.
+    pub result: GeometryResult,
 }
 
 /// Türe göre saklanan aşama çıktıları.
