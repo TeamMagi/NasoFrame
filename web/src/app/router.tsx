@@ -21,7 +21,7 @@ export const routes: RouteObject[] = [{
     { path: '/', element: <Navigate to="/yukleme" replace /> },
     { path: '/yukleme', element: <UploadPage /> },
     { path: '/isler', element: <JobsPage /> },
-    { path: '/goruntuleyici', element: <ViewerRoute /> },
+    { path: '/goruntuleyici/:jobId?', element: <ViewerRoute /> },
     { path: '/hastalar', element: <PatientsPage /> },
     { path: '*', element: <NotFoundPage /> },
   ],

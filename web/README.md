@@ -44,3 +44,12 @@ kamera +Z üzerinde 0,6 m uzaktan orijine bakar. WebGL yoksa hata mesajı göste
 ## Sentetik kafa ve rig fikstürü
 
 `fixtures/synthetic-head/` (`head.glb`, `head.rig.json`): parametrik, gerçek yüz ya da FLAME verisi içermez. Rig, `docs/contracts/rig/README.md` sözleşmesine uyar; `template_hash` Rust'taki FNV-1a ile aynı hesaplanır. Üreteç `src/fixtures/synthetic/`; yeniden üretim `npm run fixtures:update`, testler diskteki dosyanın bayt bayt aynı üretildiğini denetler.
+
+## Görüntüleyici (SAD-3)
+
+- Rota: `#/goruntuleyici/:jobId?`; sahte modda iş seçilmezse sentetik örnek açılır.
+- 1–6 görünüm seçer, 0 görünümü sıfırlar; metin alanlarında kısayollar çalışmaz.
+- Eksen ve görünüm kararları: [ADR 0007](../docs/adr/0007-goruntuleyici-ekseni-ve-gorunumler.md).
+- Model yükleyici GLB içindeki dış kaynak isteklerini engeller.
+- Köşe sırası kaynak taraması ve GLB testleriyle korunur.
+- Yerel GLB dosyası açma yalnız geliştirme modunda kullanılabilir.

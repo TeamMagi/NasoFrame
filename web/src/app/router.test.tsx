@@ -10,14 +10,16 @@ beforeEach(async () => {
   // jsdom gerçek WebGL bağlamı sağlamaz; hata yolu deterministik çalışır.
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('Uygulama yönlendirmesi', () => {
   it.each([
     ['/yukleme', 'Yükleme'],
     ['/isler', 'İşler / İlerleme'],
     ['/goruntuleyici', 'Görüntüleyici'],
+    ['/goruntuleyici/test-is', 'Görüntüleyici'],
     ['/hastalar', 'Hastalar'],
     ['/bilinmeyen', '404 — Sayfa bulunamadı'],
   ])('%s doğru sayfayı gösterir', async (path, title) => {
@@ -28,6 +30,7 @@ describe('Uygulama yönlendirmesi', () => {
       if (path === '/goruntuleyici') {
         expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('viewer.webglError'));
       }
+      if (path.startsWith('/goruntuleyici')) expect(screen.getByRole('link', { name: 'Görüntüleyici' })).toHaveAttribute('aria-current', 'page');
     } finally { router.dispose(); }
   });
 

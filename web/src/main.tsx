@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
+import { ApiProvider } from './api/ApiContext';
 import { router } from './app/router';
 import { initI18n } from './i18n';
 import './design/tokens.css';
@@ -16,7 +17,7 @@ async function bootstrap() {
     root.textContent = 'Uygulama başlatılamadı.';
     return;
   }
-  createRoot(root).render(<StrictMode><RouterProvider router={router} /></StrictMode>);
+  createRoot(root).render(<StrictMode><ApiProvider><RouterProvider router={router} /></ApiProvider></StrictMode>);
 }
 
 void bootstrap();
