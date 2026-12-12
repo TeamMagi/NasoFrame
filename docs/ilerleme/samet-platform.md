@@ -12,6 +12,7 @@ Son güncelleme: 2026-12-12. Kaynak görev listesi: [URUN_PLANI.md §11.3](../UR
 | SAM-4 | Şifreli SQLite iş deposu, şema geçişi ve yeniden başlatma | ✅ Kalıcılık kabul testi ve tam WSL test koşusu geçti. Gerçek anahtar deposu testi ilk kez Windows CI'da koşacak | `crates/store`, `crates/queue`, `crates/api` | İşler, iptal istekleri ve GLB sonuçları diskte saklanır. Yarım kalan işler aynı kimlikle yeniden kuyruğa girer. [ADR 0007](../adr/0007-kalici-is-deposu.md) |
 | SAM-5 | Şifreli dosya deposu, imha, şifreli yedekleme / geri yükleme | ✅ Yedekten geri yükleme testleri geçiyor; [ADR 0011](../adr/0011-dosya-deposu-imha-ve-yedekleme.md) ekip onayı bekliyor | `crates/store`, `crates/queue` | `FileStore` (dosya başına anahtar, 64 KiB parçalı akış şifreleme), bitmiş iş silme, kurtarma anahtarlı tam yedek ve geri yükleme, toplu imha. Yedek zamanlaması ve arayüzü yok; `naso-api-dev` henüz dosya deposunu kullanmıyor (yükleme ucu SAM-9/SAM-13) |
 | SAM-6 | Süreç içi kuyruk + worker; aşama çatısı: zaman aşımı, iptal, yeniden deneme, yedek zinciri, GPU semaforu | ✅ Sahte aşamalarla zincir testleri geçiyor; [ADR 0010](../adr/0010-worker-ve-asama-catisi.md) ekip onayı bekliyor | `crates/worker`, `crates/queue` | `Pipeline` + `Worker` (tek seferde tek iş), `GpuSemaphore` (varsayılan 1 izin). `PackagedOutput` `contracts`'a taşındı. Gerçek aşamaların bağlanması SAM-9'da; `naso-api-dev` hâlâ sahte koşucuyu kullanıyor |
+| SAM-7 | `ort` sarmalayıcı + imzalı model paketi yükleyici | Yarım: kod ve yerel testler tamam, kabul ölçütü (üç platformda çalışma) CI'da doğrulanacak; [ADR 0012](../adr/0012-model-calisma-zamani-ve-imzali-paket.md) ekip onayı bekliyor | `crates/perceive`, `crates/license`, `.github/workflows/ci.yml` | Ed25519 imzalı paket (`naso-model-sign` ile imzalanır), ONNX Runtime 1.31.0 çalışma anında yüklenir; `Auto`, CPU ve macOS'ta CoreML. CUDA ve DirectML lisans kararına kadar kapalı |
 
 SAM-1/SAM-2 sonunda CI'ın komutları yerelde (Windows, MSVC, Rust 1.100.1) geçti: 306 test, `cargo deny --all-features check` temiz. GitHub'da `develop` push'larında ve PR #2'de de yeşil. Gerçek FLAME dosyası isteyen 3 test, dosya olmadığında erken dönüyor (anatomy, parity, flame_contracts); CI'da da öyle olacak.
 
@@ -25,6 +26,8 @@ SAM-6 için WSL'de workspace `clippy -D warnings` ve 446 testin tamamı geçti, 
 
 SAM-5 için WSL'de `naso-store` ve `naso-queue` testleri (55) geçti; testler sentetik anahtar ve veri kullanıyor. Windows Credential Manager'a anahtar kurma/silme ve Windows dosya davranışı bu makinede koşulamadı (Smart App Control); ilk koşu Windows CI'da. Windows, içinde açık dosya olan dizini taşıtmadığı için geri yükleme kilitleri taşımadan sonra alıyor; virüs tarayıcısı kaynaklı geçici redde karşı taşıma yeniden deneniyor.
 
+SAM-7 için WSL'de gerçek ONNX Runtime 1.31.0 ile `naso-license` ve `naso-perceive` testleri (20) geçti, atlanan yok; macOS hedefine çapraz `clippy` temiz ve CI'ın indirdiği macOS ile Windows arşivlerinin SHA-256 değerleri doğrulandı. SAM-5 ve SAM-7 birlikteyken WSL'de workspace `clippy -D warnings` temiz, 493 testin tamamı geçti, `cargo fmt --check` ve `cargo deny` temiz. macOS ve Windows'ta gerçek çıkarım ilk kez CI'da koşacak.
+
 ## Açık işler
 
 - SAM-2: Sadık PR #2'yi iki madde netleşince onaylayacak: (1) `facemodel::rig::Measurements`'taki `NaN` → `Option` (`NaN` JSON'da `null` yazılıyor ve geri okunamıyor), (2) rig tiplerinin `contracts`'a taşınması ([ADR 0005](../adr/0005-sozlesmeler-v0.md) açık maddesi). İkisi de Serhat'ın `facemodel` crate'ine dokunuyor. Sadık, `percent` birimi ve `depth` ölçek kaynağının aynı PR'a girmesini de iyi buluyor. Ekibin ADR 0005 açık maddelerine kararından sonra ADR "kabul edildi", SAM-2 ✅ yapılacak.
@@ -32,9 +35,11 @@ SAM-5 için WSL'de `naso-store` ve `naso-queue` testleri (55) geçti; testler se
 - SAM-4/SAM-5: Windows CI'da gerçek anahtar deposu testlerinin ilk koşusu izlenecek, kırmızı olursa düzeltilecek.
 - SAM-5: kurtarma anahtarının kliniğe bir kez gösterilmesi, kaybolursa yedeklerin açılamayacağı uyarısı ve yarım kalan geri yüklemenin açıklanması arayüzün işi (SAD-12). Yedek zamanlaması ve saklama süresi kararı açık; eski yedeklerin imhası kliniğin sorumluluğunda (KVKK kılavuzuna yazılmalı).
 - SAM-6 sonrası, aşama sahipleri (SER, GOR, SAM) için: `Stage::run` uzun işlerde `ctx.cancel().check()` çağırmalı (çağırmayan aşama terk edilse de GPU iznini tutar) ve panik mesajına hasta verisi koymamalı ([ADR 0010](../adr/0010-worker-ve-asama-catisi.md)). Varsayılan süreler SAM-12 ölçümlerinden sonra ayarlanacak.
+- SAM-7: CI'daki `inference` işinin üç platformda ilk koşusu izlenecek; yeşilse SAM-7 ✅ yapılacak.
+- SAM-7: model testlerini yerelde koşmak isteyen (SAM, GOR) ONNX Runtime 1.31.0'ı indirip `ORT_DYLIB_PATH` ile göstermeli. DirectML ve CUDA/cuDNN lisans kararı ([LISANS_KAYDI.md](../LISANS_KAYDI.md) "Karar bekliyor") ve üretim model imza anahtarının üretilmesi (SAM-9 öncesi) açık.
 - SAM-15 kullanıcıları ve rolleri eklerken 401/403 için ayrı hata kodlarını ve `Origin` göndermeyen istekleri gözden geçirmeli.
 - GitHub'da `main` dal koruması (PR + onay + yeşil CI zorunlu) açılacak; repo yöneticisi gerekir.
-- CI yalnız Windows'ta test ediyor. Platform kararı (plan §14, madde 2) kapanınca macOS eklenecek.
+- CI'ın tam test koşusu yalnız Windows'ta; `naso-license` ve `naso-perceive` ayrıca `inference` işinde Linux, macOS ve Windows'ta koşuyor. Platform kararı (plan §14, madde 2) kapanınca tam koşuya macOS eklenecek.
 - GPU testleri CI'da koşulmuyor (gerçek GPU yok); `render` değişince yerelde `cargo test -p naso-render --features gpu`.
 
 ## Windows geliştirme ortamı
