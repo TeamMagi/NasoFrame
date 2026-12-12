@@ -102,7 +102,6 @@ export function createHttpApi(options: {
     const abort = () => { controller.abort(); cancelReader(); };
     subscription.signal?.addEventListener('abort', abort, { once: true });
     if (subscription.signal?.aborted) abort();
-    let lastId: string | null = null;
     let retryMs = options.reconnectDelayMs ?? 1000;
     let reconnects = 0;
     const maxReconnects = typeof subscription.maxReconnects === 'number'
@@ -124,9 +123,9 @@ export function createHttpApi(options: {
           }
         };
         try {
-          const requestHeaders = headers('text/event-stream');
-          if (lastId !== null && lastId !== '') requestHeaders.set('Last-Event-ID', lastId);
-          const response = await request(`${jobPath(jobId)}/events`, { headers: requestHeaders, signal });
+          // Last-Event-ID bilerek gönderilmez: sunucu geçmişi yeniden oynatmaz ve başlık varsa bitmiş işe
+          // 204 döner. Kopma sırasında biten işin son durumu ancak başlıksız istekte gelir (ADR 0006 madde 5).
+          const response = await request(`${jobPath(jobId)}/events`, { headers: headers('text/event-stream'), signal });
           if (response.status === 204) return;
           if (!response.ok) {
             const seconds = response.headers.get('Retry-After');
@@ -143,7 +142,6 @@ export function createHttpApi(options: {
           let eventsInStream = 0;
           const parser = createSseParser((message) => {
             if (terminal || signal.aborted) return;
-            if (message.id !== null) lastId = message.id;
             let value: unknown;
             try {
               value = JSON.parse(message.data);

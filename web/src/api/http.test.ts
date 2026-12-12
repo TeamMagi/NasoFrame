@@ -274,7 +274,7 @@ describe('Fetch tabanlı SSE aboneliği', () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
-  it('akış kopunca Last-Event-ID ile bağlanır, yeni snapshot dahil tüm olayları iletir', async () => {
+  it('akış kopunca yeniden bağlanır, yeni snapshot dahil tüm olayları iletir', async () => {
     const first = progress('running');
     const snapshot = progress('running', 'Yeni anlık durum.');
     const last = progress('succeeded');
@@ -285,8 +285,24 @@ describe('Fetch tabanlı SSE aboneliği', () => {
     await api.subscribe('1', (value) => received.push(value), { onError });
     expect(received).toEqual([first, snapshot, last]);
     expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'network' }));
-    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).has('Last-Event-ID')).toBe(false);
-    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('Last-Event-ID')).toBe('9');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('kopma sırasında biten işin son durumunu iletir', async () => {
+    const last = progress('succeeded');
+    let calls = 0;
+    // Sunucu gibi davranır: Last-Event-ID varsa bitmiş işe 204, yoksa son anlık durumu döner.
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      calls += 1;
+      if (calls === 1) return streamResponse([event(progress('running'), '9')]);
+      if (new Headers(init?.headers).has('Last-Event-ID')) return new Response(null, { status: 204 });
+      return streamResponse([event(last, '1')]);
+    });
+    const api = createHttpApi({ baseUrl, fetch: fetcher, reconnectDelayMs: 0 });
+    const received: ProgressEvent[] = [];
+    await api.subscribe('1', (value) => received.push(value));
+    expect(received.at(-1)).toEqual(last);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it('SSE retry değerini bağlantılar arasında korur', async () => {
@@ -302,7 +318,6 @@ describe('Fetch tabanlı SSE aboneliği', () => {
     await vi.advanceTimersByTimeAsync(15);
     await pending;
     expect(fetcher).toHaveBeenCalledTimes(3);
-    expect(new Headers(fetcher.mock.calls[2]?.[1]?.headers).get('Last-Event-ID')).toBe('1');
   });
 
   it('büyük SSE retry değerinde en çok 60000 ms bekler', async () => {
@@ -327,7 +342,7 @@ describe('Fetch tabanlı SSE aboneliği', () => {
       .toEqual(['Bearer ilk', 'Bearer ikinci']);
   });
 
-  it('okuyucu hatasında son id korunarak yeniden bağlanır', async () => {
+  it('okuyucu hatasında yeniden bağlanır', async () => {
     let reads = 0;
     const response = new Response(new ReadableStream<Uint8Array>({
       pull(controller) {
@@ -337,7 +352,7 @@ describe('Fetch tabanlı SSE aboneliği', () => {
     }), { headers: { 'Content-Type': 'text/event-stream' } });
     const { api, fetcher } = setup(response, new Response(null, { status: 204 }));
     await api.subscribe('1', () => undefined);
-    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('Last-Event-ID')).toBe('42');
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it('yalnız anlık durum gönderen bağlantılarda maxReconnects sınırından sonra reddeder', async () => {
