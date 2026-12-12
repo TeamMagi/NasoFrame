@@ -11,8 +11,9 @@ use naso_api::{
     AppState, FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, MAX_BODY_BYTES, SessionToken, router,
 };
 use naso_contracts::{
-    ErrorCode, ErrorInfo, GeometryResult, JobId, JobRequest, JobState, JobStatusResponse,
-    MediaKind, ProgressEvent, QualityMode, ScaleSource, StageKind, ViewLabel,
+    CaptureValidation, ErrorCode, ErrorInfo, FrameSource, GeometryResult, IntrinsicsSource,
+    IssueCode, JobId, JobRequest, JobState, JobStatusResponse, MediaKind, ProgressEvent,
+    QualityMode, ScaleSource, Severity, StageKind, ViewLabel,
 };
 use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, QueueError, QueueLimits, Subscription};
 use serde_json::{Value, json};
@@ -39,6 +40,14 @@ const SCHEMAS: &[&str] = &[
     "NoseMeasurements",
     "ViewUse",
     "SkippedView",
+    "CaptureValidation",
+    "PhotoInfo",
+    "ValidationIssue",
+    "Intrinsics",
+    "IntrinsicsSource",
+    "FrameSource",
+    "Severity",
+    "IssueCode",
 ];
 
 #[test]
@@ -154,6 +163,10 @@ fn documented_status_codes_match_table() {
 
 fn assert_rust_example(name: &str, example: &Value) {
     match name {
+        "CaptureValidation" => serde_json::from_value::<CaptureValidation>(example.clone())
+            .unwrap()
+            .validate()
+            .unwrap(),
         "JobRequest" => serde_json::from_value::<JobRequest>(example.clone())
             .unwrap()
             .validate()
@@ -185,6 +198,7 @@ fn check_example(doc: &Value, schema: &Value, example: &Value) {
         "ProgressEvent",
         "ErrorInfo",
         "GeometryResult",
+        "CaptureValidation",
     ] {
         if schema.get("$ref").and_then(Value::as_str)
             == Some(format!("#/components/schemas/{name}").as_str())
@@ -264,6 +278,7 @@ fn contract_fixtures_satisfy_schemas() {
         ("job_status", "JobStatusResponse"),
         ("progress_event", "ProgressEvent"),
         ("geometry_result", "GeometryResult"),
+        ("capture_validation", "CaptureValidation"),
     ] {
         let path = format!(
             "{}/../../docs/contracts/{directory}/example.json",
@@ -334,6 +349,25 @@ fn enums_match_rust_contracts() {
         ]
     );
     check_enum!(doc, ScaleSource, [KnownIpd, Iris, IpdPrior, Combined]);
+    check_enum!(doc, IntrinsicsSource, [Exif, Assumed]);
+    check_enum!(doc, FrameSource, [Photo, VideoFrame]);
+    check_enum!(doc, Severity, [Blocking, Warning]);
+    check_enum!(
+        doc,
+        IssueCode,
+        [
+            Blurry,
+            TooDark,
+            TooBright,
+            FaceTooSmall,
+            NoFace,
+            MultipleFaces,
+            WrongSlot,
+            MissingRequiredView,
+            Glasses,
+            HairOcclusion
+        ]
+    );
 }
 
 fn app(queue: &Arc<MemoryJobQueue>) -> Router {
@@ -648,6 +682,25 @@ async fn conformance_matches_documentation() {
     let response = observe(
         &doc,
         &mut seen,
+        "getJobValidation",
+        send(
+            &queued_app,
+            request(
+                "GET",
+                &format!("{path}/validation"),
+                Vec::new(),
+                "application/json",
+                false,
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(response.status, 409);
+    assert_error(&response, "conflict", "İş sonucu henüz hazır değil.", true);
+    let response = observe(
+        &doc,
+        &mut seen,
         "cancelJob",
         send(
             &queued_app,
@@ -694,6 +747,29 @@ async fn conformance_matches_documentation() {
         assert_eq!(first["state"], "queued");
         let last: Value = serde_json::from_str(&events.last().unwrap().data).unwrap();
         assert_eq!(last["state"], if fail { "failed" } else { "succeeded" });
+        let response = observe(
+            &doc,
+            &mut seen,
+            "getJobValidation",
+            send(
+                &app,
+                request(
+                    "GET",
+                    &format!("{path}/validation"),
+                    Vec::new(),
+                    "application/json",
+                    false,
+                ),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(response.status, if fail { 404 } else { 200 });
+        if fail {
+            assert_error(&response, "not_found", "İş bulunamadı.", false);
+        } else {
+            assert_rust_example("CaptureValidation", &response.json());
+        }
         let mut reconnect = request(
             "GET",
             &format!("{path}/events"),

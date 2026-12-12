@@ -11,9 +11,9 @@ use naso_api::{
     fixture_result,
 };
 use naso_contracts::{
-    ErrorCode, ErrorInfo, GeometryResult, JOB_SCHEMA_VERSION, JobId, JobRequest, JobState,
-    JobStatusResponse, MediaInput, MediaKind, ProgressEvent, QualityMode, ScaleSource, StageKind,
-    ViewLabel,
+    ErrorCode, ErrorInfo, FrameSource, GeometryResult, IssueCode, JOB_SCHEMA_VERSION, JobId,
+    JobRequest, JobState, JobStatusResponse, MediaInput, MediaKind, ProgressEvent, QualityMode,
+    ScaleSource, Severity, StageKind, ViewLabel,
 };
 use naso_queue::{
     BoxFuture, ClaimedJob, JobQueue, JobWorkSource, MemoryJobQueue, QueueError, Subscription,
@@ -296,6 +296,51 @@ async fn instant_runner_completes_job_end_to_end() {
 }
 
 #[tokio::test]
+async fn runner_records_nonblocking_validation_from_request_media() {
+    let queue = Arc::new(MemoryJobQueue::new());
+    let mut input = request();
+    input.media[0].view = Some(ViewLabel::Front);
+    input.media.push(MediaInput {
+        file_id: "video-2".into(),
+        kind: MediaKind::Video,
+        view: Some(ViewLabel::LeftProfile),
+    });
+    let job_id = submit(&queue, input.clone());
+    let subscription = queue.subscribe(&job_id).unwrap();
+    let _runner = FakeRunner::spawn(queue.clone(), FakeConfig::instant());
+    let events = collect(subscription).await;
+    assert_eq!(events.last().unwrap().state, JobState::Succeeded);
+    let validation = queue.validation(&job_id).unwrap();
+    validation.validate().unwrap();
+    assert!(validation.blocking_error().is_none());
+    assert_eq!(validation.photos.len(), input.media.len());
+    for (photo, media) in validation.photos.iter().zip(&input.media) {
+        assert_eq!(photo.file_id, media.file_id);
+        assert_eq!(photo.requested_view, media.view);
+        assert_eq!(photo.detected_view, media.view);
+        assert_eq!((photo.width, photo.height), (640, 480));
+        assert_eq!(photo.exif_orientation, 1);
+        assert!(photo.intrinsics.is_none());
+        assert!(photo.intrinsics_source.is_none());
+        assert_eq!(
+            (photo.yaw_deg, photo.pitch_deg, photo.roll_deg),
+            (None, None, None)
+        );
+    }
+    assert_eq!(validation.photos[0].source, FrameSource::Photo);
+    assert_eq!(validation.photos[1].source, FrameSource::VideoFrame);
+    assert_eq!(validation.issues.len(), 1);
+    let issue = &validation.issues[0];
+    assert_eq!(issue.code, IssueCode::Blurry);
+    assert_eq!(issue.severity, Severity::Warning);
+    assert_eq!(
+        issue.file_id.as_deref(),
+        Some(input.media[0].file_id.as_str())
+    );
+    assert_eq!(issue.view, input.media[0].view);
+}
+
+#[tokio::test]
 async fn no_face_trigger_fails_at_perceive() {
     let queue = Arc::new(MemoryJobQueue::new());
     let mut request = request();
@@ -310,6 +355,10 @@ async fn no_face_trigger_fails_at_perceive() {
     assert_eq!(events.last().unwrap().state, JobState::Failed);
     let status = status(&queue, &job_id);
     assert_eq!(status.state, JobState::Failed);
+    assert!(matches!(
+        queue.validation(&job_id),
+        Err(QueueError::NotFound)
+    ));
     assert_eq!(status.stage, Some(StageKind::Perceive));
     assert!(status.result.is_none());
     let error = status.error.unwrap();

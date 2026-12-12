@@ -29,7 +29,28 @@ curl -i http://127.0.0.1:48080/v1/jobs \
   --data '{"schema_version":1,"quality":"fast","media":[{"file_id":"dosya-1","kind":"photo","view":"front"}]}'
 # JOB_ID yerine oluşturma yanıtındaki job_id değerini yazın.
 curl -N http://127.0.0.1:48080/v1/jobs/JOB_ID/events
+curl -i http://127.0.0.1:48080/v1/jobs/JOB_ID/validation
 ```
+
+`GET /v1/jobs/{job_id}/validation`, kaydedilmiş `CaptureValidation` raporunu
+`200 application/json` olarak döndürür; işin tamamlanması gerekmez. Raporda
+`schema_version`, `photos` (`PhotoInfo`) ve `issues` (`ValidationIssue`) bulunur.
+`IssueCode` bulgunun türünü, `Severity` ise `warning` veya `blocking` etkisini
+belirtir. `ViewLabel`, istenen ve algılanan görünümü taşır; açılar derece,
+görüntü boyutları ve kamera içselleri (`Intrinsics`) piksel birimindedir.
+`FrameSource` fotoğrafı/video karesini, `IntrinsicsSource` içsellerin kaynağını
+belirtir. Null olabilen alanlar da JSON yanıtında bulunur.
+
+Rapor henüz yoksa queued/running iş için `409 conflict`, `retryable: true` ve
+`İş sonucu henüz hazır değil.` döner. Bilinmeyen iş veya raporu olmayan bitmiş
+iş için `404 not_found`, `retryable: false` döner. Oturum belirteci açıksa bu uç
+da kimliksiz isteklere 401 döndürür ve ortak Host/Origin korumasını uygular.
+
+Geliştirme sunucusu başarılı algılama sonunda istek medyasının kimliklerini,
+sırasını ve görünüm etiketlerini koruyan sentetik bir rapor kaydeder. Video
+için tek sentetik `video_frame` kaydı oluşturur. Boyutlar 640×480, kamera
+içselleri ve açılar null'dır. Tek `blurry` uyarısı (`warning`) işi engellemez;
+rapor gerçek bir kalite ölçümü değildir. `fake:no_face` durumunda rapor oluşmaz.
 
 `file_id: "fake:no_face"`, sahte hattın algılama aşamasında yüz bulunamadı hatasını tetikler. SSE `data` alanı `ProgressEvent` JSON'udur; terminal olaydan sonra bağlantı kapanır. Bitmiş işe `Last-Event-ID` ile yeniden bağlanma gövdesiz 204 yanıtı getirir. Belirteç açıkken `EventSource` başlık gönderemediği için akış `fetch` ile okunmalıdır.
 

@@ -139,6 +139,7 @@ async fn authentication_wraps_all_routes_and_fallbacks() {
         ("GET", "/v1/jobs/yok"),
         ("GET", "/v1/jobs/yok/events"),
         ("GET", "/v1/jobs/yok/glb"),
+        ("GET", "/v1/jobs/yok/validation"),
         ("GET", "/bilinmeyen"),
         ("DELETE", "/v1/jobs"),
         ("HEAD", "/v1/health"),

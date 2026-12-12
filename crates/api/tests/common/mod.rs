@@ -39,6 +39,12 @@ pub const TABLE: &[(&str, &str, &str, &[u16])] = &[
         &[200, 401, 403, 404, 409, 503],
     ),
     (
+        "/v1/jobs/{job_id}/validation",
+        "get",
+        "getJobValidation",
+        &[200, 401, 403, 404, 409, 503],
+    ),
+    (
         "/v1/jobs/{job_id}/cancel",
         "post",
         "cancelJob",

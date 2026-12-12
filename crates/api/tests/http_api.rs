@@ -14,9 +14,9 @@ use naso_api::{
     fixture_mesh, router,
 };
 use naso_contracts::{
-    ErrorCode, ErrorInfo, GEOMETRY_SCHEMA_VERSION, GeometryResult, JOB_SCHEMA_VERSION, JobId,
-    JobRequest, JobState, JobStatusResponse, MediaInput, MediaKind, NoseMeasurements,
-    ProgressEvent, QualityMode, ScaleInfo, ScaleSource, StageKind,
+    CaptureValidation, ErrorCode, ErrorInfo, GEOMETRY_SCHEMA_VERSION, GeometryResult,
+    JOB_SCHEMA_VERSION, JobId, JobRequest, JobState, JobStatusResponse, MediaInput, MediaKind,
+    NoseMeasurements, ProgressEvent, QualityMode, ScaleInfo, ScaleSource, StageKind,
 };
 use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, QueueLimits};
 use serde::de::DeserializeOwned;
@@ -298,6 +298,90 @@ fn geometry(job_id: &JobId) -> GeometryResult {
     };
     result.validate().unwrap();
     result
+}
+
+#[tokio::test]
+async fn validation_returns_exact_report_while_running_and_after_terminal_state() {
+    let expected: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../docs/contracts/capture_validation/example.json"
+    ))
+    .unwrap();
+    let report: CaptureValidation = serde_json::from_value(expected.clone()).unwrap();
+    report.validate().unwrap();
+    for state in [JobState::Succeeded, JobState::Failed, JobState::Cancelled] {
+        let queue = Arc::new(MemoryJobQueue::new());
+        let app = app(&queue);
+        let job_id = create(&app, &request()).await.job_id;
+        assert_eq!(queue.try_claim().unwrap().job_id, job_id);
+        queue.report_validation(&job_id, report.clone()).unwrap();
+        let path = format!("/v1/jobs/{}/validation", job_id.0);
+        for finished in [false, true] {
+            if finished {
+                match state {
+                    JobState::Succeeded => {
+                        queue.complete(&job_id, geometry(&job_id), vec![]).unwrap()
+                    }
+                    JobState::Failed => queue.fail(&job_id, report_error()).unwrap(),
+                    JobState::Cancelled => queue.mark_cancelled(&job_id).unwrap(),
+                    _ => unreachable!(),
+                }
+            }
+            let response = send(&app, empty_request(Method::GET, &path)).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            common_headers(&response, "no-store");
+            assert_eq!(json::<serde_json::Value>(response).await, expected);
+        }
+    }
+}
+
+fn report_error() -> ErrorInfo {
+    ErrorInfo {
+        code: ErrorCode::NoFace,
+        message: "Sentetik hata.".into(),
+        stage: Some(StageKind::Perceive),
+        file_id: None,
+        view: None,
+        retryable: false,
+    }
+}
+
+#[tokio::test]
+async fn validation_without_report_is_not_ready_then_not_found_when_finished() {
+    for state in [JobState::Succeeded, JobState::Failed, JobState::Cancelled] {
+        let queue = Arc::new(MemoryJobQueue::new());
+        let app = app(&queue);
+        let job_id = create(&app, &request()).await.job_id;
+        let path = format!("/v1/jobs/{}/validation", job_id.0);
+        for running in [false, true] {
+            if running {
+                assert_eq!(queue.try_claim().unwrap().job_id, job_id);
+            }
+            assert_error(
+                send(&app, empty_request(Method::GET, &path)).await,
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "İş sonucu henüz hazır değil.",
+                true,
+            )
+            .await;
+        }
+        match state {
+            JobState::Succeeded => queue.complete(&job_id, geometry(&job_id), vec![]).unwrap(),
+            JobState::Failed => queue.fail(&job_id, report_error()).unwrap(),
+            JobState::Cancelled => queue.mark_cancelled(&job_id).unwrap(),
+            _ => unreachable!(),
+        }
+        for path in [path.as_str(), "/v1/jobs/olmayan-is/validation"] {
+            assert_error(
+                send(&app, empty_request(Method::GET, path)).await,
+                StatusCode::NOT_FOUND,
+                ErrorCode::NotFound,
+                "İş bulunamadı.",
+                false,
+            )
+            .await;
+        }
+    }
 }
 
 #[tokio::test]

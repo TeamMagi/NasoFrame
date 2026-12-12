@@ -206,6 +206,59 @@
         }
       }
     },
+    "/v1/jobs/{job_id}/validation": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobIdPath"
+        }
+      ],
+      "get": {
+        "operationId": "getJobValidation",
+        "summary": "İşin girdi doğrulama raporunu getirir",
+        "tags": [
+          "jobs"
+        ],
+        "description": "Kaydedilen rapor iş sürerken veya bittikten sonra 200 döner. Raporu olmayan queued/running işte 409 conflict, 'İş sonucu henüz hazır değil.' ve retryable true; bilinmeyen işte veya raporu olmayan terminal işte 404 not_found ve retryable false döner.",
+        "responses": {
+          "200": {
+            "description": "Kaydedilmiş girdi doğrulama raporu; açılar derece, boyutlar ve kamera içselleri piksel birimindedir.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
     "/v1/jobs/{job_id}/cancel": {
       "parameters": [
         {"$ref": "#/components/parameters/JobIdPath"}
@@ -513,6 +566,277 @@
             ]
           }
         }
+      },
+      "CaptureValidation": {
+        "type": "object",
+        "required": [
+          "schema_version",
+          "photos",
+          "issues"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhotoInfo"
+            }
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssue"
+            }
+          }
+        },
+        "description": "Girdi doğrulama sözleşmesi sürüm 1. Diziler boş olabilir; blocking bulguları işlemeyi engeller, warning yalnız uyarıdır.",
+        "examples": [
+          {
+            "schema_version": 1,
+            "photos": [
+              {
+                "file_id": "synthetic-photo-front",
+                "source": "photo",
+                "width": 640,
+                "height": 480,
+                "exif_orientation": 1,
+                "intrinsics": {
+                  "fx": 600.0,
+                  "fy": 600.0,
+                  "cx": 320.0,
+                  "cy": 240.0
+                },
+                "intrinsics_source": "assumed",
+                "requested_view": "front",
+                "detected_view": "front",
+                "yaw_deg": 0.0,
+                "pitch_deg": 0.0,
+                "roll_deg": null
+              }
+            ],
+            "issues": [
+              {
+                "code": "blurry",
+                "severity": "warning",
+                "message": "Sentetik bulanıklık uyarısı.",
+                "view": "front",
+                "file_id": "synthetic-photo-front"
+              }
+            ]
+          }
+        ]
+      },
+      "PhotoInfo": {
+        "type": "object",
+        "required": [
+          "file_id",
+          "source",
+          "width",
+          "height",
+          "exif_orientation",
+          "intrinsics",
+          "intrinsics_source",
+          "requested_view",
+          "detected_view",
+          "yaw_deg",
+          "pitch_deg",
+          "roll_deg"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/FrameSource"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295,
+            "description": "EXIF yönü uygulandıktan sonraki genişlik; piksel."
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295,
+            "description": "EXIF yönü uygulandıktan sonraki yükseklik; piksel."
+          },
+          "exif_orientation": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255,
+            "description": "Özgün EXIF yön kodu; sözleşme u8 aralığını kabul eder."
+          },
+          "intrinsics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Intrinsics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intrinsics_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IntrinsicsSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requested_view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detected_view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "yaw_deg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Model +Y ekseni etrafında derece."
+          },
+          "pitch_deg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Model +X ekseni etrafında derece."
+          },
+          "roll_deg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Model +Z ekseni etrafında derece."
+          }
+        },
+        "description": "Yönü düzeltilmiş görüntü bilgisi. Null olabilen alanlar da yanıtta bulunur. detected_view yoksa requested_view kullanılabilir."
+      },
+      "ValidationIssue": {
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "message",
+          "view",
+          "file_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/IssueCode"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "message": {
+            "type": "string",
+            "description": "Hasta verisi içermeyen açıklama."
+          },
+          "view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Intrinsics": {
+        "type": "object",
+        "required": [
+          "fx",
+          "fy",
+          "cx",
+          "cy"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "fx": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "fy": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "cx": {
+            "type": "number"
+          },
+          "cy": {
+            "type": "number"
+          }
+        },
+        "description": "OpenCV pinhole kamera içselleri; piksel birimindedir. Odak uzaklıkları pozitiftir."
+      },
+      "IntrinsicsSource": {
+        "type": "string",
+        "enum": [
+          "exif",
+          "assumed"
+        ]
+      },
+      "FrameSource": {
+        "type": "string",
+        "enum": [
+          "photo",
+          "video_frame"
+        ]
+      },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "blocking",
+          "warning"
+        ]
+      },
+      "IssueCode": {
+        "type": "string",
+        "enum": [
+          "blurry",
+          "too_dark",
+          "too_bright",
+          "face_too_small",
+          "no_face",
+          "multiple_faces",
+          "wrong_slot",
+          "missing_required_view",
+          "glasses",
+          "hair_occlusion"
+        ]
       },
       "SkippedView": {
         "type": "object",

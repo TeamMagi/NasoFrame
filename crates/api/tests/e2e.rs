@@ -175,6 +175,15 @@ async fn jobs_and_glb_survive_api_restart() {
         .checked(&doc, "getJobGlb", "GET", &format!("{path}/glb"))
         .await;
     assert_eq!(previous_glb.status, 200);
+    let previous_validation = server
+        .checked(
+            &doc,
+            "getJobValidation",
+            "GET",
+            &format!("{path}/validation"),
+        )
+        .await;
+    assert_eq!(previous_validation.status, 200);
 
     let pending = server.create(&doc, false).await;
     let pending_path = format!("/v1/jobs/{}", pending.job_id.0);
@@ -188,6 +197,16 @@ async fn jobs_and_glb_survive_api_restart() {
         .await;
     assert_eq!(reopened_glb.status, 200);
     assert_eq!(reopened_glb.body, previous_glb.body);
+    let reopened_validation = server
+        .checked(
+            &doc,
+            "getJobValidation",
+            "GET",
+            &format!("{path}/validation"),
+        )
+        .await;
+    assert_eq!(reopened_validation.status, 200);
+    assert_eq!(reopened_validation.json(), previous_validation.json());
     assert_eq!(
         status(&server.checked(&doc, "getJob", "GET", &pending_path).await),
         pending

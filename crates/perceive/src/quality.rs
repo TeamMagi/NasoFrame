@@ -30,31 +30,29 @@ pub(crate) fn measure(photo: &IngestedPhoto, bbox: FaceBox) -> Option<Quality> {
     if w < 3 || h < 3 || bbox.x_max <= bbox.x_min || bbox.y_max <= bbox.y_min {
         return None;
     }
-    let mut gray = Vec::with_capacity(w * h);
+    let scale = (256.0 / w.max(h) as f64).min(1.0);
+    // İç Laplacian pikselleri için her kenar en az üçtür; kaynak büyütülmez.
+    let dw = ((w as f64 * scale).round() as usize).max(3);
+    let dh = ((h as f64 * scale).round() as usize).max(3);
+    let mut gray = vec![0.0; dw * dh];
+    let mut row = vec![0.0; w];
     let mut sum = 0.0;
     let mut clipped = 0usize;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let i = (y * width + x) * 3;
+    let mut first_y = 0usize;
+    for y in 0..h {
+        for (x, value) in row.iter_mut().enumerate() {
+            let i = ((y0 + y) * width + x0 + x) * 3;
             let luma = 0.299 * f64::from(photo.rgb[i])
                 + 0.587 * f64::from(photo.rgb[i + 1])
                 + 0.114 * f64::from(photo.rgb[i + 2]);
             sum += luma;
             clipped += usize::from(luma >= 250.0);
-            gray.push(luma);
+            *value = luma;
         }
+        accumulate_row(&mut gray, &row, y, w, h, dw, dh, &mut first_y);
     }
-    let count = gray.len() as f64;
-    let scale = (256.0 / w.max(h) as f64).min(1.0);
-    // İç Laplacian piksellerini korumak için kısa kenar en az üçtür.
-    // Kaynak zaten en az 3x3 olduğundan hiçbir kenar büyütülmez.
-    let dw = ((w as f64 * scale).round() as usize).max(3);
-    let dh = ((h as f64 * scale).round() as usize).max(3);
-    let gray = if w != dw || h != dh {
-        area_resize(&gray, w, h, dw, dh)
-    } else {
-        gray
-    };
+    normalize(&mut gray, w, h, dw, dh);
+    let count = (w * h) as f64;
     let mut n = 0.0;
     let mut mean = 0.0;
     let mut m2 = 0.0;
@@ -77,6 +75,59 @@ pub(crate) fn measure(photo: &IngestedPhoto, bbox: FaceBox) -> Option<Quality> {
 }
 
 // Her hedef pikselin kapladığı kaynak alanını kesirli kenarlarla ortalar.
+#[allow(clippy::too_many_arguments)]
+fn accumulate_row(
+    dst: &mut [f64],
+    row: &[f64],
+    y: usize,
+    w: usize,
+    h: usize,
+    dw: usize,
+    dh: usize,
+    first_y: &mut usize,
+) {
+    let sx = w as f64 / dw as f64;
+    let sy = h as f64 / dh as f64;
+    while *first_y < dh && ((*first_y + 1) as f64 * sy).min(h as f64) <= y as f64 {
+        *first_y += 1;
+    }
+    let mut target_y = *first_y;
+    while target_y < dh && (target_y as f64 * sy) < (y + 1) as f64 {
+        let top = target_y as f64 * sy;
+        let bottom = ((target_y + 1) as f64 * sy).min(h as f64);
+        let wy = (bottom.min((y + 1) as f64) - top.max(y as f64)).max(0.0);
+        for x in 0..dw {
+            let left = x as f64 * sx;
+            let right = ((x + 1) as f64 * sx).min(w as f64);
+            for (i, value) in row
+                .iter()
+                .enumerate()
+                .take((right.ceil() as usize).min(w))
+                .skip(left.floor() as usize)
+            {
+                let wx = (right.min((i + 1) as f64) - left.max(i as f64)).max(0.0);
+                dst[target_y * dw + x] += value * wx * wy;
+            }
+        }
+        target_y += 1;
+    }
+}
+
+fn normalize(dst: &mut [f64], w: usize, h: usize, dw: usize, dh: usize) {
+    let sx = w as f64 / dw as f64;
+    let sy = h as f64 / dh as f64;
+    for y in 0..dh {
+        let top = y as f64 * sy;
+        let bottom = ((y + 1) as f64 * sy).min(h as f64);
+        for x in 0..dw {
+            let left = x as f64 * sx;
+            let right = ((x + 1) as f64 * sx).min(w as f64);
+            dst[y * dw + x] /= (right - left) * (bottom - top);
+        }
+    }
+}
+
+#[cfg(test)]
 fn area_resize(src: &[f64], w: usize, h: usize, dw: usize, dh: usize) -> Vec<f64> {
     let sx = w as f64 / dw as f64;
     let sy = h as f64 / dh as f64;

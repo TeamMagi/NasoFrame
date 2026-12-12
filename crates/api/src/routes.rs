@@ -9,7 +9,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use naso_contracts::{ErrorCode, JOB_SCHEMA_VERSION, JobId, JobRequest, JobStatusResponse};
+use naso_contracts::{
+    CaptureValidation, ErrorCode, JOB_SCHEMA_VERSION, JobId, JobRequest, JobStatusResponse,
+};
 use naso_queue::{JobQueue, QueueError};
 use serde::Serialize;
 
@@ -68,6 +70,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/jobs/{job_id}", get(job_status))
         .route("/v1/jobs/{job_id}/events", get(job_events))
         .route("/v1/jobs/{job_id}/glb", get(job_glb))
+        .route("/v1/jobs/{job_id}/validation", get(job_validation))
         .route("/v1/jobs/{job_id}/cancel", post(cancel_job))
         .fallback(unknown_route)
         .method_not_allowed_fallback(unsupported_method)
@@ -156,6 +159,17 @@ async fn job_glb(
         Bytes::from_owner(bytes),
     )
         .into_response())
+}
+
+/// İşin kaydedilmiş girdi doğrulama raporunu döndürür.
+async fn job_validation(
+    State(state): State<AppState>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Json<CaptureValidation>, ApiError> {
+    let Path(job_id) = path?;
+    Ok(Json(
+        queue_call(state.queue, move |queue| queue.validation(&JobId(job_id))).await?,
+    ))
 }
 
 async fn job_events(

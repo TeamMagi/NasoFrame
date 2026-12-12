@@ -61,3 +61,19 @@ fn ince_bolgede_laplacian_icin_ic_pikseller_korunur() {
     assert!(q.sharpness < 1e-8);
     assert!((q.mean_luma - 128.0).abs() < 1e-8);
 }
+
+#[test]
+fn satir_birikimi_eski_alan_ortalamasiyla_eslesir() {
+    let (w, h, dw, dh) = (7, 5, 4, 3);
+    let src: Vec<f64> = (0..w * h).map(|i| ((i * 37) % 251) as f64).collect();
+    let expected = area_resize(&src, w, h, dw, dh);
+    let mut actual = vec![0.0; dw * dh];
+    let mut first_y = 0;
+    for (y, row) in src.chunks_exact(w).enumerate() {
+        accumulate_row(&mut actual, row, y, w, h, dw, dh, &mut first_y);
+    }
+    normalize(&mut actual, w, h, dw, dh);
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert!((actual - expected).abs() < 1e-10);
+    }
+}

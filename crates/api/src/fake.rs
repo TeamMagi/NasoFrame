@@ -4,8 +4,9 @@ use std::{
 };
 
 use naso_contracts::{
-    Artifacts, CancelToken, ErrorCode, ErrorInfo, PackagedOutput, Stage, StageContext, StageError,
-    StageKind,
+    Artifacts, CAPTURE_SCHEMA_VERSION, CancelToken, CaptureValidation, ErrorCode, ErrorInfo,
+    FrameSource, IssueCode, JobRequest, MediaKind, PackagedOutput, PhotoInfo, Severity, Stage,
+    StageContext, StageError, StageKind, ValidationIssue,
 };
 use naso_queue::{ClaimedJob, JobWorkSource};
 
@@ -230,6 +231,42 @@ fn internal_error() -> ErrorInfo {
     }
 }
 
+/// İstek medyasından ölçüm iddiası taşımayan, tek uyarılı sentetik rapor üretir.
+fn fake_validation(request: &JobRequest) -> CaptureValidation {
+    CaptureValidation {
+        schema_version: CAPTURE_SCHEMA_VERSION,
+        photos: request
+            .media
+            .iter()
+            .map(|media| PhotoInfo {
+                file_id: media.file_id.clone(),
+                source: match media.kind {
+                    MediaKind::Photo => FrameSource::Photo,
+                    MediaKind::Video => FrameSource::VideoFrame,
+                },
+                width: 640,
+                height: 480,
+                exif_orientation: 1,
+                intrinsics: None,
+                intrinsics_source: None,
+                requested_view: media.view,
+                detected_view: media.view,
+                yaw_deg: None,
+                pitch_deg: None,
+                roll_deg: None,
+            })
+            .collect(),
+        issues: vec![ValidationIssue {
+            code: IssueCode::Blurry,
+            severity: Severity::Warning,
+            message: "Geliştirme hattının sentetik bulanıklık uyarısı; gerçek ölçüm değildir."
+                .into(),
+            view: request.media.first().and_then(|media| media.view),
+            file_id: request.media.first().map(|media| media.file_id.clone()),
+        }],
+    }
+}
+
 fn run_job(source: Arc<dyn JobWorkSource>, job: ClaimedJob, config: FakeConfig) {
     let current_stage = Arc::new(Mutex::new(StageKind::Ingest));
     let progress_stage = Arc::clone(&current_stage);
@@ -260,6 +297,16 @@ fn run_job(source: Arc<dyn JobWorkSource>, job: ClaimedJob, config: FakeConfig) 
             .and_then(|output| ctx.artifacts_mut().merge(output));
         if let Err(error) = outcome {
             finish_error(source.as_ref(), &job_id, error, kind);
+            return;
+        }
+        if kind == StageKind::Perceive
+            && source
+                .report_validation(&job_id, fake_validation(ctx.request()))
+                .is_err()
+        {
+            let mut error = internal_error();
+            error.stage = Some(kind);
+            let _ = source.fail(&job_id, error);
             return;
         }
     }
