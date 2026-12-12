@@ -7,6 +7,16 @@ license.workspace = true
 publish = false
 
 [dependencies]
+naso-contracts = { path = "../contracts" }
+naso-queue = { path = "../queue" }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+naso-store = { path = "../store" }
+tempfile = "3.27"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

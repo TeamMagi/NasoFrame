@@ -1263,6 +1263,15 @@ dependencies = [
 [[package]]
 name = "naso-worker"
 version = "0.1.0"
+dependencies = [
+ "naso-contracts",
+ "naso-queue",
+ "naso-store",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "ndk-sys"
