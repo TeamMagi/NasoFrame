@@ -61,6 +61,7 @@ pub const TOOL_NAMES: [&str; 6] = [
 
 /// Şablon yüzeyi üzerinde bir nokta: yüz indeksi ve barycentric ağırlıklar.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SurfacePoint {
     /// Şablon yüz indeksi.
     pub face: u32,
@@ -73,6 +74,7 @@ pub struct SurfacePoint {
 
 /// Araç değerinin birimi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum Unit {
     /// Milimetre.
@@ -83,6 +85,7 @@ pub enum Unit {
 
 /// Aracın pivotu.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum PivotDef {
     /// Adı verilen ölçüm noktası.
@@ -93,6 +96,7 @@ pub enum PivotDef {
 
 /// Aracın hareket ekseni / yönü; kişiye uysun diye ölçüm noktalarından türetilir.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum AxisDef {
     /// `from` noktasından `to` noktasına birim vektör.
@@ -115,6 +119,7 @@ pub enum AxisDef {
 
 /// Bir burun aracının tanımı.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ToolDef {
     /// Araç adı (bkz. [`TOOL_NAMES`]).
     pub name: String,
@@ -136,6 +141,7 @@ pub struct ToolDef {
 
 /// Rig dosyası.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Rig {
     /// Sözleşme sürümü; her zaman [`SCHEMA_VERSION`].
     pub schema_version: u32,

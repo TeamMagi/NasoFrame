@@ -21,6 +21,12 @@ mlruns/
 /models/**/
 !/models/README.md
 /data/
+/ml/data/
+
+# Yerel iş deposu
+jobs.sqlite3
+jobs.sqlite3-*
+jobs.lock
 
 # Gizli bilgiler
 .env

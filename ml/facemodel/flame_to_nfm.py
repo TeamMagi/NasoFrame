@@ -20,16 +20,37 @@ Notlar:
 
 from __future__ import annotations
 
+import _codecs
 import argparse
 import pickle
 from pathlib import Path
 
 import numpy as np
 
-from nfm import NfmModel, write_nfm
+try:
+    from ml.facemodel.nfm import NfmModel, write_nfm
+except ImportError:
+    from nfm import NfmModel, write_nfm
 
 DEFAULT_SOURCE = "FLAME 2023 Open"
 DEFAULT_LICENSE = "CC-BY-4.0 (FLAME 2023 Open Model License)"
+
+
+def _resolve_np_core():
+    # NumPy 1.26.x'te scipy vb. paketler `numpy._core._multiarray_umath` yüklediğinde
+    # kısmi `np._core` stub modülü oluşur ama `numeric` alt modülünü içermez;
+    # bu yüzden gereken semboller doğrulanarak `np.core`'a düşülür.
+    core = getattr(np, "_core", None)
+    if (
+        core is not None
+        and hasattr(getattr(core, "multiarray", None), "_reconstruct")
+        and hasattr(getattr(core, "numeric", None), "_frombuffer")
+    ):
+        return core
+    return np.core
+
+
+_np_core = _resolve_np_core()
 
 
 class _CscStub:
@@ -64,6 +85,8 @@ class _SafeUnpickler(pickle.Unpickler):
     """
 
     def find_class(self, module: str, name: str):
+        if module == "_codecs" and name == "encode":
+            return _codecs.encode
         if module.startswith("scipy.sparse") and name in ("csc_matrix", "csr_matrix"):
             if name != "csc_matrix":
                 raise pickle.UnpicklingError(f"desteklenmeyen seyrek tür: {name}")
@@ -73,9 +96,9 @@ class _SafeUnpickler(pickle.Unpickler):
             "ndarray",
             "_reconstruct",
         ):
-            return getattr(np, name) if name != "_reconstruct" else np._core.multiarray._reconstruct
+            return getattr(np, name) if name != "_reconstruct" else _np_core.multiarray._reconstruct
         if module in ("numpy.core.numeric", "numpy._core.numeric") and name == "_frombuffer":
-            return np._core.numeric._frombuffer
+            return _np_core.numeric._frombuffer
         raise pickle.UnpicklingError(f"izin verilmeyen pickle sınıfı: {module}.{name}")
 
 
@@ -91,7 +114,7 @@ def as_array(value, name: str) -> np.ndarray:
         return value
     try:
         return np.asarray(value)
-    except Exception as exc:  # noqa: BLE001 - açıklayıcı hata için
+    except Exception as exc:
         raise SystemExit(
             f"{name}: nesne numpy dizisine çevrilemedi ({exc}). "
             "chumpy kurulu değilse `pip install chumpy` gerekir."
@@ -162,9 +185,10 @@ def convert(
 
     posedir_count = 9 * (joint_count - 1)
     posedirs = np.asarray(as_dense(data["posedirs"], "posedirs"), dtype=np.float64)
-    if posedirs.ndim == 2 and posedirs.shape == (vertex_count * 3, posedir_count):
-        posedirs = posedirs.reshape(vertex_count, 3, posedir_count)
-    elif posedirs.ndim == 2 and posedirs.shape == (vertex_count, 3 * posedir_count):
+    if posedirs.ndim == 2 and (
+        posedirs.shape == (vertex_count * 3, posedir_count)
+        or posedirs.shape == (vertex_count, 3 * posedir_count)
+    ):
         posedirs = posedirs.reshape(vertex_count, 3, posedir_count)
     if posedirs.ndim != 3 or posedirs.shape != (vertex_count, 3, posedir_count):
         raise SystemExit(

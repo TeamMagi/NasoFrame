@@ -1,0 +1,11 @@
+{
+  "app": { "name": "NasoFrame", "subtitle": "Clinical workspace", "navigation": "Main navigation", "language": "Language", "turkish": "Turkish", "english": "English", "skipToContent": "Skip to content", "loading": "Loading…" },
+  "pages": {
+    "upload": { "title": "Upload", "description": "Photo and video uploads will be available here.", "task": "Coming with SAD-6" },
+    "jobs": { "title": "Jobs / Progress", "description": "Processing stages and job status will be displayed here.", "task": "Coming with SAD-6" },
+    "viewer": { "title": "Viewer", "description": "Workspace for inspecting the three-dimensional model and using nose tools.", "task": "Coming with SAD-3 / SAD-5" },
+    "patients": { "title": "Patients", "description": "Patient lists and session management will be available here.", "task": "Coming with SAD-12" },
+    "notFound": { "title": "404 — Page not found", "description": "No page was found at this address. Choose a page from the navigation.", "task": "SAD-1 routing foundation" }
+  },
+  "viewer": { "canvas": "Three-dimensional viewing area", "webglError": "3D viewing could not start. Check your browser's WebGL support and hardware acceleration settings.", "sample": "Sample model — not a real patient", "empty": "First select a completed job", "development": "Development", "openFile": "Open local GLB", "views": "Views", "reset": "Reset view", "retry": "Retry", "labels": { "front": "Front", "left_oblique": "Left oblique", "right_oblique": "Right oblique", "left_profile": "Left profile", "right_profile": "Right profile", "basal": "Basal" }, "errors": { "not_ready": "The job is not complete yet.", "job_failed": "The job failed or was cancelled.", "not_found": "The job or model was not found.", "missing_result": "The job result is missing.", "network": "The model could not be loaded.", "invalid_glb": "The model file could not be read.", "external_resource": "The model contains external resources.", "no_mesh": "The model contains no surface.", "invalid_positions": "The model contains invalid positions.", "mapping_mismatch": "The model and rig vertex mapping do not match." } }
+}

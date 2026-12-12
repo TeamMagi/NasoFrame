@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "job_id": "synthetic-job-001",
+  "template_hash": "synthetic-template-v0",
+  "glb_file_id": "synthetic-glb",
+  "rig_file_id": "synthetic-rig",
+  "rig_vertex_count": 3,
+  "glb_to_rig_vertex": [
+    2,
+    0,
+    1,
+    2
+  ],
+  "scale": {
+    "factor": 1.0,
+    "sigma_rel": 0.05,
+    "source": "combined",
+    "estimated": true
+  },
+  "measurements": {
+    "nose_length_mm": 45.0,
+    "tip_projection_mm": 18.0,
+    "alar_width_mm": 30.0,
+    "nasofrontal_angle_deg": 130.0,
+    "nasolabial_angle_deg": 95.0,
+    "dorsal_deviation_mm": null
+  },
+  "used_views": [
+    {
+      "file_id": "synthetic-photo-front",
+      "view": "front"
+    }
+  ],
+  "skipped_views": [
+    {
+      "file_id": "synthetic-photo-side",
+      "view": "left_profile",
+      "reason": "Sentetik bulanıklık örneği."
+    }
+  ]
+}

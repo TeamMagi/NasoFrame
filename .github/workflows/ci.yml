@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Rust sürümü yalnız buradan yükseltilir.
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # CI makinelerinde gerçek GPU yok: GPU testleri koşulmaz, `gpu` özelliği yalnız denetlenir.
+      - run: cargo clippy --locked -p naso-render --features gpu --all-targets -- -D warnings
+      # Silinen ya da yeniden adlandırılan tiplerin bayat .ts dosyaları sonraki denetimde yakalansın.
+      - name: Eski TS tiplerini sil
+        shell: bash
+        run: rm -rf crates/contracts/bindings
+      - run: cargo test --locked --workspace
+      - name: TS tipleri güncel mi
+        shell: bash
+        run: |
+          if [ -n "$(git status --porcelain -- crates/contracts/bindings)" ]; then
+            git status --porcelain -- crates/contracts/bindings
+            git diff -- crates/contracts/bindings
+            echo "crates/contracts/bindings güncel değil: cargo test çalıştırıp commit'leyin" >&2
+            exit 1
+          fi
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          rust-version: ${{ env.RUST_TOOLCHAIN }}
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        if: hashFiles('web/package.json') != ''
+        with:
+          node-version: 24
+      - run: npm ci
+        if: hashFiles('web/package.json') != ''
+        working-directory: web
+      - run: npm run build --if-present
+        if: hashFiles('web/package.json') != ''
+        working-directory: web
+      - run: npm test --if-present
+        if: hashFiles('web/package.json') != ''
+        working-directory: web

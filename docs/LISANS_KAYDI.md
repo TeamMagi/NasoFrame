@@ -13,6 +13,55 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | pollster (Rust crate) | 0.x | https://crates.io/crates/pollster | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
 | bytemuck (Rust crate) | 1.x | https://crates.io/crates/bytemuck | MIT OR Apache-2.0 OR Zlib | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
 | nalgebra (Rust crate, `fit`) | 0.33.x | https://crates.io/crates/nalgebra | Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Serhat | 2026-12-10 |
+| ts-rs + ts-rs-macros (Rust, yalnız geliştirme/test bağımlılığı) | 12.0.1 | https://crates.io/crates/ts-rs | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-10 |
+| i18next (npm, web) | 26.7.2 | https://www.npmjs.com/package/i18next | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| react (npm, web) | 19.3.1 | https://www.npmjs.com/package/react | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| react-dom (npm, web) | 19.3.1 | https://www.npmjs.com/package/react-dom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| react-i18next (npm, web) | 17.1.13 | https://www.npmjs.com/package/react-i18next | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| react-router (npm, web) | 7.18.7 | https://www.npmjs.com/package/react-router | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| three (npm, web) | 0.187.0 | https://www.npmjs.com/package/three | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @testing-library/dom (npm, web; yalnız geliştirme/test) | 10.4.2 | https://www.npmjs.com/package/@testing-library/dom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @testing-library/jest-dom (npm, web; yalnız geliştirme/test) | 6.9.1 | https://www.npmjs.com/package/@testing-library/jest-dom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @testing-library/react (npm, web; yalnız geliştirme/test) | 16.3.3 | https://www.npmjs.com/package/@testing-library/react | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @types/react (npm, web; yalnız geliştirme/test) | 19.3.3 | https://www.npmjs.com/package/@types/react | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @types/react-dom (npm, web; yalnız geliştirme/test) | 19.3.0 | https://www.npmjs.com/package/@types/react-dom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @types/three (npm, web; yalnız geliştirme/test) | 0.187.0 | https://www.npmjs.com/package/@types/three | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| @vitejs/plugin-react (npm, web; yalnız geliştirme/test) | 6.3.1 | https://www.npmjs.com/package/@vitejs/plugin-react | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| jsdom (npm, web; yalnız geliştirme/test) | 29.1.1 | https://www.npmjs.com/package/jsdom | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| typescript (npm, web; yalnız geliştirme/test) | 7.0.2 | https://www.npmjs.com/package/typescript | Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| vite (npm, web; yalnız geliştirme/test) | 8.4.2 | https://www.npmjs.com/package/vite | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| vitest (npm, web; yalnız geliştirme/test) | 4.1.12 | https://www.npmjs.com/package/vitest | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-10 |
+| axum (Rust crate, `api`) | 0.8.x | https://crates.io/crates/axum | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| tokio (Rust crate, `queue`, `api`) | 1.54.x | https://crates.io/crates/tokio | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| tokio-stream (Rust crate, `api`) | 0.1.x | https://crates.io/crates/tokio-stream | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| tower-http (Rust crate, `api`) | 0.7.x | https://crates.io/crates/tower-http | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| tower (Rust crate, `api`, yalnız test) | 0.5.x | https://crates.io/crates/tower | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| http-body-util (Rust crate, `api`, yalnız test) | 0.1.x | https://crates.io/crates/http-body-util | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| tracing (Rust crate, `api`) | 0.1.x | https://crates.io/crates/tracing | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| tracing-subscriber (Rust crate, `api` ikilisi) | 0.3.x | https://crates.io/crates/tracing-subscriber | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| uuid (Rust crate, `queue`, rastgele iş kimliği) | 1.x | https://crates.io/crates/uuid | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| anyhow (Rust crate, `api` ikilisi) | 1.x | https://crates.io/crates/anyhow | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
+| jsonschema (Rust crate, `api`, yalnız test: OpenAPI belgesine karşı yanıt doğrulaması) | 0.65.x | https://crates.io/crates/jsonschema | MIT | — | — | Evet | Hayır (yalnız geliştirme; ürüne girmez) | Samet | 2026-12-12 |
+| getrandom (Rust crate, `store`, işletim sisteminden anahtar üretimi) | 0.4.x | https://crates.io/crates/getrandom | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| sha2 (Rust crate, `store`, yerel anahtar kaydının kimliği) | 0.11.x | https://crates.io/crates/sha2 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| zeroize (Rust crate, `store`, anahtar tamponu) | 1.9.x | https://crates.io/crates/zeroize | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| keyring-core (Rust crate, `store`) | 1.1.x | https://crates.io/crates/keyring-core | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| windows-native-keyring-store (`store`, Windows Credential Manager) | 1.1.x | https://crates.io/crates/windows-native-keyring-store | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| apple-native-keyring-store (`store`, macOS Keychain) | 1.0.x | https://crates.io/crates/apple-native-keyring-store | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| rusqlite + libsqlite3-sys (`store`, SQLite bağlayıcısı) | 0.44.x / 0.41.x | https://github.com/rusqlite/rusqlite | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| SQLite (`rusqlite` bundled) | 3.55.0 (`libsqlite3-sys` 0.41.0 ile) | https://www.sqlite.org/copyright.html | Kamu malı | — | — | Evet | Hayır | Codex | 2026-12-12 |
+| chacha20poly1305 (`store`, kimlik doğrulamalı şifreleme) | 0.11.x | https://crates.io/crates/chacha20poly1305 | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| tempfile (Rust crate, yalnız sentetik depo testleri) | 3.27.x | https://crates.io/crates/tempfile | MIT OR Apache-2.0 | — | — | Evet | Hayır (yalnız geliştirme; ürüne girmez) | Codex | 2026-12-12 |
+| PyTorch (`ml/train`, çevrimdışı) | 2.12.0.dev20260408, `6b1da8d` | https://github.com/pytorch/pytorch/blob/6b1da8db53541ea06a7d5d6ca508938485bf1660/LICENSE | BSD-3-Clause | — | — | Evet | [Lisans metni](lisanslar/pytorch-2026-12-10.txt) | Codex | 2026-12-10 |
+| ONNX (`ml/export`, çevrimdışı) | 1.21.0 | https://github.com/onnx/onnx/blob/v1.21.0/LICENSE | Apache-2.0 | — | — | Evet | [Lisans metni](lisanslar/onnx-2026-12-10.txt) | Codex | 2026-12-10 |
+| ONNX Runtime Python (`ml/export`, çevrimdışı parite) | 1.27.0 | https://github.com/microsoft/onnxruntime/blob/v1.27.0/LICENSE | MIT | — | — | Evet | [Lisans metni](lisanslar/onnxruntime-2026-12-10.txt) | Codex | 2026-12-10 |
+| MLflow (`ml/infra`, deney takibi) | 3.18.1 | https://github.com/mlflow/mlflow/blob/v3.18.1/LICENSE.txt | Apache-2.0 | — | — | Evet | [Lisans metni](lisanslar/mlflow-2026-12-11.txt) | Codex | 2026-12-11 |
+| NumPy (`ml/`, çevrimdışı) | 1.26.4 | https://github.com/numpy/numpy/blob/v1.26.4/LICENSE.txt | BSD-3-Clause | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-12 |
+| SciPy (`ml/synth`, çevrimdışı) | 1.15.3 | https://github.com/scipy/scipy/blob/v1.15.3/LICENSE.txt | BSD-3-Clause | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-12 |
+| Pillow (`ml/synth`, `ml/train`, çevrimdışı JPEG okuma/yazma) | 12.1.1 | https://github.com/python-pillow/Pillow/blob/12.1.1/LICENSE | MIT-CMU (HPND) | — | — | **Karar bekliyor**: HPND izin listesinde açıkça yok (izin verici, MIT benzeri); yalnız çevrimdışı ML, ürüne girmez | Evet (lisans metni + telif bildirimi) | Claude (orkestratör) | 2026-12-12 |
+| Poly Haven HDRI paketi (16 adet 1k .hdr, ml/synth) | indirildi 2026-12-12 (MD5/SHA-256 özeti `data/hdri/manifest.json` içinde) | https://polyhaven.com/hdris | — | — | CC0-1.0 (ortam haritası) | Evet | Hayır ([Lisans metni](lisanslar/cc0-1.0-2026-12-12.txt)) | Codex (site ve API doğrulandı) | 2026-12-12 |
+
+SAM-4'te eklenen Rust bağımlılıklarının MIT lisans metinleri kayda eklendi. [Lisans metinleri](lisanslar/sam4-2026-12-12.txt)
 
 ## Notlar
 
@@ -24,6 +73,23 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 - **Paket içeriği (indirildi 2026-12-10):** `FLAME2023Open.zip` → `flame2023_Open.pkl` (53 MB) + `FLAME2023_Open Readme.pdf`. Readme: "FLAME2023_Open is available under a Creative Commons Attribution 4.0 International License"; bilimsel yayında FLAME makalesine (Li, Bolkart, Black, Li, Romero, SIGGRAPH Asia 2017) atıf istenir; soru adresi flame@tuebingen.mpg.de.
 - pkl içinde: `v_template` 5023 köşe, `f` 9976 yüz, 5 eklem (`kintree_table`, `J_regressor` CSC seyrek, `weights`, `posedirs` 36), `shapedirs` 400 = 300 şekil + 100 ifade (`supr_expression_metadata`: ifade kaynağı SUPR_head, son 100 bileşen). **UV, bölge maskesi, landmark embedding ve doku/albedo yok** → UV, maskeler ve landmark'lar kendi geometrik analizimizle üretilir (clean room). Mesh: kafa 3931 köşe + iki ayrı göz küresi (546'şar), boyun altı açık, sargı dışa.
 - pkl yalnız numpy dizileri ve `scipy.sparse.csc_matrix` içerir; `ml/facemodel/flame_to_nfm.py` izin listeli okuyucuyla (scipy/chumpy gerekmeden) yükler. Rust ↔ Python LBS paritesi gerçek modelde < 1e-9 m (`crates/facemodel/tests/parity.rs`, dosya yoksa atlanır).
-- Lisans metninin tarihli kopyası `lisanslar/` altına konacak.
+- Lisans metninin tarihli kopyası: [Lisans metni](lisanslar/flame-2023-open-2026-12-12.txt).
 - **Doku lisansı (texturelicense.html):** FLAME doku modeli/doku uzayı (FFHQ'dan üretilmiş) **CC BY-NC-SA 4.0** → ticari kullanım yok, **ret**. FLAME 2023 Open indirmesinde doku/albedo dosyası çıkarsa kullanılmaz, repoya girmez. UV düzeni hakkında iki sayfada da bir şey yazmıyor: Open pakette UV yoksa ya da kaynağı belirsizse UV'yi **kendimiz üretiriz** (SER-2).
 - Bu bir lisans okumasıdır, hukuki görüş değildir.
+
+### Web (npm) bağımlılıkları
+
+- Tabloda yalnız doğrudan bağımlılıklar var; dolaylı bağımlılıklar `web/package-lock.json` üzerinden `web/scripts/check-licenses.mjs` (`npm run licenses`) ile denetlenir. İzin listesi CLAUDE.md §4 ile aynıdır.
+- 2026-12-10 denetimi: 175 paket; MIT 126, Apache-2.0 26, MPL-2.0 12 (lightningcss, Vite'ın CSS aracı, yalnız geliştirme), ISC 3, BSD-2-Clause 2, BSD-3-Clause 2, CC0-1.0 1.
+- **Ekip onayı bekleyen istisnalar (yalnız geliştirme/test, ürünle dağıtılmaz):** `@csstools/color-helpers` ve `@csstools/css-syntax-patches-for-csstree` (MIT-0, jsdom üzerinden), `lru-cache` (BlueOak-1.0.0). İkisi de MIT'den daha serbest, atıf gerektirmeyen lisanslardır; izin listesinde yazılı olmadıkları için betikte yalnız `dev` paketlere uygulanan geçici istisna olarak tutulur. Üretim bağımlılığında çıkarlarsa betik hata verir. Karar: izin listesine eklenmesi ya da bağımlılığın değiştirilmesi.
+- Bu bir lisans okumasıdır, hukuki görüş değildir.
+
+### Poly Haven CC0 HDRI Paketi (2026-12-12)
+
+- Kaynak: `https://polyhaven.com/hdris` ve `https://polyhaven.com/license` ("Our assets are all licensed as CC0", ticari kullanım dahil, atıf zorunlu değil).
+- İndirme betiği: `ml/synth/download_hdri_cc0.ps1` → `data/hdri/*_1k.hdr` (16 dosya, `32-bit_rle_rgbe`, `-Y 512 +X 1024`) ve `data/hdri/manifest.json` (Git dışı).
+- Seçilen 16 asset ID ve kategorileri:
+  - **Stüdyo / yumuşak ışık (`studio`, 5 adet):** `studio_small_08`, `studio_small_09`, `photo_studio_01`, `white_studio_06`, `brown_photostudio_04`
+  - **Klinik / ofis / oda / pencere ışığı (`clinic_office_indoor`, 5 adet):** `hospital_room`, `surgery`, `poly_haven_studio`, `small_empty_room_3`, `lebombo`
+  - **Sıcak / loş iç mekan (`warm_dim_indoor`, 3 adet):** `comfy_cafe`, `warm_restaurant_night`, `hotel_room`
+  - **Dış mekan gün ışığı / kapalı hava (`outdoor`, 3 adet):** `urban_courtyard_02`, `museumplein`, `wide_street_01`

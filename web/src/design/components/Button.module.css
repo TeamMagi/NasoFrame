@@ -1,0 +1,7 @@
+.button { border: 1px solid transparent; border-radius: var(--radius-sm); padding: var(--space-2) var(--space-4); font-weight: 600; }
+.primary { background: var(--color-accent); color: var(--color-neutral-0); }
+.primary:hover { background: var(--color-accent-hover); }
+.secondary { background: var(--color-surface); border-color: var(--color-border); color: var(--color-text); }
+.ghost { background: transparent; color: var(--color-accent); }
+.secondary:hover, .ghost:hover { background: var(--color-neutral-100); }
+.button:disabled { opacity: .5; }

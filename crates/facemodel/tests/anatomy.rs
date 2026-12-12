@@ -121,6 +121,33 @@ fn real_flame_anatomy_is_plausible() {
     let refs = ReferenceVertices::from_anatomy(&a);
     let regions = regions_from_geometry(&mesh, &RegionSpec::from_anatomy(&mesh, &a));
     regions.validate().unwrap();
+
+    // Saçlı deri: gerçek modelde tüm saç çizgisini kapsar, yüzle örtüşmez ve
+    // göz hizasının üstünde kalır.
+    let scalp = &regions.sets["scalp"];
+    assert!(
+        (800..=2000).contains(&scalp.len()),
+        "scalp {} köşe",
+        scalp.len()
+    );
+    let face: std::collections::BTreeSet<u32> = regions.sets["face"].iter().copied().collect();
+    assert!(
+        scalp.iter().all(|index| !face.contains(index)),
+        "scalp ∩ face boş değil"
+    );
+    let scalp_mean_y = scalp
+        .iter()
+        .map(|&index| mesh.positions[index as usize][1])
+        .sum::<f64>()
+        / scalp.len() as f64;
+    let eye_y = a.eye_center_left[1].max(a.eye_center_right[1]);
+    assert!(
+        scalp_mean_y > eye_y,
+        "scalp ortalama y {:.1} mm, göz merkezi y {:.1} mm",
+        scalp_mean_y * 1000.0,
+        eye_y * 1000.0
+    );
+
     for name in [
         "nose",
         "lips",

@@ -23,8 +23,8 @@ pub use embedding::LandmarkEmbedding;
 pub use error::FitError;
 pub use landmark_fit::{LandmarkFitConfig, LandmarkFitResult, fit_landmarks};
 pub use multiview::{
-    MultiViewConfig, MultiViewProblem, MultiViewResult, MultiViewState, QualityPreset, ViewInput,
-    ViewResult, ViewState, fit_multiview, refine_multiview,
+    MultiViewConfig, MultiViewProblem, MultiViewResult, MultiViewState, QualityPreset,
+    ResidualBreakdown, ViewInput, ViewResult, ViewState, fit_multiview, refine_multiview,
 };
 pub use pnp::pnp_init;
 pub use problem::{FitState, LandmarkProblem};

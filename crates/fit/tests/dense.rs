@@ -383,6 +383,31 @@ fn perfect_maps_at_truth_have_tiny_dense_residuals() {
     assert!(v.dense_uv_rms_px.unwrap() < 0.3);
 }
 
+/// Gerçek parametrelerde yoğun UV ve normal artıkları (mükemmel öncül) sıfıra
+/// yakın olmalı: yanlış üçgen eşleşmesi (UV'nin çok katlı olduğu yerlerde) ve
+/// normal tanımı farkı bu testle yakalanır.
+#[test]
+fn perfect_maps_have_near_zero_term_residuals_at_truth() {
+    let m = model();
+    let fix = fixture(SyntheticConfig::default(), &[0.0, 40.0, -40.0]);
+    let inputs = fix.inputs(false, true, false);
+    let normal_weight = 20.0;
+    let cfg = MultiViewConfig {
+        dense: Some(dense_cfg(1.0, normal_weight, 3)),
+        ..base_cfg(&m)
+    };
+    let problem = MultiViewProblem::new(&m, &fix.case.embedding, &inputs, &cfg).unwrap();
+    let state = fix.truth_state();
+    let contours = vec![Vec::new(); 3];
+    let b = problem.residual_breakdown(&state, &contours).unwrap();
+    assert!(b.dense_uv_rows > 100 && b.dense_normal_rows > 100);
+    let uv_rms = (b.dense_uv_sq / b.dense_uv_rows as f64).sqrt();
+    let normal_rms = (b.dense_normal_sq / b.dense_normal_rows as f64).sqrt() / normal_weight;
+    println!("gerçekte uv rms {uv_rms:.4} px, normal rms {normal_rms:.4}");
+    assert!(uv_rms < 0.05, "uv rms {uv_rms}");
+    assert!(normal_rms < 0.05, "normal rms {normal_rms}");
+}
+
 #[test]
 fn single_view_perfect_maps_beat_landmark_only_without_landmarks() {
     let m = model();

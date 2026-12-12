@@ -1,0 +1,11 @@
+{
+  "app": { "name": "NasoFrame", "subtitle": "Klinik çalışma alanı", "navigation": "Ana gezinme", "language": "Dil", "turkish": "Türkçe", "english": "İngilizce", "skipToContent": "İçeriğe geç", "loading": "Yükleniyor…" },
+  "pages": {
+    "upload": { "title": "Yükleme", "description": "Fotoğraf ve video yükleme alanı burada yer alacak.", "task": "SAD-6 ile gelecek" },
+    "jobs": { "title": "İşler / İlerleme", "description": "İşleme aşamaları ve iş durumları burada izlenecek.", "task": "SAD-6 ile gelecek" },
+    "viewer": { "title": "Görüntüleyici", "description": "Üç boyutlu model inceleme ve burun araçları için çalışma alanı.", "task": "SAD-3 / SAD-5 ile gelecek" },
+    "patients": { "title": "Hastalar", "description": "Hasta listesi ve seans yönetimi burada yer alacak.", "task": "SAD-12 ile gelecek" },
+    "notFound": { "title": "404 — Sayfa bulunamadı", "description": "Bu adres için bir sayfa bulunamadı. Soldaki gezinmeden bir sayfa seçin.", "task": "SAD-1 yönlendirme altyapısı" }
+  },
+  "viewer": { "canvas": "Üç boyutlu görüntüleme alanı", "webglError": "3D görüntüleme başlatılamadı. Tarayıcınızın WebGL desteğini ve donanım hızlandırma ayarını kontrol edin.", "sample": "Örnek model — gerçek hasta değildir", "empty": "Önce tamamlanmış bir iş seçin", "development": "Geliştirme", "openFile": "Yerel GLB aç", "views": "Görünümler", "reset": "Görünümü sıfırla", "retry": "Yeniden dene", "labels": { "front": "Ön", "left_oblique": "Sol oblik", "right_oblique": "Sağ oblik", "left_profile": "Sol profil", "right_profile": "Sağ profil", "basal": "Bazal" }, "errors": { "not_ready": "İş henüz tamamlanmadı.", "job_failed": "İş başarısız oldu veya iptal edildi.", "not_found": "İş veya model bulunamadı.", "missing_result": "İş sonucu eksik.", "network": "Model yüklenemedi.", "invalid_glb": "Model dosyası okunamadı.", "external_resource": "Model dış kaynak içeriyor.", "no_mesh": "Modelde yüzey bulunamadı.", "invalid_positions": "Modelde geçersiz konum bulundu.", "mapping_mismatch": "Model ve rig köşe eşlemesi uyuşmuyor." } }
+}

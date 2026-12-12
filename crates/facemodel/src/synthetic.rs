@@ -5,8 +5,6 @@
 //! deterministiktir: aynı `seed` her zaman aynı modeli (ve aynı `.nfm`
 //! baytlarını) verir. Dış crate kullanılmaz; rastgelelik sabit bir LCG'dir.
 
-use std::f64::consts::{PI, TAU};
-
 use crate::FaceModel;
 
 /// Modeldeki eklem sayısı.
@@ -19,6 +17,46 @@ const EXPR_COUNT: usize = 5;
 const RINGS: usize = 12;
 /// Her halkadaki köşe sayısı.
 const SEGMENTS: usize = 20;
+
+// PI * ring / RINGS ve TAU * segment / SEGMENTS için (sinüs, kosinüs) bitleri.
+// tiny42 fikstürünün değerleri sabittir. İşletim sisteminin trigonometrik
+// yuvarlaması şablon baytlarını ve topoloji/rig şablon özetini değiştirebilir.
+const RING_SIN_COS_BITS: [(u64, u64); RINGS - 1] = [
+    (0x3fd0_907d_c193_0690, 0x3fee_e8dd_4748_bf15),
+    (0x3fdf_ffff_ffff_ffff, 0x3feb_b67a_e858_4cab),
+    (0x3fe6_a09e_667f_3bcd, 0x3fe6_a09e_667f_3bcd),
+    (0x3feb_b67a_e858_4caa, 0x3fe0_0000_0000_0001),
+    (0x3fee_e8dd_4748_bf15, 0x3fd0_907d_c193_0690),
+    (0x3ff0_0000_0000_0000, 0x3c91_a626_3314_5c07),
+    (0x3fee_e8dd_4748_bf15, 0xbfd0_907d_c193_068e),
+    (0x3feb_b67a_e858_4cab, 0xbfdf_ffff_ffff_fffc),
+    (0x3fe6_a09e_667f_3bcd, 0xbfe6_a09e_667f_3bcc),
+    (0x3fdf_ffff_ffff_ffff, 0xbfeb_b67a_e858_4cab),
+    (0x3fd0_907d_c193_0695, 0xbfee_e8dd_4748_bf14),
+];
+const SEGMENT_SIN_COS_BITS: [(u64, u64); SEGMENTS] = [
+    (0x0000_0000_0000_0000, 0x3ff0_0000_0000_0000),
+    (0x3fd3_c6ef_372f_e94f, 0x3fee_6f0e_1344_54ff),
+    (0x3fe2_cf23_0475_5a5e, 0x3fe9_e377_9b97_f4a8),
+    (0x3fe9_e377_9b97_f4a8, 0x3fe2_cf23_0475_5a5e),
+    (0x3fee_6f0e_1344_54ff, 0x3fd3_c6ef_372f_e950),
+    (0x3ff0_0000_0000_0000, 0x3c91_a626_3314_5c07),
+    (0x3fee_6f0e_1344_5500, 0xbfd3_c6ef_372f_e94e),
+    (0x3fe9_e377_9b97_f4a8, 0xbfe2_cf23_0475_5a5d),
+    (0x3fe2_cf23_0475_5a5f, 0xbfe9_e377_9b97_f4a7),
+    (0x3fd3_c6ef_372f_e951, 0xbfee_6f0e_1344_54ff),
+    (0x3ca1_a626_3314_5c07, 0xbff0_0000_0000_0000),
+    (0xbfd3_c6ef_372f_e946, 0xbfee_6f0e_1344_5501),
+    (0xbfe2_cf23_0475_5a5d, 0xbfe9_e377_9b97_f4a8),
+    (0xbfe9_e377_9b97_f4a7, 0xbfe2_cf23_0475_5a5f),
+    (0xbfee_6f0e_1344_54ff, 0xbfd3_c6ef_372f_e952),
+    (0xbff0_0000_0000_0000, 0xbcaa_7939_4c9e_8a0a),
+    (0xbfee_6f0e_1344_5500, 0x3fd3_c6ef_372f_e94c),
+    (0xbfe9_e377_9b97_f4a9, 0x3fe2_cf23_0475_5a5c),
+    (0xbfe2_cf23_0475_5a60, 0x3fe9_e377_9b97_f4a7),
+    (0xbfd3_c6ef_372f_e954, 0x3fee_6f0e_1344_54ff),
+];
+
 /// Elipsoid yarıçapları `(x, y, z)`, metre.
 const RADII: [f64; 3] = [0.08, 0.11, 0.09];
 
@@ -84,12 +122,10 @@ fn sphere() -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
     let mut vertices = Vec::with_capacity(1 + (RINGS - 1) * SEGMENTS + 1);
     vertices.push([0.0, RADII[1], 0.0]);
 
-    for ring in 1..RINGS {
-        let theta = PI * ring as f64 / RINGS as f64;
-        let (sin_theta, cos_theta) = theta.sin_cos();
-        for segment in 0..SEGMENTS {
-            let phi = TAU * segment as f64 / SEGMENTS as f64;
-            let (sin_phi, cos_phi) = phi.sin_cos();
+    for (sin_theta, cos_theta) in RING_SIN_COS_BITS {
+        let (sin_theta, cos_theta) = (f64::from_bits(sin_theta), f64::from_bits(cos_theta));
+        for (sin_phi, cos_phi) in SEGMENT_SIN_COS_BITS {
+            let (sin_phi, cos_phi) = (f64::from_bits(sin_phi), f64::from_bits(cos_phi));
             vertices.push([
                 RADII[0] * sin_theta * cos_phi,
                 RADII[1] * cos_theta,
