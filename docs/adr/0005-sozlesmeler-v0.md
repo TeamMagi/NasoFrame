@@ -18,6 +18,7 @@ NasoFrame bileşenleri arasında taşınan veriler ve hata bilgileri için ortak
 6. Açı işaretleri sağ el kuralını izler: `yaw+` yüzü kişinin soluna, `pitch+` aşağıya, `roll+` başı sağ omuza döndürür. `left_profile` için `yaw ≈ -90°`'dir.
 7. Model paketi imzası ayrı `manifest.sig` dosyasında tutulur.
 8. Rig ve topoloji tipleri şimdilik `facemodel` içinde kalır; bu tipler için yalnız TypeScript üretimi eklenir.
+9. `ErrorCode`, yerel API'nin (SAM-3) 404 ve 409 yanıtlarının gövdesi için `not_found` ve `conflict` kodlarını da taşır (v0 içinde, 2026-12-12'de eklendi). Web tarafında `ErrorCode` üzerinde kapsamlı kontrol yapan kodun yeni üyeleri de karşılaması gerekir.
 
 ### Açık maddeler — ORT-2 atölyesinde karara bağlanacak
 

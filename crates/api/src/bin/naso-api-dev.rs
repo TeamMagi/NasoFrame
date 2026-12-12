@@ -1,0 +1,85 @@
+//! Geliştirme sunucusu; sahte işleme hattıyla yerel API'yi loopback'te açar, üretimde kullanılmaz.
+
+use std::{env, sync::Arc, time::Duration};
+
+use anyhow::{Context, bail};
+use naso_api::{
+    AppState, DEFAULT_ADDR, FakeConfig, FakeRunner, SecurityPolicy, bind, parse_listen_addr, serve,
+};
+use naso_queue::MemoryJobQueue;
+use tokio::sync::oneshot;
+use tracing::Level;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let level = match optional_env("NASO_LOG")?.as_deref().unwrap_or("info") {
+        "error" => Level::ERROR,
+        "warn" => Level::WARN,
+        "info" => Level::INFO,
+        "debug" => Level::DEBUG,
+        "trace" => Level::TRACE,
+        _ => bail!("NASO_LOG error, warn, info, debug veya trace olmalı."),
+    };
+    tracing_subscriber::fmt()
+        .with_max_level(level)
+        .with_ansi(false)
+        .with_target(false)
+        .init();
+
+    let raw_addr = optional_env("NASO_API_ADDR")?.unwrap_or_else(|| DEFAULT_ADDR.to_owned());
+    let addr = parse_listen_addr(&raw_addr).context("NASO_API_ADDR geçersiz dinleme adresi.")?;
+    let mut policy = SecurityPolicy::local_default();
+    if let Some(origins) = optional_env("NASO_API_ORIGINS")? {
+        for origin in origins.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            policy = policy
+                .allow_origin(origin)
+                .context("NASO_API_ORIGINS geçersiz kaynak içeriyor.")?;
+        }
+    }
+    let mut config = FakeConfig::default();
+    if let Some(step_ms) = optional_env("NASO_FAKE_STEP_MS")? {
+        config.step_delay = Duration::from_millis(
+            step_ms
+                .parse::<u64>()
+                .context("NASO_FAKE_STEP_MS negatif olmayan bir tam sayı olmalı.")?,
+        );
+    }
+    let queue = Arc::new(MemoryJobQueue::new());
+    let runner = FakeRunner::spawn(queue.clone(), config);
+    let state = AppState::new(queue.clone()).with_security(policy);
+    let listener = bind(addr)
+        .await
+        .context("Yerel API dinleyicisi açılamadı.")?;
+    tracing::info!(
+        addr = %listener.local_addr().context("Dinleme adresi okunamadı.")?,
+        "Geliştirme API'si hazır; GET /v1/health; yüz bulunamadı denemesi: fake:no_face"
+    );
+
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let serve_future = serve(listener, state, async move {
+        let _ = shutdown_rx.await;
+    });
+    tokio::pin!(serve_future);
+    let result = tokio::select! {
+        result = &mut serve_future => result.context("Yerel API sunucusu durdu."),
+        signal = tokio::signal::ctrl_c() => {
+            tracing::info!("kapatılıyor");
+            let _ = shutdown_tx.send(());
+            let stopped = tokio::time::timeout(Duration::from_secs(3), &mut serve_future).await;
+            signal.context("Ctrl-C sinyali beklenemedi.").and_then(|()| match stopped {
+                Ok(result) => result.context("Yerel API kapatılırken hata oluştu."),
+                Err(_) => Ok(()),
+            })
+        }
+    };
+    runner.abort();
+    result
+}
+
+fn optional_env(name: &str) -> anyhow::Result<Option<String>> {
+    match env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotUnicode(_)) => bail!("{name} geçerli Unicode metni olmalı."),
+    }
+}

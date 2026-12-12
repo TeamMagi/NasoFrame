@@ -352,6 +352,8 @@ Kendi modellerimiz hazır olana kadar ürün, ticari kullanıma açık bileşenl
 - **Müşteri verisi bize gelmez** (yerel model) ve eğitimde kullanılmaz; ileride ancak ayrı ve açık bir rıza/sözleşmeyle. Destek sırasında da hasta verisi istenmez.
 - **Kod asistanları ve dış servisler:** gerçek yüz verisi hiçbir dış LLM'e, kodlama asistanına veya SaaS deney takip aracına gönderilmez.
 
+[GOR-2 gönüllü pilotu](gonullu/README.md) aydınlatma ve rıza taslaklarını, envanteri ve tarama hizmeti kabul akışını içerir.
+
 ---
 
 ## 8. Ürün özellikleri
@@ -519,7 +521,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 
 | Durum | Kod | Görev | Çıktı / kabul | Hafta | Bağlı |
 |---|---|---|---|---|---|
-| ⬜ | GOR-1 | Metrik kütüphanesi: chamfer, burun ölçüleri, silüet, landmark px (sentetik mesh'lerle test) | `ml/eval` | 2–4 | ORT-4 |
+| ✅ | GOR-1 | Metrik kütüphanesi: chamfer, burun ölçüleri, silüet, landmark px (sentetik mesh'lerle test) | `ml/eval` | 2–4 | ORT-4 |
 | ⬜ | GOR-2 | Gönüllü veri programı: rıza formu, envanter, tarama cihazı/hizmeti, ilk 10–15 kişi | Rızalı ilk veri | 2–8 | — |
 | ⬜ | GOR-3 | ML altyapısı: kendi sunucumuzda MLflow, veri sürümleme, bulut GPU erişimi | Çalışan altyapı | 3–4 | — |
 | ⬜ | GOR-4 | Python FLAME 2023 Open yükleyici + sentetik hat v1 (şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası, render, otomatik etiketler) | İlk sentetik veri seti | 4–8 | **SER-2** |

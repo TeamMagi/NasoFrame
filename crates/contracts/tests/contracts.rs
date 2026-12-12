@@ -325,6 +325,27 @@ fn error_conversion_drops_log_detail() {
 }
 
 #[test]
+fn error_codes_use_stable_snake_case_names() {
+    // Web ve yerel API bu adlara güvenir; ad değişirse sözleşme sürümü artmalıdır.
+    for (code, name) in [
+        (ErrorCode::InvalidInput, "invalid_input"),
+        (ErrorCode::NoFace, "no_face"),
+        (ErrorCode::MissingView, "missing_view"),
+        (ErrorCode::ModelUnavailable, "model_unavailable"),
+        (ErrorCode::GpuUnavailable, "gpu_unavailable"),
+        (ErrorCode::Timeout, "timeout"),
+        (ErrorCode::Cancelled, "cancelled"),
+        (ErrorCode::NotFound, "not_found"),
+        (ErrorCode::Conflict, "conflict"),
+        (ErrorCode::Internal, "internal"),
+    ] {
+        let json = Value::String(name.into());
+        assert_eq!(serde_json::to_value(code).unwrap(), json);
+        assert_eq!(serde_json::from_value::<ErrorCode>(json).unwrap(), code);
+    }
+}
+
+#[test]
 fn units_form_a_right_handed_basis_and_angle_signs() {
     fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         [
