@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -85,17 +85,7 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
         .get::<ConnectInfo<SocketAddr>>()
         .map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |address| address.0.ip());
     let admitted = match state.inner.sources.lock() {
-        Ok(mut sources) => {
-            let now = Instant::now();
-            sources.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
-            if !sources.contains_key(&ip) && sources.len() >= MAX_SOURCES {
-                false
-            } else {
-                let (_, count) = sources.entry(ip).or_insert((now, 0));
-                *count = count.saturating_add(1);
-                *count <= REQUESTS_PER_MINUTE
-            }
-        }
+        Ok(mut sources) => admit_source(&mut sources, ip, Instant::now()),
         Err(_) => return Error::Storage.into_response(),
     };
     let mut response = if admitted {
@@ -113,6 +103,46 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
         axum::http::HeaderValue::from_static("no-store"),
     );
     response
+}
+
+fn source_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(address) => match address.to_ipv4_mapped() {
+            Some(address) => IpAddr::V4(address),
+            None => {
+                let segments = address.segments();
+                IpAddr::V6(Ipv6Addr::new(
+                    segments[0],
+                    segments[1],
+                    segments[2],
+                    segments[3],
+                    0,
+                    0,
+                    0,
+                    0,
+                ))
+            }
+        },
+    }
+}
+
+fn admit_source(sources: &mut HashMap<IpAddr, (Instant, u32)>, ip: IpAddr, now: Instant) -> bool {
+    let ip = source_key(ip);
+    sources.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
+    // Tablo doluysa yeni adres reddedilmez; en eski pencere çıkarılır.
+    if !sources.contains_key(&ip)
+        && sources.len() >= MAX_SOURCES
+        && let Some(oldest) = sources
+            .iter()
+            .min_by_key(|(_, (start, _))| *start)
+            .map(|(ip, _)| *ip)
+    {
+        sources.remove(&oldest);
+    }
+    let (_, count) = sources.entry(ip).or_insert((now, 0));
+    *count = count.saturating_add(1);
+    *count <= REQUESTS_PER_MINUTE
 }
 
 #[derive(Serialize)]
@@ -250,4 +280,70 @@ fn failure(status: StatusCode, code: ErrorCode) -> Response {
         }),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod rate_limit_tests {
+    use super::*;
+
+    fn address(index: u32) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::from(index))
+    }
+
+    #[test]
+    fn full_table_evicts_oldest_for_new_source() {
+        let now = Instant::now();
+        let mut sources = HashMap::new();
+        for index in 0..MAX_SOURCES as u32 {
+            let start = if index == 0 {
+                now - Duration::from_secs(1)
+            } else {
+                now
+            };
+            sources.insert(address(index), (start, 1));
+        }
+        assert!(admit_source(&mut sources, address(MAX_SOURCES as u32), now));
+        assert_eq!(sources.len(), MAX_SOURCES);
+        assert!(!sources.contains_key(&address(0)));
+        assert!(sources.contains_key(&address(MAX_SOURCES as u32)));
+    }
+
+    #[test]
+    fn expired_entries_are_removed_before_live_entries() {
+        let now = Instant::now();
+        let mut sources = HashMap::new();
+        for index in 0..MAX_SOURCES as u32 {
+            let start = if index == 0 {
+                now - Duration::from_secs(60)
+            } else {
+                now
+            };
+            sources.insert(address(index), (start, 1));
+        }
+        assert!(admit_source(&mut sources, address(MAX_SOURCES as u32), now));
+        assert_eq!(sources.len(), MAX_SOURCES);
+        assert!(!sources.contains_key(&address(0)));
+        assert!(sources.contains_key(&address(1)));
+    }
+
+    #[test]
+    fn ipv6_prefix_and_mapped_ipv4_share_quotas() {
+        let now = Instant::now();
+        let mut sources = HashMap::new();
+        let first: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+        let same_prefix: IpAddr = "2001:db8:1:2:ffff::2".parse().unwrap();
+        let other_prefix: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        for _ in 0..REQUESTS_PER_MINUTE {
+            assert!(admit_source(&mut sources, first, now));
+        }
+        assert!(!admit_source(&mut sources, same_prefix, now));
+        assert!(admit_source(&mut sources, other_prefix, now));
+
+        let ipv4: IpAddr = "192.0.2.1".parse().unwrap();
+        let mapped: IpAddr = "::ffff:192.0.2.1".parse().unwrap();
+        for _ in 0..REQUESTS_PER_MINUTE {
+            assert!(admit_source(&mut sources, ipv4, now));
+        }
+        assert!(!admit_source(&mut sources, mapped, now));
+    }
 }
