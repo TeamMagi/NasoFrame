@@ -481,8 +481,8 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 | ✅ | SAM-6 | Süreç içi kuyruk + worker; Stage çatısı: zaman aşımı, iptal, yeniden deneme, yedek zinciri, GPU semaforu | Sahte aşamalarla zincir testleri | 5–6 | SAM-4 |
 | ✅ | SAM-7 | `ort` sarmalayıcı + model paketi yükleyici (manifest, sürüm, imza, ısınma; CUDA / DirectML / CoreML / CPU) | Örnek ONNX Windows x64, macOS ARM64 ve Linux x64 CI'da çalıştı | 6–7 | SAM-6 |
 | ✅ | SAM-8 | Ingest: JPG/PNG decode (çekim uygulaması HEIC'i telefonda JPEG'e çevirir; masaüstü içe aktarmada HEIC lisansı ayrıca incelenir), EXIF yönü, boyut/piksel sınırları, güvenli çözümleme | Bozuk/dev dosya testleri | 6 | SAM-3 |
-| ⬜ | SAM-9 | `desktop`: Tauri kabuğu, Windows/macOS kurulum paketleri, kod imzalama | Temiz makineye tek tıkla kurulur | 7 | SAM-6 |
-| ⬜ | SAM-10 | Yüz bulma + MediaPipe landmark'ı ONNX'e çevirip `ort` ile çalıştırma | Python referansıyla parite | 7–8 | SAM-7 |
+| ⬜ | SAM-9 | `desktop`: Tauri kabuğu, Windows/macOS kurulum paketleri, kod imzalama | Windows x64 MSI kurulumu ve açılışı CI'da doğrulandı. macOS kurulum sınaması ve kod imzalama açık | 7 | SAM-6 |
+| ✅ | SAM-10 | Yüz bulma + MediaPipe landmark'ı ONNX'e çevirip `ort` ile çalıştırma | Python referansıyla parite CI'da doğrulandı | 7–8 | SAM-7 |
 | ✅ | SAM-11 | Girdi doğrulama: bulanıklık, parlaklık, yüz boyutu, otomatik açı etiketleme, slot düzeltme, Türkçe uyarılar | Doğrulama testleri | 8–9 | SAM-10, SAM-8 |
 | ⬜ | SAM-12 | **Donanım ölçüm matrisi:** dahili GPU'lu laptop, RTX 4060, Mac mini M4, yalnız CPU; aşama başına süre ve bellek. E2'de tekrarlanır | §9.1'i kesinleştiren ADR | 7 ve 12 | E1 |
 | ✅ | SAM-13 | `link`: telefon bağlantısı — bir kerelik QR eşleştirme, sabitlenmiş anahtarlı TLS, mDNS keşfi, klinik Wi-Fi'ı üzerinden devam ettirilebilir foto/video yükleme ucu, eşleştirme iptali; USB yedek yolu; protokol ADR'si | Eşleşmemiş cihaz reddedilir (test); yarıda kalan yükleme devam eder | 9–11 | SAM-3 |
