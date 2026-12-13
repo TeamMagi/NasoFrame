@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use data_encoding::{BASE64, BASE64URL_NOPAD};
+use data_encoding::{BASE64, BASE64URL_NOPAD, HEXLOWER};
 use naso_link::{Clock, DevicePlatform, DeviceState, LinkConfig, LinkService};
 use naso_store::{FileStore, LinkStore};
 use rustls::{
@@ -134,6 +134,13 @@ impl Reply {
         let (head, body) = std::str::from_utf8(data).ok()?.split_once("\r\n\r\n")?;
         let status = head.split(' ').nth(1)?.parse().ok()?;
         let head = head.to_ascii_lowercase();
+        if status == 204 {
+            return Some(Self {
+                status,
+                head,
+                body: Value::Null,
+            });
+        }
         let length: usize = head
             .lines()
             .find_map(|line| line.strip_prefix("content-length:"))?
@@ -281,6 +288,65 @@ struct Member {
     phone: Phone,
     id: String,
     token: String,
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nsynthetic capture";
+
+fn upload_request(capture: &str, kind: &str, size: u64, digest: &[u8]) -> Value {
+    serde_json::json!({
+        "schema_version": 1, "capture_id": capture, "kind": kind,
+        "view": null, "size": size, "sha256": HEXLOWER.encode(digest),
+    })
+}
+
+impl Member {
+    async fn create(&self, body: &Value) -> Reply {
+        self.phone
+            .send(
+                "POST",
+                UPLOADS,
+                Some(&self.token),
+                "application/json",
+                &body.to_string(),
+            )
+            .await
+    }
+
+    async fn upload(&self, capture: &str, data: &[u8]) -> Reply {
+        self.create(&upload_request(
+            capture,
+            "photo",
+            data.len() as u64,
+            &Sha256::digest(data),
+        ))
+        .await
+    }
+
+    async fn status(&self, id: &str) -> Reply {
+        self.phone
+            .request("GET", &format!("{UPLOADS}/{id}"), Some(&self.token))
+            .await
+    }
+
+    async fn patch(&self, id: &str, offset: u64, data: &[u8]) -> Reply {
+        let mut stream = self.phone.connect().await.unwrap();
+        let head = format!(
+            "PATCH {UPLOADS}/{id} HTTP/1.1\r\nHost: nasoframe\r\nAuthorization: Bearer {}\r\nUpload-Offset: {offset}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+            self.token,
+            data.len(),
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        // Sınırı aşan Content-Length sunucu gövdeyi okumadan reddedebilir.
+        let _ = stream.write_all(data).await;
+        let _ = stream.flush().await;
+        read_reply(&mut stream).await.unwrap()
+    }
+
+    async fn cancel(&self, id: &str) -> Reply {
+        self.phone
+            .request("DELETE", &format!("{UPLOADS}/{id}"), Some(&self.token))
+            .await
+    }
 }
 
 /// Onay bekleyen yeni cihaz.
@@ -635,5 +701,372 @@ async fn concurrent_connections_are_limited() {
         );
         sleep(Duration::from_millis(20)).await;
     }
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn interrupted_upload_resumes_after_restart_and_keeps_exact_bytes() {
+    let (directory, clock, service) = start().await;
+    let mut data = PNG.to_vec();
+    data.resize(4 * 1024 * 1024 + 4, 42);
+    let mut member = join(&service).await;
+    let created = member.upload("resume", data.as_slice()).await;
+    assert_eq!(created.status, 200);
+    assert_eq!(created.body["chunk_size"], 4 * 1024 * 1024);
+    let id = created.text("upload_id").to_owned();
+    assert_eq!(
+        member.patch(&id, 0, &data.as_slice()[..4]).await.body["offset"],
+        4
+    );
+
+    // Kopan HTTP gövdesi tam parça olarak kayda girmemelidir.
+    let mut interrupted = member.phone.connect().await.unwrap();
+    let head = format!(
+        "PATCH {UPLOADS}/{id} HTTP/1.1\r\nHost: nasoframe\r\nAuthorization: Bearer {}\r\nUpload-Offset: 4\r\nContent-Length: 10\r\n\r\nab",
+        member.token,
+    );
+    interrupted.write_all(head.as_bytes()).await.unwrap();
+    interrupted.flush().await.unwrap();
+    drop(interrupted);
+    assert_eq!(member.status(&id).await.body["offset"], 4);
+    service.shutdown().await;
+    drop(service);
+
+    let service = open(directory.path(), config(&clock)).await;
+    member.phone.address = service.local_addr().await.unwrap();
+    let repeated = member.upload("resume", data.as_slice()).await;
+    assert_eq!(repeated.text("upload_id"), id);
+    assert_eq!(repeated.body["offset"], 4);
+    let wrong = member.patch(&id, 0, b"x").await;
+    assert_eq!(wrong.status, 409);
+    assert_eq!(wrong.body["offset"], 4);
+    let finished = member.patch(&id, 4, &data.as_slice()[4..]).await;
+    assert_eq!(finished.status, 200);
+    assert_eq!(finished.text("state"), "complete");
+    assert_eq!(finished.body["offset"], data.len());
+    assert_eq!(member.cancel(&id).await.status, 409);
+    let uploads = service.uploads().await.unwrap();
+    assert_eq!(uploads.len(), 1);
+    assert_eq!(uploads[0].id, id);
+    assert_eq!(uploads[0].capture_id, "resume");
+    assert_eq!(uploads[0].device_name.as_deref(), Some("Sentetik telefon"));
+    let file = uploads[0].file_id.clone();
+    assert!(service.mark_bound(&file).await.unwrap());
+    assert!(service.mark_bound(&file).await.unwrap());
+    assert!(!service.mark_bound(&"a".repeat(32)).await.unwrap());
+    assert!(service.uploads().await.unwrap()[0].bound);
+    assert_eq!(member.status(&id).await.text("state"), "complete");
+    service.delete_upload(&id).await.unwrap();
+    assert_eq!(member.status(&id).await.status, 404);
+    service.shutdown().await;
+    drop(service);
+
+    let files = FileStore::open_with_key(directory.path(), &KEY).unwrap();
+    // İşe bağlanan dosya yükleme kaydı silinse de işin mülkiyetinde kalır.
+    assert_eq!(files.read(&file).unwrap(), data.as_slice());
+}
+
+#[tokio::test]
+async fn upload_ownership_idempotency_and_chunk_limits() {
+    let (_directory, _clock, service) = start().await;
+    let first = join(&service).await;
+    let second = join(&service).await;
+    let created = first.upload("ownership", PNG).await;
+    let id = created.text("upload_id");
+    assert_eq!(second.status(id).await.status, 404);
+    assert_eq!(second.patch(id, 0, b"x").await.status, 404);
+    assert_eq!(second.cancel(id).await.status, 404);
+    assert_eq!(first.upload("ownership", PNG).await.text("upload_id"), id);
+    let mut changed = upload_request("ownership", "photo", PNG.len() as u64, &Sha256::digest(PNG));
+    changed["view"] = serde_json::json!("front");
+    assert_eq!(first.create(&changed).await.status, 409);
+    changed["view"] = Value::Null;
+    changed["kind"] = serde_json::json!("video");
+    assert_eq!(first.create(&changed).await.status, 409);
+    assert_eq!(first.patch(id, 0, b"").await.status, 400);
+    assert_eq!(
+        first.patch(id, 0, &vec![0; PNG.len() + 1]).await.status,
+        413
+    );
+    assert_eq!(
+        first
+            .patch(id, 0, &vec![0; 4 * 1024 * 1024 + 1])
+            .await
+            .status,
+        413
+    );
+    assert_eq!(first.status(id).await.body["offset"], 0);
+    assert_eq!(first.cancel(id).await.status, 204);
+    assert_eq!(first.status(id).await.status, 404);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn wrong_digest_and_signature_fail_without_completed_files() {
+    let (directory, _clock, service) = start().await;
+    let member = join(&service).await;
+    for (capture, bytes, digest) in [
+        ("digest", PNG, [0; 32]),
+        (
+            "signature",
+            b"not an image".as_slice(),
+            Sha256::digest(b"not an image").into(),
+        ),
+    ] {
+        let created = member
+            .create(&upload_request(
+                capture,
+                "photo",
+                bytes.len() as u64,
+                &digest,
+            ))
+            .await;
+        assert_eq!(created.status, 200);
+        let id = created.text("upload_id");
+        let finished = member.patch(id, 0, bytes).await;
+        assert_eq!(finished.status, 200);
+        assert_eq!(finished.text("state"), "failed");
+        assert_eq!(member.status(id).await.text("state"), "failed");
+        assert_eq!(member.patch(id, bytes.len() as u64, b"x").await.status, 409);
+    }
+    assert!(service.uploads().await.unwrap().is_empty());
+    service.shutdown().await;
+    drop(service);
+    let store = LinkStore::open_with_key(directory.path(), &KEY).unwrap();
+    assert_eq!(store.reserved_bytes().unwrap(), 0);
+    for upload in store.uploads().unwrap() {
+        assert!(upload.chunk_file_ids.is_empty());
+        assert!(upload.file_id.is_none());
+    }
+    assert_eq!(
+        std::fs::read_dir(directory.path().join("blobs"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn upload_quotas_are_reserved_at_creation_and_released_on_delete() {
+    let (_directory, _clock, service) = start().await;
+    let member = join(&service).await;
+    let digest = Sha256::digest(PNG);
+    assert_eq!(
+        member
+            .create(&upload_request("zero", "photo", 0, &digest))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        member
+            .create(&upload_request("huge-photo", "photo", u64::MAX, &digest))
+            .await
+            .status,
+        413
+    );
+    assert_eq!(
+        member
+            .create(&upload_request(
+                "huge-video",
+                "video",
+                2 * 1024 * 1024 * 1024 + 1,
+                &digest
+            ))
+            .await
+            .status,
+        413
+    );
+    let mut ids = Vec::new();
+    for index in 0..15 {
+        let reply = member.upload(&format!("quota-{index}"), PNG).await;
+        assert_eq!(reply.status, 200);
+        ids.push(reply.text("upload_id").to_owned());
+    }
+    let (left, right) = tokio::join!(
+        member.upload("quota-left", PNG),
+        member.upload("quota-right", PNG)
+    );
+    assert!(matches!(
+        (left.status, right.status),
+        (200, 429) | (429, 200)
+    ));
+    let accepted = if left.status == 200 { left } else { right };
+    ids.push(accepted.text("upload_id").to_owned());
+    assert_eq!(member.upload("too-many", PNG).await.status, 429);
+    // Yeniden deneme, kota doluyken de aynı kaydı bulur.
+    assert_eq!(
+        member.upload("quota-0", PNG).await.text("upload_id"),
+        ids[0]
+    );
+    for id in ids {
+        assert_eq!(member.cancel(&id).await.status, 204);
+    }
+    for index in 0..10 {
+        let reply = member
+            .create(&upload_request(
+                &format!("global-{index}"),
+                "video",
+                2 * 1024 * 1024 * 1024,
+                &digest,
+            ))
+            .await;
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body["offset"], 0);
+        assert_eq!(reply.text("state"), "active");
+    }
+    assert_eq!(member.upload("global-full", PNG).await.status, 507);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn revocation_during_a_stalled_chunk_removes_partial_data() {
+    let (directory, _clock, service) = start().await;
+    let member = join(&service).await;
+    let keep_alive = join(&service).await;
+    let created = member.upload("revoked", PNG).await;
+    let id = created.text("upload_id");
+    assert_eq!(member.patch(id, 0, &PNG[..4]).await.status, 200);
+    let mut stream = member.phone.connect().await.unwrap();
+    // Aynı bağlantının önceki isteği yetkiliydi; ikinci isteğin gövdesi bekletilir.
+    assert_eq!(
+        exchange(
+            &mut stream,
+            "GET",
+            ME,
+            Some(&member.token),
+            "application/json",
+            ""
+        )
+        .await
+        .unwrap()
+        .status,
+        200
+    );
+    let head = format!(
+        "PATCH {UPLOADS}/{id} HTTP/1.1\r\nHost: nasoframe\r\nAuthorization: Bearer {}\r\nUpload-Offset: 4\r\nContent-Length: {}\r\n\r\n",
+        member.token,
+        PNG.len() - 4,
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    sleep(Duration::from_millis(50)).await;
+    service.revoke(&member.id).await.unwrap();
+    stream.write_all(&PNG[4..]).await.unwrap();
+    stream.flush().await.unwrap();
+    assert_eq!(read_reply(&mut stream).await.unwrap().status, 401);
+    assert_eq!(keep_alive.status(id).await.status, 404);
+    assert!(service.uploads().await.unwrap().is_empty());
+    service.shutdown().await;
+    drop(service);
+    let store = LinkStore::open_with_key(directory.path(), &KEY).unwrap();
+    assert!(store.upload(id).unwrap().is_none());
+    assert_eq!(
+        std::fs::read_dir(directory.path().join("blobs"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn stale_partial_and_unbound_completed_uploads_expire_but_bound_files_survive() {
+    let (directory, clock, service) = start().await;
+    let member = join(&service).await;
+    let partial = member.upload("expires-partial", PNG).await;
+    let partial_id = partial.text("upload_id");
+    assert_eq!(member.patch(partial_id, 0, &PNG[..4]).await.status, 200);
+    let completed = member.upload("expires-complete", PNG).await;
+    let complete_id = completed.text("upload_id");
+    assert_eq!(
+        member.patch(complete_id, 0, PNG).await.text("state"),
+        "complete"
+    );
+    let bound = member.upload("keeps-bound", PNG).await;
+    let bound_id = bound.text("upload_id");
+    assert_eq!(
+        member.patch(bound_id, 0, PNG).await.text("state"),
+        "complete"
+    );
+    let uploads = service.uploads().await.unwrap();
+    let bound_file = uploads
+        .iter()
+        .find(|upload| upload.id == bound_id)
+        .unwrap()
+        .file_id
+        .clone();
+    let complete_file = uploads
+        .iter()
+        .find(|upload| upload.id == complete_id)
+        .unwrap()
+        .file_id
+        .clone();
+    assert!(service.mark_bound(&bound_file).await.unwrap());
+
+    clock.advance(DAY - 1);
+    assert_eq!(member.status(partial_id).await.status, 200);
+    clock.advance(1);
+    let started = Instant::now();
+    while member.status(partial_id).await.status != 404 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "yarım yükleme temizlenmedi"
+        );
+        sleep(Duration::from_millis(50)).await;
+    }
+    clock.advance(29 * DAY - 1);
+    assert_eq!(member.status(complete_id).await.status, 200);
+    clock.advance(1);
+    let started = Instant::now();
+    while member.status(complete_id).await.status != 404 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "tamamlanmış yükleme temizlenmedi"
+        );
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(member.status(bound_id).await.text("state"), "complete");
+    service.shutdown().await;
+    drop(service);
+    let files = FileStore::open_with_key(directory.path(), &KEY).unwrap();
+    assert_eq!(files.read(&bound_file).unwrap(), PNG);
+    assert!(matches!(
+        files.read(&complete_file),
+        Err(naso_store::StoreError::NotFound)
+    ));
+    assert_eq!(
+        std::fs::read_dir(directory.path().join("blobs"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_timed_out_chunk_never_advances_the_offset() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = Arc::new(TestClock(AtomicU64::new(START)));
+    let service = open(
+        directory.path(),
+        LinkConfig {
+            chunk_timeout: Duration::from_millis(100),
+            ..config(&clock)
+        },
+    )
+    .await;
+    let member = join(&service).await;
+    let created = member.upload("timeout", PNG).await;
+    let id = created.text("upload_id");
+    let mut stream = member.phone.connect().await.unwrap();
+    let head = format!(
+        "PATCH {UPLOADS}/{id} HTTP/1.1\r\nHost: nasoframe\r\nAuthorization: Bearer {}\r\nUpload-Offset: 0\r\nContent-Length: {}\r\n\r\na",
+        member.token,
+        PNG.len(),
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    assert_eq!(read_reply(&mut stream).await.unwrap().status, 408);
+    assert_eq!(member.status(id).await.body["offset"], 0);
+    assert_eq!(member.patch(id, 0, PNG).await.text("state"), "complete");
     service.shutdown().await;
 }

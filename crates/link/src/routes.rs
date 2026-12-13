@@ -8,13 +8,16 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use naso_store::{DevicePlatform, DeviceState};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
-use crate::{devices::Authenticated, error::HttpError, service::Shared};
+use crate::{
+    devices::Authenticated, error::HttpError, secret::sha256, service::Shared, transfer,
+    uploads::CHUNK_BYTES,
+};
 
 const PAIR_PATH: &str = "/link/v1/pair";
 const ME_PATH: &str = "/link/v1/me";
@@ -23,6 +26,13 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
     Router::new()
         .route(PAIR_PATH, post(pair))
         .route(ME_PATH, get(me))
+        .route("/link/v1/uploads", post(transfer::create))
+        .route(
+            "/link/v1/uploads/{id}",
+            get(transfer::status)
+                .delete(transfer::cancel)
+                .merge(patch(transfer::append).layer(DefaultBodyLimit::max(CHUNK_BYTES))),
+        )
         .fallback(unknown)
         .method_not_allowed_fallback(unknown)
         .layer(DefaultBodyLimit::max(shared.config.max_body_bytes))
@@ -76,7 +86,10 @@ async fn authorize(
     let Some(token) = bearer(request.headers()) else {
         return HttpError::UNAUTHORIZED.into_response();
     };
-    let device = shared.authenticate(token, peer.ip()).await;
+    let hash = sha256(token.as_bytes());
+    let device = shared
+        .blocking(move |shared| shared.authenticate(hash, peer.ip()))
+        .await;
     match device {
         Ok(Some(device)) if device.state == DeviceState::Active || pending_allowed => {
             request.extensions_mut().insert(device);
@@ -137,7 +150,7 @@ async fn pair(
         ));
     }
     let Some(paired) = shared
-        .pair(&body.code, name, body.platform, peer.ip())
+        .blocking(move |shared| shared.pair(&body.code, name, body.platform, peer.ip()))
         .await?
     else {
         tracing::warn!("geçersiz ya da süresi dolmuş eşleştirme kodu reddedildi");

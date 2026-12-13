@@ -2,7 +2,7 @@
 //!
 //! Protokol `docs/adr/0015-telefon-baglantisi.md` belgesindedir. [`LinkService`] masaüstünün
 //! kullandığı arayüzdür; yalnız açık bir eşleştirme ya da kayıtlı cihaz varken TLS 1.3
-//! dinleyicisi açar. Yükleme uçları henüz yoktur.
+//! dinleyicisi açar ve şifreli depoda devam ettirilebilir yüklemeleri yönetir.
 
 mod devices;
 mod discovery;
@@ -13,6 +13,8 @@ mod routes;
 mod secret;
 mod server;
 mod service;
+mod transfer;
+mod uploads;
 
 pub use devices::DeviceInfo;
 pub use error::LinkError;
@@ -21,3 +23,4 @@ pub use pairing::PairingTicket;
 pub use routes::ActiveDevice;
 pub use server::is_local_peer;
 pub use service::{Clock, LinkConfig, LinkService, SystemClock};
+pub use uploads::UploadInfo;

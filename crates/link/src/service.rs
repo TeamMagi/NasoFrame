@@ -11,13 +11,13 @@ use std::{
 
 use naso_store::{DeviceState, FileStore, LinkStore};
 use tokio::{
-    sync::{Mutex, Semaphore, watch},
+    sync::{Mutex, Semaphore, oneshot, watch},
     task::JoinHandle,
 };
 use zeroize::Zeroizing;
 
 use crate::{
-    DeviceInfo, LinkError, PairingTicket,
+    DeviceInfo, LinkError, PairingTicket, UploadInfo,
     devices::Core,
     discovery::Discovery,
     identity::{self, Identity},
@@ -25,6 +25,7 @@ use crate::{
     routes,
     secret::random_hex,
     server,
+    uploads::UploadLocks,
 };
 
 const SUPERVISE_INTERVAL: Duration = Duration::from_secs(1);
@@ -61,6 +62,8 @@ pub struct LinkConfig {
     pub header_timeout: Duration,
     /// HTTP gövdesinin okunması için toplam süre.
     pub body_timeout: Duration,
+    /// Bir yükleme parçasının okunması için toplam süre.
+    pub chunk_timeout: Duration,
     /// HTTP başlık tamponunun üst sınırı; en az 8192 bayt.
     pub max_header_bytes: usize,
     /// HTTP gövdesinin üst sınırı.
@@ -78,6 +81,7 @@ impl Default for LinkConfig {
             tls_timeout: Duration::from_secs(5),
             header_timeout: Duration::from_secs(5),
             body_timeout: Duration::from_secs(10),
+            chunk_timeout: Duration::from_secs(60),
             max_header_bytes: 16 * 1024,
             max_body_bytes: 16 * 1024,
             clock: Arc::new(SystemClock),
@@ -90,9 +94,14 @@ impl LinkConfig {
         (1..=Semaphore::MAX_PERMITS).contains(&self.max_connections)
             && self.max_header_bytes >= 8192
             && self.max_body_bytes > 0
-            && ![self.tls_timeout, self.header_timeout, self.body_timeout]
-                .iter()
-                .any(Duration::is_zero)
+            && ![
+                self.tls_timeout,
+                self.header_timeout,
+                self.body_timeout,
+                self.chunk_timeout,
+            ]
+            .iter()
+            .any(Duration::is_zero)
     }
 }
 
@@ -101,6 +110,12 @@ struct Running {
     task: JoinHandle<()>,
     addr: SocketAddr,
     _discovery: Option<Discovery>,
+}
+
+#[derive(Default)]
+struct BlockingJobs {
+    closed: bool,
+    tasks: Vec<JoinHandle<()>>,
 }
 
 impl Running {
@@ -115,10 +130,12 @@ pub(crate) struct Shared {
     pub(crate) files: Arc<FileStore>,
     pub(crate) config: LinkConfig,
     pub(crate) identity: Identity,
+    pub(crate) locks: UploadLocks,
     tls: Arc<rustls::ServerConfig>,
     // Kilit sırası: `running` alındıktan sonra `core` alınabilir, tersi yapılmaz.
     running: Mutex<Option<Running>>,
     closed: AtomicBool,
+    blocking_jobs: std::sync::Mutex<BlockingJobs>,
 }
 
 /// Kalıcı telefon kimliği, eşleştirme ve dinleyici yaşam döngüsünü yönetir.
@@ -126,6 +143,7 @@ pub struct LinkService {
     shared: Arc<Shared>,
     stop: watch::Sender<bool>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
+    shutdown: Mutex<()>,
 }
 
 impl LinkService {
@@ -147,10 +165,13 @@ impl LinkService {
             files,
             config,
             identity,
+            locks: UploadLocks::default(),
             tls,
             running: Mutex::new(None),
             closed: AtomicBool::new(false),
+            blocking_jobs: std::sync::Mutex::new(BlockingJobs::default()),
         });
+        shared.sweep().await?;
         shared.reconcile().await?;
         let (stop, mut receive) = watch::channel(false);
         let background = shared.clone();
@@ -161,7 +182,10 @@ impl LinkService {
                 tokio::select! {
                     _ = receive.changed() => break,
                     () = tokio::time::sleep(SUPERVISE_INTERVAL) => {
-                        let result = background.reconcile().await;
+                        let result = async {
+                            background.reconcile().await?;
+                            background.sweep().await
+                        }.await;
                         if let Err(error) = &result
                             && !failing
                         {
@@ -178,6 +202,7 @@ impl LinkService {
             shared,
             stop,
             supervisor: Mutex::new(Some(supervisor)),
+            shutdown: Mutex::new(()),
         })
     }
 
@@ -206,40 +231,95 @@ impl LinkService {
 
     /// Süresi dolmamış cihazları gizli alanlar olmadan listeler.
     pub async fn devices(&self) -> Result<Vec<DeviceInfo>, LinkError> {
-        let mut core = self.shared.core.lock().await;
-        let devices = self.shared.prune(&mut core)?;
-        Ok(devices
-            .into_iter()
-            .map(|device| core.info(device))
-            .collect())
+        self.shared
+            .blocking(|shared| {
+                let mut core = shared.core.blocking_lock();
+                let devices = shared.prune(&mut core)?;
+                Ok(devices
+                    .into_iter()
+                    .map(|device| core.info(device))
+                    .collect())
+            })
+            .await
     }
 
     /// Bekleyen cihazı personel adına etkinleştirir.
     pub async fn approve(&self, id: &str) -> Result<(), LinkError> {
         check_id(id)?;
-        {
-            let mut core = self.shared.core.lock().await;
-            self.shared.prune(&mut core)?;
-            let mut device = core.store.device(id)?.ok_or(LinkError::NotFound)?;
-            device.state = DeviceState::Active;
-            core.store.update_device(&device)?;
-        }
+        let id = id.to_owned();
+        self.shared
+            .blocking(move |shared| {
+                let mut core = shared.core.blocking_lock();
+                shared.prune(&mut core)?;
+                let mut device = core.store.device(&id)?.ok_or(LinkError::NotFound)?;
+                device.state = DeviceState::Active;
+                core.store.update_device(&device)?;
+                Ok::<_, LinkError>(())
+            })
+            .await?;
         self.shared.reconcile().await
     }
 
     /// Cihazı reddeder ya da iptal eder: yetkiyi hemen kaldırır, yarım yüklemeleri siler.
     pub async fn revoke(&self, id: &str) -> Result<(), LinkError> {
         check_id(id)?;
-        let removed = {
-            let mut core = self.shared.core.lock().await;
-            self.shared.remove_device(&mut core, id)
-        };
+        let device = id.to_owned();
+        let removed = self
+            .shared
+            .blocking(move |shared| {
+                let mut core = shared.core.blocking_lock();
+                shared.remove_device(&mut core, &device)
+            })
+            .await;
+        let purged = self.shared.purge_device(id).await;
         // Temizlik yarıda kalsa da cihaz silinmiştir; dinleyici yine güncellenir.
         let reconciled = self.shared.reconcile().await;
         if !removed? {
             return Err(LinkError::NotFound);
         }
+        purged?;
         reconciled
+    }
+
+    /// Tamamlanmış ve işe bağlanmış yüklemeleri listeler; süresi dolanları temizler.
+    pub async fn uploads(&self) -> Result<Vec<UploadInfo>, LinkError> {
+        self.shared.sweep().await?;
+        self.shared.blocking(Shared::completed_uploads).await
+    }
+
+    /// Yüklemeyi siler; işe bağlanmış dosyanın kendisi korunur.
+    pub async fn delete_upload(&self, id: &str) -> Result<(), LinkError> {
+        check_id(id)?;
+        let lock = self.shared.locks.lock(id).await;
+        let id = id.to_owned();
+        self.shared
+            .blocking(move |shared| {
+                let _lock = lock;
+                shared.remove_upload(&id)
+            })
+            .await
+    }
+
+    /// Dosyanın yüklemesini işe bağlanmış olarak işaretleyip kotadan çıkarır.
+    /// Bu dosyaya ait tamamlanmış yükleme yoksa `false` döner; tekrar çağrı güvenlidir.
+    pub async fn mark_bound(&self, file_id: &str) -> Result<bool, LinkError> {
+        check_id(file_id)?;
+        let file = file_id.to_owned();
+        let Some(id) = self
+            .shared
+            .blocking(move |shared| shared.upload_of_file(&file))
+            .await?
+        else {
+            return Ok(false);
+        };
+        let lock = self.shared.locks.lock(&id).await;
+        let file = file_id.to_owned();
+        self.shared
+            .blocking(move |shared| {
+                let _lock = lock;
+                shared.bind_upload(&id, &file)
+            })
+            .await
     }
 
     /// Güncel dinleme adresini verir; dinlenmiyorsa boş döner.
@@ -260,17 +340,24 @@ impl LinkService {
 
     /// Dinleyiciyi, açık bağlantıları ve keşif ilanını kapatıp görevleri bekler.
     pub async fn shutdown(&self) {
+        let _shutdown = self.shutdown.lock().await;
         self.shared.closed.store(true, Ordering::Release);
+        let jobs = self.shared.close_blocking();
         let _ = self.stop.send(true);
         if let Some(task) = self.supervisor.lock().await.take() {
             let _ = task.await;
         }
         self.shared.stop_listener().await;
+        for job in jobs {
+            let _ = job.await;
+        }
     }
 }
 
 impl Drop for LinkService {
     fn drop(&mut self) {
+        self.shared.closed.store(true, Ordering::Release);
+        let _ = self.shared.close_blocking();
         let _ = self.stop.send(true);
     }
 }
@@ -285,6 +372,43 @@ fn check_id(id: &str) -> Result<(), LinkError> {
 }
 
 impl Shared {
+    /// Şifreleme ve SQLite işlemleri Tokio iş parçacığını bloke etmez.
+    pub(crate) async fn blocking<T, E, F>(self: &Arc<Self>, operation: F) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<LinkError> + Send + 'static,
+        F: FnOnce(&Self) -> Result<T, E> + Send + 'static,
+    {
+        let shared = self.clone();
+        let (send, receive) = oneshot::channel();
+        {
+            let mut jobs = self.blocking_jobs();
+            if jobs.closed {
+                return Err(E::from(LinkError::Closed));
+            }
+            jobs.tasks.retain(|task| !task.is_finished());
+            jobs.tasks.push(tokio::task::spawn_blocking(move || {
+                let result = operation(&shared);
+                let _ = send.send(result);
+            }));
+        }
+        receive.await.map_err(|_| E::from(LinkError::Closed))?
+    }
+
+    fn blocking_jobs(&self) -> std::sync::MutexGuard<'_, BlockingJobs> {
+        match self.blocking_jobs.lock() {
+            Ok(jobs) => jobs,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Yeni iş kabulü ile kapanış aynı kilit altında sıralanır.
+    fn close_blocking(&self) -> Vec<JoinHandle<()>> {
+        let mut jobs = self.blocking_jobs();
+        jobs.closed = true;
+        std::mem::take(&mut jobs.tasks)
+    }
+
     fn advertised_addresses(&self) -> Result<Vec<IpAddr>, LinkError> {
         let bind = self.config.bind_addr.ip();
         if !bind.is_unspecified() {
@@ -309,13 +433,18 @@ impl Shared {
     /// durumunu sorabilmelidir.
     async fn reconcile(self: &Arc<Self>) -> Result<(), LinkError> {
         let mut running = self.running.lock().await;
-        let wanted = {
-            let mut core = self.core.lock().await;
-            let now = self.config.clock.now();
-            core.pairing = core.pairing.take().filter(|pairing| pairing.is_open(now));
-            let devices = self.prune(&mut core)?;
-            !self.closed.load(Ordering::Acquire) && (core.pairing.is_some() || !devices.is_empty())
-        };
+        let wanted = self
+            .blocking(|shared| {
+                let mut core = shared.core.blocking_lock();
+                let now = shared.config.clock.now();
+                core.pairing = core.pairing.take().filter(|pairing| pairing.is_open(now));
+                let devices = shared.prune(&mut core)?;
+                Ok::<_, LinkError>(
+                    !shared.closed.load(Ordering::Acquire)
+                        && (core.pairing.is_some() || !devices.is_empty()),
+                )
+            })
+            .await?;
         if wanted
             && running
                 .as_ref()
@@ -392,8 +521,8 @@ mod tests {
             chunk_file_ids: chunks,
             state,
             file_id: None,
-            created_at: 1,
-            updated_at: 1,
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         }
     }
 
@@ -476,6 +605,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shutdown_waits_for_disk_jobs_before_reopening_the_store() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = LinkStore::open_with_key(directory.path(), &[9; 32]).unwrap();
+        let files = Arc::new(FileStore::open_with_key(directory.path(), &[9; 32]).unwrap());
+        let service = LinkService::open(store, files, LinkConfig::default())
+            .await
+            .unwrap();
+        let (started, ready) = oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let shared = service.shared.clone();
+        let job = tokio::spawn(async move {
+            shared
+                .blocking(move |shared| {
+                    started.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Ok::<_, LinkError>(shared.files.put(&b"sentetik"[..])?)
+                })
+                .await
+        });
+        ready.await.unwrap();
+        {
+            let shutdown = service.shutdown();
+            tokio::pin!(shutdown);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), &mut shutdown)
+                    .await
+                    .is_err()
+            );
+            release.send(()).unwrap();
+            shutdown.await;
+        }
+        let file = job.await.unwrap().unwrap();
+        assert!(matches!(service.uploads().await, Err(LinkError::Closed)));
+        drop(service);
+        let store = LinkStore::open_with_key(directory.path(), &[9; 32]).unwrap();
+        let files = Arc::new(FileStore::open_with_key(directory.path(), &[9; 32]).unwrap());
+        assert_eq!(files.read(&file).unwrap(), b"sentetik");
+        let reopened = LinkService::open(store, files, LinkConfig::default())
+            .await
+            .unwrap();
+        reopened.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn invalid_limits_are_refused() {
         let directory = tempfile::tempdir().unwrap();
         let files = Arc::new(FileStore::open_with_key(directory.path(), &[9; 32]).unwrap());
@@ -490,6 +663,10 @@ mod tests {
             },
             LinkConfig {
                 body_timeout: Duration::ZERO,
+                ..LinkConfig::default()
+            },
+            LinkConfig {
+                chunk_timeout: Duration::ZERO,
                 ..LinkConfig::default()
             },
         ] {

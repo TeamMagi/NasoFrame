@@ -82,10 +82,12 @@ pub struct LinkDevice {
 pub enum UploadState {
     /// Parçaları alınan yükleme.
     Active,
-    /// Tamamlanmış yükleme.
+    /// Tamamlanmış, henüz bir işe bağlanmamış yükleme.
     Complete,
     /// Başarısız yükleme; ayrılmış kotaya katılmaz.
     Failed,
+    /// Dosyası bir işe bağlanmış yükleme; kotaya ve süre temizliğine girmez.
+    Bound,
 }
 
 /// Şifreli yükleme kaydı; dosya içerikleri dosya deposunda tutulur.
@@ -325,7 +327,8 @@ impl LinkStore {
         self.delete::<LinkUpload>(id)
     }
 
-    /// Etkin ve tamamlanmış yüklemelerin toplam ayrılmış baytını verir; taşmayı reddeder.
+    /// Yarım ve işe bağlanmamış tamamlanmış yüklemelerin toplam ayrılmış baytını verir;
+    /// taşmayı reddeder.
     pub fn reserved_bytes(&self) -> Result<u64, StoreError> {
         self.uploads()?
             .into_iter()
@@ -563,6 +566,33 @@ mod tests {
             store.reserved_bytes(),
             Err(StoreError::InvalidRecord)
         ));
+    }
+
+    #[test]
+    fn bound_uploads_leave_the_reserved_quota() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LinkStore::open_with_key(dir.path(), &[71; 32]).unwrap();
+        let mut record = LinkUpload {
+            id: ID.into(),
+            device_id: ID.into(),
+            capture_id: "sentetik".into(),
+            kind: MediaKind::Photo,
+            view: None,
+            size: 5,
+            sha256: [3; 32],
+            offset: 5,
+            chunk_file_ids: vec![],
+            state: UploadState::Complete,
+            file_id: Some(ID.into()),
+            created_at: 1,
+            updated_at: 2,
+        };
+        store.insert_upload(&record).unwrap();
+        assert_eq!(store.reserved_bytes().unwrap(), 5);
+        record.state = UploadState::Bound;
+        store.update_upload(&record).unwrap();
+        assert_eq!(store.reserved_bytes().unwrap(), 0);
+        assert_eq!(store.upload(ID).unwrap(), Some(record));
     }
 
     #[test]

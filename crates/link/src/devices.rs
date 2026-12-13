@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, net::IpAddr};
 
-use naso_store::{DevicePlatform, DeviceState, LinkDevice, LinkStore, UploadState};
+use naso_store::{DevicePlatform, DeviceState, LinkDevice, LinkStore};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
@@ -35,10 +35,10 @@ pub struct DeviceInfo {
     pub address: Option<IpAddr>,
 }
 
-/// Tek kilit altındaki değişebilir durum.
+/// `core` kilidi altındaki değişebilir durum.
 ///
-/// İptal bu kilidi tutarak çalışır. Yükleme tamamlama adımı da aynı kilidi almalı, cihazın
-/// hâlâ etkin olduğunu yeniden denetlemeli ve dosya yazımını kilidi bırakmadan bitirmelidir.
+/// İptal cihaz kaydını bu kilit altında siler. Yükleme yazmaları aynı kilit altında cihazın
+/// hâlâ onaylı olduğunu denetlemeden kaydı ilerletmez (bkz. `uploads` modülü).
 pub(crate) struct Core {
     pub(crate) store: LinkStore,
     pub(crate) pairing: Option<Pairing>,
@@ -90,6 +90,8 @@ fn expired(device: &LinkDevice, now: u64) -> bool {
     }
 }
 
+/// `allow_pairing_attempt` dışındaki `&self` işlevleri bloklar; [`Shared::blocking`] içinden
+/// çağrılır.
 impl Shared {
     /// Süresi dolan cihazları siler ve kalanları döndürür.
     pub(crate) fn prune(&self, core: &mut Core) -> Result<Vec<LinkDevice>, LinkError> {
@@ -105,24 +107,12 @@ impl Shared {
         Ok(live)
     }
 
-    /// Cihazı ve yarım yüklemelerini siler; silinecek bir şey bulunduysa `true` döner.
+    /// Cihazın yetkisini kaldırır; kayıt varsa `true` döner.
     ///
-    /// Tamamlanmış yüklemeler kalır (ADR 0015: iptal yalnız yarım yüklemeleri siler).
+    /// Yarım yüklemeleri iptal çağrısı ya da temizlik turu, yükleme kilidiyle siler.
     pub(crate) fn remove_device(&self, core: &mut Core, id: &str) -> Result<bool, LinkError> {
-        // Önce yetki kaldırılır. Temizlik yarıda kalırsa yükleme satırı korunur ve aynı
-        // kimlikle yeniden iptal çağrısı temizliği tamamlar.
-        let mut found = core.store.delete_device(id)?;
+        let found = core.store.delete_device(id)?;
         core.addresses.remove(id);
-        for upload in core.store.device_uploads(id)? {
-            if upload.state == UploadState::Complete {
-                continue;
-            }
-            for chunk in &upload.chunk_file_ids {
-                self.files.delete(chunk)?;
-            }
-            core.store.delete_upload(&upload.id)?;
-            found = true;
-        }
         Ok(found)
     }
 
@@ -132,14 +122,14 @@ impl Shared {
     }
 
     /// Kod geçerliyse onay bekleyen cihaz oluşturur; geçersizse boş döner.
-    pub(crate) async fn pair(
+    pub(crate) fn pair(
         &self,
         code: &str,
         name: String,
         platform: DevicePlatform,
         peer: IpAddr,
     ) -> Result<Option<Paired>, LinkError> {
-        let mut core = self.core.lock().await;
+        let mut core = self.core.blocking_lock();
         let now = self.config.clock.now();
         if !core
             .pairing
@@ -169,13 +159,12 @@ impl Shared {
     }
 
     /// Belirtecin geçerli cihazını bulur; son kullanım zamanını ve adresini günceller.
-    pub(crate) async fn authenticate(
+    pub(crate) fn authenticate(
         &self,
-        token: &str,
+        hash: [u8; 32],
         peer: IpAddr,
     ) -> Result<Option<Authenticated>, LinkError> {
-        let hash = sha256(token.as_bytes());
-        let mut core = self.core.lock().await;
+        let mut core = self.core.blocking_lock();
         let Some(mut device) = self
             .prune(&mut core)?
             .into_iter()

@@ -24,7 +24,7 @@ pub enum LinkError {
     #[error("Telefon hizmeti kapalı.")]
     Closed,
     /// Kayıt bulunamadı.
-    #[error("Cihaz bulunamadı.")]
+    #[error("Kayıt bulunamadı.")]
     NotFound,
 }
 
