@@ -7,6 +7,7 @@ on:
     paths:
       - desktop/**
       - crates/host/**
+      - .github/scripts/fetch-onnxruntime.ps1
       - .github/workflows/desktop.yml
 
 permissions:
@@ -63,32 +64,25 @@ jobs:
       - run: npm ci
         working-directory: desktop
       - name: ONNX Runtime indir, doğrula ve paket kaynaklarını hazırla
-        shell: bash
+        shell: pwsh
         env:
           ORT_ARCHIVE: ${{ matrix.archive }}
           ORT_SHA256: ${{ matrix.sha256 }}
           ORT_LIBRARY: ${{ matrix.library }}
         run: |
-          archive="$RUNNER_TEMP/$ORT_ARCHIVE"
-          curl --fail --location --retry 3 -o "$archive" "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/$ORT_ARCHIVE"
-          echo "$ORT_SHA256  $archive" | shasum -a 256 -c
-          extracted="$RUNNER_TEMP/desktop-ort"
-          mkdir -p "$extracted"
-          if [[ "$ORT_ARCHIVE" == *.zip ]]; then
-            unzip -q "$archive" -d "$extracted"
-          else
-            tar -xzf "$archive" -C "$extracted"
-          fi
-          root="$extracted/${ORT_ARCHIVE%.tgz}"
-          root="${root%.zip}"
-          destination=desktop/src-tauri/resources/onnxruntime
-          mkdir -p "$destination"
-          cp -L "$root/lib/$ORT_LIBRARY" "$destination/$ORT_LIBRARY"
-          # Sağlayıcı yardımcı kitaplıkları da aynı doğrulanmış paketten gelir.
-          for library in "$root"/lib/*.dll "$root"/lib/*.dylib; do
-            if [[ -f "$library" ]]; then cp -L "$library" "$destination/"; fi
-          done
-          cp "$root/LICENSE" "$root/ThirdPartyNotices.txt" "$destination/"
+          $root = ./.github/scripts/fetch-onnxruntime.ps1 -Archive $env:ORT_ARCHIVE -Sha256 $env:ORT_SHA256 -Destination (Join-Path $env:RUNNER_TEMP 'desktop-ort')
+          $libDir = Join-Path $root 'lib'
+          if (-not (Test-Path -LiteralPath (Join-Path $libDir $env:ORT_LIBRARY) -PathType Leaf)) {
+            throw "Paketlenecek ONNX Runtime kitaplığı bulunamadı ($env:ORT_LIBRARY)."
+          }
+          $destination = 'desktop/src-tauri/resources/onnxruntime'
+          $null = New-Item -ItemType Directory -Path $destination -Force
+          $libraries = Get-ChildItem -LiteralPath $libDir -File | Where-Object Extension -In '.dll', '.dylib'
+          foreach ($library in $libraries) {
+            $source = if ($library.LinkType -eq 'SymbolicLink') { $library.ResolveLinkTarget($true).FullName } else { $library.FullName }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $destination $library.Name)
+          }
+          Copy-Item -LiteralPath (Join-Path $root 'LICENSE'), (Join-Path $root 'ThirdPartyNotices.txt') -Destination $destination
       - name: İmzasız paket oluştur
         if: (runner.os == 'macOS' && env.HAS_APPLE_SIGNING != 'true') || (runner.os == 'Windows' && env.HAS_WINDOWS_SIGNING != 'true')
         working-directory: desktop
@@ -146,3 +140,22 @@ jobs:
             target/release/bundle/msi/*.msi
             target/release/bundle/dmg/*.dmg
             target/release/bundle/*.app.tar.gz
+
+  windows-install:
+    name: Windows MSI kurulum doğrulaması
+    needs: bundle
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: NasoFrame-Windows-${{ runner.arch }}
+          path: ${{ runner.temp }}/nasoframe-msi
+      - name: Temiz Windows koşucusunda MSI kur ve uygulamayı aç
+        shell: pwsh
+        run: |
+          $download = Join-Path $env:RUNNER_TEMP 'nasoframe-msi'
+          $installers = @(Get-ChildItem -LiteralPath $download -Recurse -File -Filter '*.msi')
+          if ($installers.Count -ne 1) { throw "Bir MSI bekleniyordu. Bulunan paket sayısı $($installers.Count)." }
+          ./desktop/scripts/test-windows-msi.ps1 -Installer $installers[0].FullName
