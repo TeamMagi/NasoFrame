@@ -5,8 +5,9 @@ mod pipeline;
 use std::{fmt, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use naso_api::{AppState, SecurityPolicy, SessionToken};
+use naso_auth::{AuthError, AuthService};
 use naso_queue::{GpuSemaphore, SqliteJobQueue};
-use naso_store::{FileStore, JobStore, StoreError};
+use naso_store::{FileStore, JobStore, StoreError, UserStore};
 use naso_worker::{Worker, WorkerConfig, WorkerHandle};
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -29,7 +30,7 @@ impl fmt::Debug for StoreKey {
 
 /// Masaüstü ana sürecinin depolama ve imzalı model ayarları.
 pub struct HostConfig {
-    /// İş ve medya depolarının ortak üst dizini.
+    /// İş ve medya depolarının ortak üst dizini; kullanıcı deposu doğrudan buradadır.
     pub data_dir: PathBuf,
     /// Depolar açılırken kullanılacak anahtar kaynağı.
     pub store_key: StoreKey,
@@ -59,6 +60,9 @@ pub enum HostError {
     /// İşleme hattının aşama sırası veya politikası geçersiz.
     #[error("İşleme hattı kurulamadı.")]
     Pipeline,
+    /// Kullanıcı yönetimi servisi hazırlanamadı.
+    #[error("Kullanıcı yönetimi başlatılamadı.")]
+    Auth,
 }
 
 impl From<StoreError> for HostError {
@@ -66,6 +70,15 @@ impl From<StoreError> for HostError {
         match error {
             StoreError::InUse => Self::AlreadyRunning,
             error => Self::Store(error),
+        }
+    }
+}
+
+impl From<AuthError> for HostError {
+    fn from(error: AuthError) -> Self {
+        match error {
+            AuthError::Store(error) => error.into(),
+            _ => Self::Auth,
         }
     }
 }
@@ -96,14 +109,21 @@ impl Host {
     pub async fn start(config: HostConfig) -> Result<Self, HostError> {
         let jobs_dir = config.data_dir.join("jobs");
         let files_dir = config.data_dir.join("files");
-        let (jobs, files) = match &config.store_key {
-            StoreKey::Keychain => (JobStore::open(jobs_dir)?, FileStore::open(files_dir)?),
+        let (jobs, files, users) = match &config.store_key {
+            StoreKey::Keychain => (
+                JobStore::open(jobs_dir)?,
+                FileStore::open(files_dir)?,
+                UserStore::open(&config.data_dir)?,
+            ),
             StoreKey::Fixed(key) => (
                 JobStore::open_with_key(jobs_dir, key)?,
                 FileStore::open_with_key(files_dir, key)?,
+                UserStore::open_with_key(&config.data_dir, key)?,
             ),
         };
         let files = Arc::new(files);
+        // Kullanıcı yokken API kurulum modundadır; oturum istenmez (ADR 0016).
+        let auth = AuthService::new(users)?;
         let pipeline = Arc::new(pipeline::build(&config, Arc::clone(&files))?);
         let token = new_token()?;
         let session_token = SessionToken::new(&token).map_err(|_| HostError::Token)?;
@@ -115,7 +135,8 @@ impl Host {
         let queue = Arc::new(SqliteJobQueue::new(jobs));
         let state = AppState::new(queue.clone())
             .with_token(session_token)
-            .with_security(SecurityPolicy::local_default());
+            .with_security(SecurityPolicy::local_default())
+            .with_auth(auth);
         let worker = Worker::spawn(
             queue,
             pipeline,

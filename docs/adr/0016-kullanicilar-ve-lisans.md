@@ -73,6 +73,9 @@ korunuyor (ADR 0006).
   (ADR 0006); kullanıcı oturumu fiziksel erişimdeki başka kişiye karşıdır.
 - İptal edilen lisans ya da bırakılan kurulum (`release`), elindeki belirtecin
   çevrimdışı süresi dolana kadar (en çok 30 gün) çalışabilir.
+- Parola özeti hesaplanırken kimlik denetimi aynı kilitte sıraya girer
+  (onlarca ms). Kabuk belirteci olmayan istek bu noktaya ulaşmadığı için kabul
+  edildi.
 
 ## Açık kararlar (Samet)
 

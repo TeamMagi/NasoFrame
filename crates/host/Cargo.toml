@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 naso-api = { path = "../api" }
+naso-auth = { path = "../auth" }
 naso-contracts = { path = "../contracts" }
 naso-imaging = { path = "../imaging" }
 naso-license = { path = "../license" }

@@ -7,8 +7,9 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{from_fn, from_fn_with_state, map_response},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{MethodRouter, get, post},
 };
+use naso_auth::{AuthService, Permission};
 use naso_contracts::{
     CaptureValidation, ErrorCode, JOB_SCHEMA_VERSION, JobId, JobRequest, JobStatusResponse,
 };
@@ -16,6 +17,8 @@ use naso_queue::{JobQueue, QueueError};
 use serde::Serialize;
 
 use crate::{
+    access::{Access, Accounts, gate},
+    accounts,
     auth::{SessionToken, require_token},
     error::{ApiError, ApiJson},
     security::{SecurityPolicy, access_log, cors_layer, guard},
@@ -33,6 +36,7 @@ pub struct AppState {
     queue: Arc<dyn JobQueue>,
     security: Arc<SecurityPolicy>,
     token: Option<SessionToken>,
+    accounts: Option<Accounts>,
 }
 
 impl AppState {
@@ -42,7 +46,15 @@ impl AppState {
             queue,
             security: Arc::new(SecurityPolicy::local_default()),
             token: None,
+            accounts: None,
         }
+    }
+
+    /// Kullanıcı yönetimini açar (ADR 0016): `/v1/auth/*` ve `/v1/users*` yolları eklenir.
+    /// İlk kullanıcı oluşturulana dek iş uçları oturum istemez; sonrasında ister.
+    pub fn with_auth(mut self, service: AuthService) -> Self {
+        self.accounts = Some(Accounts::new(service));
+        self
     }
 
     /// Oturum belirteciyle kimlik doğrulamasını açar.
@@ -63,15 +75,32 @@ impl AppState {
 /// Güvenlik katmanları bulunamayan yol ve desteklenmeyen yöntem yanıtlarını da sarar.
 pub fn router(state: AppState) -> Router {
     let policy = Arc::clone(&state.security);
-    let cors = cors_layer(&policy);
-    let app = Router::new()
+    let accounts = state.accounts.clone();
+    let cors = cors_layer(&policy, accounts.is_some());
+    // Kullanıcı yönetimi yoksa iş uçları olduğu gibi kalır.
+    let job = |route: MethodRouter<AppState>, permission: Permission| match &accounts {
+        Some(accounts) => gate(route, accounts, Access::AfterSetup(permission)),
+        None => route,
+    };
+    let view = Permission::ViewJob;
+    let mut app = Router::new()
         .route("/v1/health", get(health))
-        .route("/v1/jobs", post(create_job))
-        .route("/v1/jobs/{job_id}", get(job_status))
-        .route("/v1/jobs/{job_id}/events", get(job_events))
-        .route("/v1/jobs/{job_id}/glb", get(job_glb))
-        .route("/v1/jobs/{job_id}/validation", get(job_validation))
-        .route("/v1/jobs/{job_id}/cancel", post(cancel_job))
+        .route("/v1/jobs", job(post(create_job), Permission::CreateJob))
+        .route("/v1/jobs/{job_id}", job(get(job_status), view))
+        .route("/v1/jobs/{job_id}/events", job(get(job_events), view))
+        .route("/v1/jobs/{job_id}/glb", job(get(job_glb), view))
+        .route(
+            "/v1/jobs/{job_id}/validation",
+            job(get(job_validation), view),
+        )
+        .route(
+            "/v1/jobs/{job_id}/cancel",
+            job(post(cancel_job), Permission::CancelJob),
+        );
+    if let Some(accounts) = &accounts {
+        app = app.merge(accounts::routes(accounts));
+    }
+    let app = app
         .fallback(unknown_route)
         .method_not_allowed_fallback(unsupported_method)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));

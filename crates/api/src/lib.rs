@@ -3,8 +3,11 @@
 //! Gerçek işleme hattı hazırlanana dek kuyruk üzerinden çalışan sahte aşamalar ve
 //! tamamen sentetik, metre birimli yüz fikstürü ve geliştirme sunucusu yardımcıları sunar.
 //!
-//! İsteğe bağlı oturum belirteciyle Bearer kimlik doğrulaması sağlar.
+//! İsteğe bağlı oturum belirteciyle Bearer kimlik doğrulaması sağlar. Kimlik servisi
+//! verilirse kullanıcı, rol ve 2FA uçları da açılır ([`AppState::with_auth`], ADR 0016).
 
+mod access;
+mod accounts;
 mod auth;
 mod error;
 mod fake;
@@ -14,6 +17,8 @@ mod security;
 mod server;
 mod sse;
 
+pub use access::SESSION_HEADER;
+pub use accounts::MAX_AUTH_BODY_BYTES;
 pub use auth::{SessionToken, TokenError};
 pub use fake::{FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, fake_stages};
 pub use fixture::{fixture_glb, fixture_mesh, fixture_result};

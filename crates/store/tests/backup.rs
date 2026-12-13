@@ -10,9 +10,45 @@ use naso_contracts::{
     CAPTURE_SCHEMA_VERSION, CaptureValidation, GeometryResult, IssueCode, JobRequest, JobState,
     JobStatusResponse, Severity, ValidationIssue,
 };
-use naso_store::{FileStore, JobStore, RecoveryKey, StoreError, destroy_with, restore_with};
+use naso_store::{
+    DevicePlatform, DeviceState, FileStore, JobStore, LinkDevice, LinkStore, RecoveryKey,
+    StoreError, UserRecord, UserStore, destroy_with, restore_with,
+};
 
 const KEY: [u8; 32] = [83; 32];
+
+fn synthetic_user() -> UserRecord {
+    UserRecord {
+        schema_version: 1,
+        id: "11111111111111111111111111111111".into(),
+        username: "sentetik".into(),
+        display_name: "Sentetik Kullanıcı".into(),
+        role: "admin".into(),
+        password_hash: "sentetik-parola-ozeti".into(),
+        totp_secret: None,
+        totp_enabled: false,
+        recovery_hashes: Vec::new(),
+        last_totp_step: None,
+        disabled: false,
+        failed_attempts: 0,
+        lock_until: 0,
+        lock_level: 0,
+        created_at: 1,
+        updated_at: 1,
+    }
+}
+
+fn synthetic_device() -> LinkDevice {
+    LinkDevice {
+        id: "22222222222222222222222222222222".into(),
+        name: "sentetik".into(),
+        platform: DevicePlatform::Android,
+        token_hash: [7; 32],
+        state: DeviceState::Active,
+        created_at: 1,
+        last_seen_at: 1,
+    }
+}
 
 fn queued_status() -> JobStatusResponse {
     let mut status: JobStatusResponse = serde_json::from_str(include_str!(
@@ -398,6 +434,109 @@ fn destruction_removes_empty_blob_directory() {
     destroy_with(source.path(), |_| Ok(())).unwrap();
     assert!(source.path().is_dir());
     assert!(!source.path().join("blobs").exists());
+}
+
+#[test]
+fn destruction_removes_user_and_link_stores_and_rejects_open_ones() {
+    let source = tempfile::tempdir().unwrap();
+    let users = UserStore::open_with_key(source.path(), &KEY).unwrap();
+    users.insert(&synthetic_user()).unwrap();
+    assert!(matches!(
+        destroy_with(source.path(), |_| panic!(
+            "Açık kullanıcı deposunda anahtar silinmemeli."
+        )),
+        Err(StoreError::InUse)
+    ));
+    drop(users);
+    let link = LinkStore::open_with_key(source.path(), &KEY).unwrap();
+    link.insert_device(&synthetic_device()).unwrap();
+    assert!(matches!(
+        destroy_with(source.path(), |_| panic!(
+            "Açık bağlantı deposunda anahtar silinmemeli."
+        )),
+        Err(StoreError::InUse)
+    ));
+    drop(link);
+    assert!(source.path().join("users.sqlite3").exists());
+    assert!(source.path().join("link.sqlite3").exists());
+
+    // Kesintiden kalmış yan dosyalar, anahtar kilidi ve yabancı dosyalar.
+    for name in ["users.sqlite3-wal", "link.sqlite3-journal"] {
+        fs::write(source.path().join(name), b"artik").unwrap();
+    }
+    fs::write(source.path().join("users-key/key.lock"), []).unwrap();
+    fs::write(source.path().join("users-key/yabanci.txt"), b"koru").unwrap();
+    fs::write(source.path().join("yabanci.txt"), b"koru").unwrap();
+    let directory = source.path().canonicalize().unwrap();
+    let mut deleted = Vec::new();
+    destroy_with(source.path(), |path| {
+        deleted.push(path.to_path_buf());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(deleted, [directory.clone(), directory.join("users-key")]);
+    for name in [
+        "users.sqlite3",
+        "users.sqlite3-wal",
+        "users.sqlite3-shm",
+        "users.lock",
+        "users-key/key.lock",
+        "link.sqlite3",
+        "link.sqlite3-journal",
+        "link.lock",
+    ] {
+        assert!(!source.path().join(name).exists(), "{name}");
+    }
+    for name in ["users-key/yabanci.txt", "yabanci.txt"] {
+        assert_eq!(fs::read(source.path().join(name)).unwrap(), b"koru");
+    }
+
+    let users = UserStore::open_with_key(source.path(), &KEY).unwrap();
+    assert_eq!(users.count().unwrap(), 0);
+    let link = LinkStore::open_with_key(source.path(), &KEY).unwrap();
+    assert!(link.devices().unwrap().is_empty());
+}
+
+#[test]
+fn destruction_of_a_user_only_directory_removes_key_directory_after_keys() {
+    let source = tempfile::tempdir().unwrap();
+    let users = UserStore::open_with_key(source.path(), &KEY).unwrap();
+    users.insert(&synthetic_user()).unwrap();
+    drop(users);
+    // Kullanıcı anahtarı silinemezse hiçbir dosyaya dokunulmaz.
+    let mut calls = 0;
+    assert!(matches!(
+        destroy_with(source.path(), |_| {
+            calls += 1;
+            if calls == 2 {
+                Err(StoreError::KeyStoreUnavailable)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(StoreError::KeyStoreUnavailable)
+    ));
+    assert_eq!(calls, 2);
+    let users = UserStore::open_with_key(source.path(), &KEY).unwrap();
+    assert_eq!(users.count().unwrap(), 1);
+    drop(users);
+    destroy_with(source.path(), |_| Ok(())).unwrap();
+    assert!(source.path().is_dir());
+    assert_eq!(fs::read_dir(source.path()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn destruction_rejects_a_linked_user_key_directory() {
+    let source = tempfile::tempdir().unwrap();
+    let foreign = tempfile::tempdir().unwrap();
+    fs::write(foreign.path().join("key.lock"), b"koru").unwrap();
+    std::os::unix::fs::symlink(foreign.path(), source.path().join("users-key")).unwrap();
+    assert!(matches!(
+        destroy_with(source.path(), |_| panic!("Anahtar silinmemeli.")),
+        Err(StoreError::InvalidBackup)
+    ));
+    assert_eq!(fs::read(foreign.path().join("key.lock")).unwrap(), b"koru");
 }
 
 fn edit_authenticated_manifest(directory: &Path, edit: impl FnOnce(&mut serde_json::Value)) {

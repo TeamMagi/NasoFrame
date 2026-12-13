@@ -21,6 +21,21 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 const SCHEMAS: &[&str] = &[
+    "UserInfo",
+    "UserRole",
+    "AuthStatus",
+    "LoginResponse",
+    "TotpSetupResponse",
+    "RecoveryCodes",
+    "SetupRequest",
+    "LoginRequest",
+    "PasswordChangeRequest",
+    "TotpBeginRequest",
+    "TotpConfirmRequest",
+    "TotpDisableRequest",
+    "CreateUserRequest",
+    "UpdateUserRequest",
+    "PasswordResetRequest",
     "HealthResponse",
     "JobId",
     "JobRequest",
@@ -64,6 +79,10 @@ fn document_top_level_structure() {
     let scheme = &doc["components"]["securitySchemes"]["oturumBelirteci"];
     assert_eq!(scheme["type"], "http");
     assert_eq!(scheme["scheme"], "bearer");
+    let session = &doc["components"]["securitySchemes"]["kullaniciOturumu"];
+    assert_eq!(session["type"], "apiKey");
+    assert_eq!(session["in"], "header");
+    assert_eq!(session["name"], "X-NasoFrame-Session");
     assert!(!doc["tags"].as_array().unwrap().is_empty());
     // Belgedeki yollar sabit tabloyla birebir aynı olmalıdır.
     let paths: BTreeSet<_> = doc["paths"]
@@ -72,7 +91,10 @@ fn document_top_level_structure() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(paths, TABLE.iter().map(|row| row.0).collect());
+    assert_eq!(
+        paths,
+        TABLE.iter().chain(ACCOUNT_TABLE).map(|row| row.0).collect()
+    );
     let mut ids = BTreeSet::new();
     let actual: BTreeSet<_> = operations(&doc)
         .into_iter()
@@ -91,7 +113,11 @@ fn document_top_level_structure() {
         .collect();
     assert_eq!(
         actual,
-        TABLE.iter().map(|row| (row.0, row.1, row.2)).collect()
+        TABLE
+            .iter()
+            .chain(ACCOUNT_TABLE)
+            .map(|row| (row.0, row.1, row.2))
+            .collect()
     );
 }
 
@@ -150,7 +176,7 @@ fn every_schema_compiles() {
 #[test]
 fn documented_status_codes_match_table() {
     let doc = openapi();
-    for (_, _, id, statuses) in TABLE {
+    for (_, _, id, statuses) in TABLE.iter().chain(ACCOUNT_TABLE) {
         let actual: BTreeSet<u16> = operation(&doc, id)["responses"]
             .as_object()
             .unwrap()
@@ -321,6 +347,9 @@ fn enums_match_rust_contracts() {
             Cancelled,
             NotFound,
             Conflict,
+            Unauthorized,
+            Forbidden,
+            SecondFactorRequired,
             Internal
         ]
     );
@@ -872,4 +901,38 @@ async fn request_tolerance_matches_documentation() {
     assert_eq!(response.status().as_u16(), 202);
     let claimed = queue.try_claim().expect("Kabul edilen iş sırada olmalı.");
     assert!(claimed.request.media[0].view.is_none());
+}
+
+#[tokio::test]
+async fn account_responses_match_documented_schemas() {
+    let doc = openapi();
+    let (_directory, service) = auth_service();
+    let app = router(AppState::new(Arc::new(MemoryJobQueue::new())).with_auth(service));
+    let status = raw(call(&app, "GET", "/v1/auth/status", &[], Vec::new()).await).await;
+    assert_eq!(status.status, 200);
+    assert_schema(&doc, "AuthStatus", &status.json());
+    let setup = raw(call(
+        &app,
+        "POST",
+        "/v1/auth/setup",
+        &[],
+        serde_json::to_vec(&json!({"username":"admin", "display_name":"Yönetici", "password":"sentetik-parola-123"})).unwrap(),
+    ).await).await;
+    assert_eq!(setup.status, 201);
+    assert_schema(&doc, "UserInfo", &setup.json());
+    let login = raw(call(
+        &app,
+        "POST",
+        "/v1/auth/login",
+        &[],
+        serde_json::to_vec(&json!({"username":"admin", "password":"sentetik-parola-123"})).unwrap(),
+    )
+    .await)
+    .await;
+    assert_eq!(login.status, 200);
+    assert_schema(&doc, "LoginResponse", &login.json());
+    let denied = raw(call(&app, "GET", "/v1/auth/me", &[], Vec::new()).await).await;
+    assert_eq!(denied.status, 401);
+    assert_eq!(denied.json()["code"], "unauthorized");
+    assert_response(&doc, "getCurrentUser", &denied);
 }

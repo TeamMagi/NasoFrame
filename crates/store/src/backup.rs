@@ -511,30 +511,56 @@ fn lock(path: &Path) -> Result<File, StoreError> {
     }
 }
 
-/// Anahtarı ve tanınan depo dosyalarını siler. Eski yedekler kurtarma anahtarıyla
-/// hâlâ açılabilir; klinik bunları ayrıca imha etmelidir.
+/// Anahtarları ve tanınan depo dosyalarını siler: iş, dosya, kullanıcı ve telefon
+/// bağlantısı depoları. Eski yedekler kurtarma anahtarıyla hâlâ açılabilir; klinik
+/// bunları ayrıca imha etmelidir.
 pub fn destroy(directory: impl AsRef<Path>) -> Result<(), StoreError> {
     destroy_with(directory, keys::delete_key)
 }
 
 /// Anahtar silme işlevi sağlanan seçici imha; yabancı dosyaları korur.
-/// Önceden alınmış yedekler ayrıca imha edilmelidir.
+/// Depolardan biri açıksa hiçbir şey silinmeden [`StoreError::InUse`] döner.
+/// `delete_key` veri dizini için, kullanıcı deposu varsa `users-key/` dizini için
+/// ikinci kez çağrılır. Önceden alınmış yedekler ayrıca imha edilmelidir.
 pub fn destroy_with(
     directory: impl AsRef<Path>,
-    delete_key: impl FnOnce(&Path) -> Result<(), StoreError>,
+    mut delete_key: impl FnMut(&Path) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     let directory = directory.as_ref().canonicalize()?;
     let jobs = lock(&directory.join("jobs.lock"))?;
     let files = lock(&directory.join("files.lock"))?;
-    // Silme başlamadan yabancı dizine yönlendiren blob bağlantısını reddet.
+    let users = lock(&directory.join("users.lock"))?;
+    let link = lock(&directory.join("link.lock"))?;
+    // Silme başlamadan yabancı dizine yönlendiren blob ya da anahtar bağlantısını reddet.
     let blobs = directory.join("blobs");
-    if blobs.try_exists()? && !fs::symlink_metadata(&blobs)?.file_type().is_dir() {
-        return Err(StoreError::InvalidBackup);
+    let user_key = directory.join("users-key");
+    for path in [&blobs, &user_key] {
+        if path.try_exists()? && !fs::symlink_metadata(path)?.file_type().is_dir() {
+            return Err(StoreError::InvalidBackup);
+        }
     }
+    // Bütün anahtarlar dosyalardan önce silinir. Telefon bağlantısı deposu veri
+    // dizininin anahtarını, kullanıcı deposu kendi dizin anahtarını kullanır.
     delete_key(&directory)?;
-    for name in ["jobs.sqlite3", "files.sqlite3"] {
+    let has_user_key = user_key.try_exists()?;
+    if has_user_key {
+        // `UserStore` anahtar hesabını bu dizinin gerçek yolundan türetir.
+        delete_key(&user_key.canonicalize()?)?;
+    }
+    for name in [
+        "jobs.sqlite3",
+        "files.sqlite3",
+        "users.sqlite3",
+        "link.sqlite3",
+    ] {
         for suffix in ["", "-wal", "-shm", "-journal"] {
             remove_if_exists(&directory.join(format!("{name}{suffix}")))?;
+        }
+    }
+    if has_user_key {
+        remove_if_exists(&user_key.join("key.lock"))?;
+        if fs::read_dir(&user_key)?.next().is_none() {
+            fs::remove_dir(&user_key)?;
         }
     }
     for name in ["recovery.bin", "recovery.bin.partial"] {
@@ -560,10 +586,10 @@ pub fn destroy_with(
     sync_directory(&directory)?;
     // Kilit adları en son kaldırılır; bu noktadan sonra depo verisine dokunulmaz.
     // Tanıtıcılar açık kalır; eski kilit düğümünü açmış çağrılar imha bitene kadar engellenir.
-    for name in ["jobs.lock", "files.lock"] {
+    for name in ["jobs.lock", "files.lock", "users.lock", "link.lock"] {
         remove_if_exists(&directory.join(name))?;
     }
-    drop((jobs, files));
+    drop((jobs, files, users, link));
     Ok(())
 }
 

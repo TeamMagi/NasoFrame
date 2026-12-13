@@ -16,7 +16,16 @@ cargo run -p naso-api
 
 Varsayılan adres `http://127.0.0.1:48080`'dir; sunucu yalnız loopback adreslerini kabul eder. Ek tarayıcı kaynakları `NASO_API_ORIGINS` içinde virgülle ayrılır.
 
-Oturum belirteci `NASO_API_TOKEN` ile verilir (32–256 karakter, ör. `openssl rand -hex 32` çıktısı). Ayarlanınca bütün istekler `Authorization: Bearer <belirteç>` ister (CORS ön kontrolü hariç), eksik ya da yanlış belirteç 401 alır. Ayarlanmazsa kimlik doğrulama kapalıdır; bu yalnız sentetik veriyle geliştirme içindir. Kullanıcılar ve roller SAM-15'te eklenecektir.
+Oturum belirteci `NASO_API_TOKEN` ile verilir (32–256 karakter, ör. `openssl rand -hex 32` çıktısı). Ayarlanınca bütün istekler `Authorization: Bearer <belirteç>` ister (CORS ön kontrolü hariç), eksik ya da yanlış belirteç 401 alır. Ayarlanmazsa kabuk belirteci denetimi kapalıdır; bu yalnız sentetik veriyle geliştirme içindir.
+
+Kullanıcı yönetimi `AppState::with_auth` ile yapılandırıldığında aşağıdaki akış açılır; yukarıdaki `naso-api-dev` şu anda kullanıcı servisini yapılandırmaz ve bu uçları sunmaz. Kabuk belirteci açıksa bu akıştaki isteklerde de `Authorization` başlığı gerekir.
+
+1. `GET /v1/auth/status` ile `setup_required` durumunu okuyun. Hiç kullanıcı yokken iş uçları kullanıcı oturumu istemez.
+2. `POST /v1/auth/setup` ile `username`, `display_name` ve `password` göndererek ilk yöneticiyi oluşturun. Bu işlem oturum açmaz ve yalnız kurulum modunda kullanılabilir.
+3. `POST /v1/auth/login` ile `username` ve `password` gönderin; 2FA etkinse `code` da ekleyin. Yanıttaki `session` değerini sonraki korunan isteklere `X-NasoFrame-Session` başlığıyla ekleyin. Eksik ikinci faktör `401 second_factor_required` döndürür.
+4. Kurulumdan sonra iş uçları oturum ve ilgili rol yetkisini ister. `GET /v1/auth/me` geçerli kullanıcıyı gösterir; `POST /v1/auth/logout` oturumu kapatır. Kullanıcı yönetimi `/v1/users` üzerinden yöneticiye açıktır.
+
+`401 unauthorized` geçersiz veya süresi dolmuş kullanıcı oturumunu, `403 forbidden` yetki eksikliğini belirtir. Kullanıcı oturumu hatalarında `WWW-Authenticate: NasoFrame-Session`, kabuk belirteci hatasında `Bearer` döner. Ayrıntılar [ADR 0016](../adr/0016-kullanicilar-ve-lisans.md) ve OpenAPI belgesindedir.
 
 Windows'ta iş deposu `%LOCALAPPDATA%\NasoFrame\dev`, macOS'ta `~/Library/Application Support/NasoFrame/dev` altındadır. Başka bir depo dizini için `NASO_JOB_STORE_DIR` ayarlanabilir. İşler ve GLB sonuçları yeniden açılışta aynı iş kimlikleriyle erişilebilir. Kesintiyle yarım kalan işler baştan işlenir ve kaydedilmiş iptal istekleri tamamlanır. Linux ve WSL'de geliştirme sunucusu bellek içi kuyruğu kullanır. Depo ayrıntıları [ADR 0007](../adr/0007-kalici-is-deposu.md) içinde yer alır.
 

@@ -22,6 +22,12 @@ pub enum ErrorCode {
     NotFound,
     /// Kaydın mevcut durumu isteğe izin vermiyor (ör. biten işi iptal etmek).
     Conflict,
+    /// Kullanıcı oturumu yok, geçersiz ya da süresi dolmuş; giriş bilgisi hatalı (ADR 0016).
+    Unauthorized,
+    /// Kullanıcının rolü ya da lisans bu işleme izin vermiyor (ADR 0016).
+    Forbidden,
+    /// Parola doğru; ikinci doğrulama kodu gerekli (ADR 0016).
+    SecondFactorRequired,
     /// İç hata.
     Internal,
 }

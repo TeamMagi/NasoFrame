@@ -1,17 +1,31 @@
 // Her entegrasyon testi bu yardımcıların yalnız bir bölümünü kullanır.
 #![allow(dead_code)]
 
-use std::{collections::BTreeSet, net::SocketAddr, time::Duration};
+use std::{
+    collections::BTreeSet,
+    net::SocketAddr,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
+use axum::{Router, body::Body, http::Request, response::Response};
+use hmac::{Hmac, Mac};
+use http_body_util::BodyExt;
+use naso_auth::AuthService;
 use naso_contracts::{JobRequest, ProgressEvent};
+use naso_store::UserStore;
 use serde_json::{Value, json};
+use sha1::Sha1;
+use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
     time::timeout,
 };
+use tower::ServiceExt;
 
 pub const WAIT: Duration = Duration::from_secs(5);
+/// Parola özeti hata ayıklama derlemesinde yavaştır; kullanıcı uçları için daha uzun süre.
+pub const ACCOUNT_WAIT: Duration = Duration::from_secs(60);
 pub const TABLE: &[(&str, &str, &str, &[u16])] = &[
     ("/v1/health", "get", "getHealth", &[200, 401, 403]),
     (
@@ -51,6 +65,162 @@ pub const TABLE: &[(&str, &str, &str, &[u16])] = &[
         &[200, 401, 403, 404, 409, 503],
     ),
 ];
+
+/// Kullanıcı yönetimi yapılandırıldığında eklenen işlemler.
+pub const ACCOUNT_TABLE: &[(&str, &str, &str, &[u16])] = &[
+    ("/v1/auth/status", "get", "getAuthStatus", &[200, 401, 403]),
+    (
+        "/v1/auth/setup",
+        "post",
+        "setupAdmin",
+        &[201, 400, 401, 403, 409, 413, 415],
+    ),
+    (
+        "/v1/auth/login",
+        "post",
+        "login",
+        &[200, 400, 401, 403, 413, 415],
+    ),
+    ("/v1/auth/logout", "post", "logout", &[204, 401, 403]),
+    ("/v1/auth/me", "get", "getCurrentUser", &[200, 401, 403]),
+    (
+        "/v1/auth/password",
+        "post",
+        "changePassword",
+        &[204, 400, 401, 403, 413, 415],
+    ),
+    (
+        "/v1/auth/totp/begin",
+        "post",
+        "beginTotp",
+        &[200, 400, 401, 403, 409, 413, 415],
+    ),
+    (
+        "/v1/auth/totp/confirm",
+        "post",
+        "confirmTotp",
+        &[200, 400, 401, 403, 409, 413, 415],
+    ),
+    (
+        "/v1/auth/totp/disable",
+        "post",
+        "disableTotp",
+        &[204, 400, 401, 403, 409, 413, 415],
+    ),
+    ("/v1/users", "get", "listUsers", &[200, 401, 403]),
+    (
+        "/v1/users",
+        "post",
+        "createUser",
+        &[201, 400, 401, 403, 409, 413, 415],
+    ),
+    (
+        "/v1/users/{id}",
+        "patch",
+        "updateUser",
+        &[200, 400, 401, 403, 404, 409, 413, 415],
+    ),
+    (
+        "/v1/users/{id}",
+        "delete",
+        "deleteUser",
+        &[204, 401, 403, 404, 409],
+    ),
+    (
+        "/v1/users/{id}/password",
+        "post",
+        "resetUserPassword",
+        &[204, 400, 401, 403, 404, 409, 413, 415],
+    ),
+    (
+        "/v1/users/{id}/totp/reset",
+        "post",
+        "resetUserTotp",
+        &[204, 401, 403, 404],
+    ),
+];
+
+/// Geçici dizinde sentetik anahtarlı kimlik servisi; dizin servis yaşadıkça tutulmalıdır.
+pub fn auth_service() -> (TempDir, AuthService) {
+    let directory = tempfile::tempdir().unwrap();
+    let store = UserStore::open_with_key(directory.path(), &[41; 32]).unwrap();
+    (directory, AuthService::new(store).unwrap())
+}
+
+/// Güncel TOTP adımı.
+pub fn totp_step() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 30
+}
+
+/// RFC 6238 (SHA-1, altı hane, 30 sn) kodu; sır base32 biçimindedir.
+pub fn totp_code(secret: &str, step: u64) -> String {
+    let secret = data_encoding::BASE32_NOPAD
+        .decode(secret.as_bytes())
+        .unwrap();
+    let mut mac = Hmac::<Sha1>::new_from_slice(&secret).unwrap();
+    mac.update(&step.to_be_bytes());
+    let bytes = mac.finalize().into_bytes();
+    let offset = usize::from(bytes[19] & 0x0f);
+    let value = u32::from_be_bytes([
+        bytes[offset] & 0x7f,
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ]) % 1_000_000;
+    format!("{value:06}")
+}
+
+pub async fn raw(response: Response) -> RawResponse {
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_str().unwrap().into()))
+        .collect();
+    let body = timeout(ACCOUNT_WAIT, response.into_body().collect())
+        .await
+        .expect("Yanıt gövdesi zamanında bitmeli.")
+        .unwrap()
+        .to_bytes()
+        .to_vec();
+    RawResponse {
+        status,
+        headers,
+        body,
+    }
+}
+
+/// Loopback Host başlığı ve JSON içerik türüyle yönlendiriciye istek gönderir.
+/// `headers` içindeki `content-type` varsayılanın yerine geçer.
+pub async fn call(
+    app: &Router,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> Response {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "127.0.0.1:48080");
+    if !headers.iter().any(|(name, _)| *name == "content-type") {
+        builder = builder.header("content-type", "application/json");
+    }
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    timeout(
+        ACCOUNT_WAIT,
+        app.clone().oneshot(builder.body(Body::from(body)).unwrap()),
+    )
+    .await
+    .expect("Yönlendirici zamanında yanıtlamalı.")
+    .unwrap()
+}
 
 pub fn openapi() -> Value {
     let text = std::fs::read_to_string(concat!(

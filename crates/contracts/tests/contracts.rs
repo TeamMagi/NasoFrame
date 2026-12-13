@@ -397,6 +397,9 @@ fn error_codes_use_stable_snake_case_names() {
         (ErrorCode::Cancelled, "cancelled"),
         (ErrorCode::NotFound, "not_found"),
         (ErrorCode::Conflict, "conflict"),
+        (ErrorCode::Unauthorized, "unauthorized"),
+        (ErrorCode::Forbidden, "forbidden"),
+        (ErrorCode::SecondFactorRequired, "second_factor_required"),
         (ErrorCode::Internal, "internal"),
     ] {
         let json = Value::String(name.into());

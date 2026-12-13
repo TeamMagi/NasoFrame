@@ -1,18 +1,26 @@
 use axum::{
     Json,
     extract::{FromRequest, Request, rejection::JsonRejection, rejection::PathRejection},
-    http::{HeaderValue, StatusCode, header::RETRY_AFTER},
+    http::{
+        HeaderValue, StatusCode,
+        header::{RETRY_AFTER, WWW_AUTHENTICATE},
+    },
     response::{IntoResponse, Response},
 };
+use naso_auth::AuthError;
 use naso_contracts::{ErrorCode, ErrorInfo};
 use naso_queue::QueueError;
 use serde::de::DeserializeOwned;
+
+/// Kullanıcı oturumu 401'lerinin `WWW-Authenticate` değeri; kabuk belirteci `Bearer` kullanır.
+const SESSION_CHALLENGE: &str = "NasoFrame-Session";
 
 /// HTTP durumunu ve güvenli hata gövdesini birlikte taşır.
 pub(crate) struct ApiError {
     status: StatusCode,
     info: ErrorInfo,
     retry_after: Option<u32>,
+    challenge: Option<&'static str>,
 }
 
 impl ApiError {
@@ -33,7 +41,15 @@ impl ApiError {
                 retryable,
             },
             retry_after: None,
+            challenge: None,
         }
+    }
+
+    /// Kullanıcı oturumu ya da giriş bilgisi için 401.
+    pub(crate) fn unauthorized(code: ErrorCode, message: &'static str) -> Self {
+        let mut error = Self::new(StatusCode::UNAUTHORIZED, code, message, false);
+        error.challenge = Some(SESSION_CHALLENGE);
+        error
     }
 
     fn unavailable(message: &'static str) -> Self {
@@ -56,7 +72,63 @@ impl IntoResponse for ApiError {
                 .headers_mut()
                 .insert(RETRY_AFTER, HeaderValue::from(seconds));
         }
+        if let Some(challenge) = self.challenge {
+            response
+                .headers_mut()
+                .insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
+        }
         response
+    }
+}
+
+impl From<AuthError> for ApiError {
+    fn from(error: AuthError) -> Self {
+        let (status, code, message) = match error {
+            AuthError::Unauthorized => {
+                return Self::unauthorized(ErrorCode::Unauthorized, "Oturum açmanız gerekiyor.");
+            }
+            AuthError::SecondFactorRequired => {
+                return Self::unauthorized(
+                    ErrorCode::SecondFactorRequired,
+                    "İkinci doğrulama kodu gerekli.",
+                );
+            }
+            AuthError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                ErrorCode::Forbidden,
+                "Bu işlem için yetkiniz yok.",
+            ),
+            AuthError::InvalidInput => (
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidInput,
+                "Geçersiz kullanıcı bilgisi.",
+            ),
+            AuthError::Conflict => (
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "İşlem mevcut kullanıcı durumuyla çelişiyor.",
+            ),
+            AuthError::LastAdmin => (
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "Son etkin yönetici kaldırılamaz.",
+            ),
+            AuthError::NotFound => (
+                StatusCode::NOT_FOUND,
+                ErrorCode::NotFound,
+                "Kullanıcı bulunamadı.",
+            ),
+            error @ (AuthError::Crypto | AuthError::Store(_)) => {
+                // `AuthError` iletileri parola, belirteç, yol ya da kayıt içeriği taşımaz.
+                tracing::error!(%error, "kimlik doğrulama işlemi tamamlanamadı");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::Internal,
+                    "İç hata.",
+                )
+            }
+        };
+        Self::new(status, code, message, false)
     }
 }
 
@@ -135,5 +207,28 @@ where
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
         let Json(value) = Json::<T>::from_request(request, state).await?;
         Ok(Self(value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use naso_store::StoreError;
+
+    use super::*;
+
+    #[test]
+    fn auth_store_failures_are_internal_and_reveal_nothing() {
+        for error in [
+            AuthError::Crypto,
+            AuthError::Store(StoreError::Authentication),
+            AuthError::Store(StoreError::Io(std::io::ErrorKind::PermissionDenied)),
+        ] {
+            let error = ApiError::from(error);
+            assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(error.info.code, ErrorCode::Internal);
+            assert_eq!(error.info.message, "İç hata.");
+            assert!(!error.info.retryable);
+            assert!(error.challenge.is_none());
+        }
     }
 }

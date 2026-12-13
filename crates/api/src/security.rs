@@ -14,7 +14,7 @@ use axum::{
 use naso_contracts::ErrorCode;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer, ExposeHeaders, MaxAge};
 
-use crate::error::ApiError;
+use crate::{access::SESSION_HEADER, error::ApiError};
 
 /// Varsayılan izinli tarayıcı kaynakları; tam eşleşme, küçük harf.
 pub const DEFAULT_ALLOWED_ORIGINS: [&str; 7] = [
@@ -217,24 +217,27 @@ pub(crate) async fn guard(
 }
 
 /// Doğrulanmış ilkeyi kimlik bilgisi veya joker değer içermeyen CORS katmanına çevirir.
-pub(crate) fn cors_layer(policy: &SecurityPolicy) -> CorsLayer {
+/// `accounts` açıkken oturum başlığına ve kullanıcı uçlarının yöntemlerine de izin verilir.
+pub(crate) fn cors_layer(policy: &SecurityPolicy, accounts: bool) -> CorsLayer {
     // İlke yalnız ASCII kaynak biçimini saklar; dönüşemeyen değer güvenli biçimde dışlanır.
     let origins = policy
         .allowed_origins()
         .iter()
         .filter_map(|origin| HeaderValue::from_str(origin).ok());
+    let mut methods = vec![Method::GET, Method::POST, Method::OPTIONS];
+    let mut headers = vec![
+        header::AUTHORIZATION,
+        header::CONTENT_TYPE,
+        header::HeaderName::from_static("last-event-id"),
+    ];
+    if accounts {
+        methods.extend([Method::PATCH, Method::DELETE]);
+        headers.push(header::HeaderName::from_static(SESSION_HEADER));
+    }
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
-        .allow_methods(AllowMethods::list([
-            Method::GET,
-            Method::POST,
-            Method::OPTIONS,
-        ]))
-        .allow_headers(AllowHeaders::list([
-            header::AUTHORIZATION,
-            header::CONTENT_TYPE,
-            header::HeaderName::from_static("last-event-id"),
-        ]))
+        .allow_methods(AllowMethods::list(methods))
+        .allow_headers(AllowHeaders::list(headers))
         .expose_headers(ExposeHeaders::list([header::LOCATION, header::RETRY_AFTER]))
         .max_age(MaxAge::exact(Duration::from_secs(600)))
 }

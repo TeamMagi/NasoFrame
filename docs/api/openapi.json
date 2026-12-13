@@ -3,7 +3,7 @@
   "info": {
     "title": "NasoFrame Yerel API",
     "version": "1",
-    "description": "Yerel API varsayılan olarak yalnız loopback üzerinde `127.0.0.1:48080` adresinde dinler; `NASO_API_ADDR` ile yalnız başka bir sayısal loopback adresi seçilebilir. Host sunucusu yalnız `localhost`, `127.0.0.1` veya `[::1]` olabilir; isteğe bağlı port 1–65535 aralığında ve başında sıfır olmadan yazılır. Eksik/geçersiz/çoklu Host veya izin dışı/geçersiz/çoklu Origin 403 üretir.\n\nİzinli Origin listesi: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, `http://127.0.0.1:4173`, `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`. Eşleşme ASCII büyük/küçük harf duyarsız tam eşleşmedir. `NASO_API_ORIGINS` virgülle ayrılmış ek kaynakları kabul eder. Origin başlığı olmayan yerel istemciler Host denetimiyle erişebilir. Host/Origin denetiminde reddedilen istekte `access-control-*` başlıkları bulunmaz; izinli Origin ile alınan 401 yanıtı CORS başlıklarını taşır. CORS kimlik bilgisi veya joker kullanmaz; GET/POST/OPTIONS yöntemlerini, Authorization/Content-Type/Last-Event-ID istek başlıklarını kabul eder, Location/Retry-After yanıt başlıklarını tarayıcıya açar; ön kontrol önbelleği 600 saniyedir. Oturum belirteci yapılandırılmışsa ön kontrol dışındaki bütün istekler `Authorization: Bearer <belirteç>` ister; eksik veya geçersiz kimlik bilgisi 401 döndürür. Geliştirme sunucusunda `NASO_API_TOKEN` ile açılır, ayarlanmamışsa kapalıdır. Kullanıcılar ve roller SAM-15'te gelecektir.\n\nGeometri metre, burun ölçümleri mm/derece birimindedir; +Y yukarı, +Z ileri, +X kişinin soludur. Yol sürümü `/v1`, gövde sözleşme sürümü `schema_version: 1`'dir. Hatalar application/json türünde ErrorInfo taşır: code, message, stage, file_id, view, retryable. Null alınabilen alanlar da JSON çıktısında bulunur. Her yanıtta X-Content-Type-Options: nosniff ve Referrer-Policy: no-referrer vardır; Cache-Control yalnız SSE 200 için no-cache, diğerlerinde no-store olur.\n\nBilinmeyen yol 404/not_found ve `Yol bulunamadı.`, desteklenmeyen yöntem 405/invalid_input ve `Bu yol bu yöntemi desteklemiyor.`, çözümlenemeyen yol parametresi 400/invalid_input ve `Geçersiz yol parametresi.` döndürür; bu hatalarda retryable false olur. Bu genel yönlendirici davranışları işlem yanıt tablolarına eklenmemiştir. İstisnalar: `OPTIONS` her yolda (bilinmeyen yollar dahil) CORS ön kontrolü sayılır ve gövdesiz 200 döner, Origin izinliyse CORS başlıkları eklenir; `HEAD`, `GET` yollarında gövdesiz yanıtlanır.\n\nBelirteç açıkken `EventSource` başlık gönderemediği için akış `fetch` ile okunur. Kimlik doğrulama kapalıyken SSE için `new EventSource(base + '/v1/jobs/' + jobId + '/events')` ve onmessage içinde JSON.parse(event.data) kullanılabilir; terminal durumda istemci close() çağırmalıdır. fetch ile gövde artımlı okunmalı, UTF-8 ve boş satırla ayrılan olay sınırları korunmalıdır. Olaylar adsızdır (message); data bir ProgressEvent JSON'udur. İlk olay anlık durumdur, id bağlantı başına 1'den artar; geçmiş olayları yeniden oynatma yoktur. İş terminal olduğunda son olayın ardından sunucu akışı kapatır; Last-Event-ID bulunan yeniden bağlantı terminal iş için 204 döndürür. Yaklaşık 15 saniyelik boşluklarda `: canlı` yorumları gönderilir. Yavaş alıcıda kaçan ara olayların yerine güncel durum gönderilir.\n\nGeliştirme sunucusu `naso-api-dev` sahte hat ve sentetik geometri kullanır; depo kökünden `cargo run -p naso-api` ile başlatılır. `file_id: fake:no_face`, perceive aşamasında no_face / `Yüz bulunamadı.` hatasını tetikler. Örneklerde gerçek hasta verisi yoktur."
+    "description": "Yerel API varsayılan olarak yalnız loopback üzerinde `127.0.0.1:48080` adresinde dinler; `NASO_API_ADDR` ile yalnız başka bir sayısal loopback adresi seçilebilir. Host sunucusu yalnız `localhost`, `127.0.0.1` veya `[::1]` olabilir; isteğe bağlı port 1–65535 aralığında ve başında sıfır olmadan yazılır. Eksik/geçersiz/çoklu Host veya izin dışı/geçersiz/çoklu Origin 403 üretir.\n\nİzinli Origin listesi: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, `http://127.0.0.1:4173`, `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`. Eşleşme ASCII büyük/küçük harf duyarsız tam eşleşmedir. `NASO_API_ORIGINS` virgülle ayrılmış ek kaynakları kabul eder. Origin başlığı olmayan yerel istemciler Host denetimiyle erişebilir. Host/Origin denetiminde reddedilen istekte `access-control-*` başlıkları bulunmaz; izinli Origin ile alınan 401 yanıtı CORS başlıklarını taşır. CORS kimlik bilgisi veya joker kullanmaz; GET/POST/OPTIONS yöntemlerini (kullanıcı yönetimi açıksa PATCH/DELETE de), Authorization/Content-Type/Last-Event-ID istek başlıklarını (kullanıcı yönetimi açıksa X-NasoFrame-Session da) kabul eder, Location/Retry-After yanıt başlıklarını tarayıcıya açar; ön kontrol önbelleği 600 saniyedir. Oturum belirteci yapılandırılmışsa ön kontrol dışındaki bütün istekler `Authorization: Bearer <belirteç>` ister; eksik veya geçersiz kimlik bilgisi 401 döndürür. Geliştirme sunucusunda `NASO_API_TOKEN` ile açılır, ayarlanmamışsa kapalıdır. OpenAPI güvenlik alternatifleri yapılandırma ve kurulum durumunu tek başına ifade edemez; iş uçlarında boş veya yalnız Bearer alternatifi yalnız kullanıcı yönetimi kapalıyken ya da kurulum modunda geçerlidir. Kullanıcı yönetimi yapılandırıldığında /v1/auth ve /v1/users uçları açılır. Hiç kullanıcı yokken iş uçları kullanıcı oturumu istemez; ilk admin oluşturulduktan sonra oturum ve yetki gerekir. Sağlık ucu kullanıcı oturumu istemez. Kabuk belirteci yapılandırılmışsa ayrıca her istekte gereklidir.\n\nGeometri metre, burun ölçümleri mm/derece birimindedir; +Y yukarı, +Z ileri, +X kişinin soludur. Yol sürümü `/v1`, gövde sözleşme sürümü `schema_version: 1`'dir. Hatalar application/json türünde ErrorInfo taşır: code, message, stage, file_id, view, retryable. Null alınabilen alanlar da JSON çıktısında bulunur. Her yanıtta X-Content-Type-Options: nosniff ve Referrer-Policy: no-referrer vardır; Cache-Control yalnız SSE 200 için no-cache, diğerlerinde no-store olur.\n\nBilinmeyen yol 404/not_found ve `Yol bulunamadı.`, desteklenmeyen yöntem 405/invalid_input ve `Bu yol bu yöntemi desteklemiyor.`, çözümlenemeyen yol parametresi 400/invalid_input ve `Geçersiz yol parametresi.` döndürür; bu hatalarda retryable false olur. Bu genel yönlendirici davranışları işlem yanıt tablolarına eklenmemiştir. İstisnalar: `OPTIONS` her yolda (bilinmeyen yollar dahil) CORS ön kontrolü sayılır ve gövdesiz 200 döner, Origin izinliyse CORS başlıkları eklenir; `HEAD`, `GET` yollarında gövdesiz yanıtlanır.\n\nBelirteç açıkken `EventSource` başlık gönderemediği için akış `fetch` ile okunur. Kimlik doğrulama kapalıyken SSE için `new EventSource(base + '/v1/jobs/' + jobId + '/events')` ve onmessage içinde JSON.parse(event.data) kullanılabilir; terminal durumda istemci close() çağırmalıdır. fetch ile gövde artımlı okunmalı, UTF-8 ve boş satırla ayrılan olay sınırları korunmalıdır. Olaylar adsızdır (message); data bir ProgressEvent JSON'udur. İlk olay anlık durumdur, id bağlantı başına 1'den artar; geçmiş olayları yeniden oynatma yoktur. İş terminal olduğunda son olayın ardından sunucu akışı kapatır; Last-Event-ID bulunan yeniden bağlantı terminal iş için 204 döndürür. Yaklaşık 15 saniyelik boşluklarda `: canlı` yorumları gönderilir. Yavaş alıcıda kaçan ara olayların yerine güncel durum gönderilir.\n\nGeliştirme sunucusu `naso-api-dev` sahte hat ve sentetik geometri kullanır; depo kökünden `cargo run -p naso-api` ile başlatılır. `file_id: fake:no_face`, perceive aşamasında no_face / `Yüz bulunamadı.` hatasını tetikler. Örneklerde gerçek hasta verisi yoktur."
   },
   "servers": [
     {
@@ -23,6 +23,977 @@
   ],
   "security": [{"oturumBelirteci": []}, {}],
   "paths": {
+    "/v1/auth/status": {
+      "get": {
+        "operationId": "getAuthStatus",
+        "summary": "Kurulum ve oturum durumunu getir",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "description": "Oturum başlığı isteğe bağlıdır; geçersizse user null döner."
+      }
+    },
+    "/v1/auth/setup": {
+      "post": {
+        "operationId": "setupAdmin",
+        "summary": "İlk yöneticiyi oluştur",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
+        "responses": {
+          "201": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Geçersiz istek veya kullanıcı bilgisi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "İşlem kullanıcı durumuyla çelişiyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "İstek gövdesi 16 KiB sınırını aşıyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupRequest"
+              }
+            }
+          }
+        },
+        "description": "Yalnız kullanıcı yokken ilk admini oluşturur; oturum açmaz."
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "summary": "Oturum aç",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Geçersiz istek veya kullanıcı bilgisi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "description": "İstek gövdesi 16 KiB sınırını aşıyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "description": "İkinci faktör etkinse code gönderin; eksik kod 401 second_factor_required döndürür."
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "summary": "Oturumu kapat",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}}
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/v1/auth/me": {
+      "get": {
+        "operationId": "getCurrentUser",
+        "summary": "Geçerli kullanıcıyı getir",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/v1/auth/password": {
+      "post": {
+        "operationId": "changePassword",
+        "summary": "Parolayı değiştir",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}}
+          },
+          "400": {
+            "description": "Geçersiz istek veya kullanıcı bilgisi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "description": "İstek gövdesi 16 KiB sınırını aşıyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/totp/begin": {
+      "post": {
+        "operationId": "beginTotp",
+        "summary": "İki faktörlü doğrulamayı başlat",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpSetupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Geçersiz istek veya kullanıcı bilgisi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "İşlem kullanıcı durumuyla çelişiyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "İstek gövdesi 16 KiB sınırını aşıyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpBeginRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/totp/confirm": {
+      "post": {
+        "operationId": "confirmTotp",
+        "summary": "İki faktörlü doğrulamayı doğrula",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Geçersiz istek veya kullanıcı bilgisi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "İşlem kullanıcı durumuyla çelişiyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "İstek gövdesi 16 KiB sınırını aşıyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpConfirmRequest"
+              }
+            }
+          }
+        },
+        "description": "Kurtarma kodları yalnız bu yanıtta gösterilir."
+      }
+    },
+    "/v1/auth/totp/disable": {
+      "post": {
+        "operationId": "disableTotp",
+        "summary": "İki faktörlü doğrulamayı kapat",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}}
+          },
+          "400": {
+            "description": "Geçersiz istek veya kullanıcı bilgisi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "İşlem kullanıcı durumuyla çelişiyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "İstek gövdesi 16 KiB sınırını aşıyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpDisableRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/users": {
+      "get": {
+        "operationId": "listUsers",
+        "summary": "Kullanıcıları listele",
+        "tags": [
+          "users"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UserInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "description": "Yönetici yetkisi gerekir."
+      },
+      "post": {
+        "operationId": "createUser",
+        "summary": "Kullanıcı oluştur",
+        "tags": [
+          "users"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Geçersiz istek veya kullanıcı bilgisi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "İşlem kullanıcı durumuyla çelişiyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "İstek gövdesi 16 KiB sınırını aşıyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserRequest"
+              }
+            }
+          }
+        },
+        "description": "Yönetici yetkisi gerekir."
+      }
+    },
+    "/v1/users/{id}": {
+      "patch": {
+        "operationId": "updateUser",
+        "summary": "Kullanıcıyı güncelle",
+        "tags": [
+          "users"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Geçersiz istek veya kullanıcı bilgisi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Kullanıcı bulunamadı.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "İşlem kullanıcı durumuyla çelişiyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "İstek gövdesi 16 KiB sınırını aşıyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserRequest"
+              }
+            }
+          }
+        },
+        "description": "Yönetici yetkisi gerekir.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteUser",
+        "summary": "Kullanıcıyı sil",
+        "tags": [
+          "users"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}}
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Kullanıcı bulunamadı.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "İşlem kullanıcı durumuyla çelişiyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          }
+        },
+        "description": "Yönetici yetkisi gerekir.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/users/{id}/password": {
+      "post": {
+        "operationId": "resetUserPassword",
+        "summary": "Kullanıcı parolasını sıfırla",
+        "tags": [
+          "users"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}}
+          },
+          "400": {
+            "description": "Geçersiz istek veya kullanıcı bilgisi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Kullanıcı bulunamadı.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "İşlem kullanıcı durumuyla çelişiyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "İstek gövdesi 16 KiB sınırını aşıyor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetRequest"
+              }
+            }
+          }
+        },
+        "description": "Yönetici yetkisi gerekir.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/users/{id}/totp/reset": {
+      "post": {
+        "operationId": "resetUserTotp",
+        "summary": "Kullanıcının iki faktörlü doğrulamasını sıfırla",
+        "tags": [
+          "users"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Başarılı.",
+          "headers": {"X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}, "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"}, "Cache-Control": {"$ref": "#/components/headers/NoStore"}}
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Kullanıcı bulunamadı.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          }
+        },
+        "description": "Yönetici yetkisi gerekir.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+
     "/v1/health": {
       "get": {
         "operationId": "getHealth",
@@ -50,6 +1021,7 @@
     "/v1/jobs": {
       "post": {
         "operationId": "createJob",
+        "security": [{"oturumBelirteci": [], "kullaniciOturumu": []}, {"kullaniciOturumu": []}, {"oturumBelirteci": []}, {}],
         "summary": "Yeni işi kuyruğa alır",
         "description": "Gövde en çok 1048576 bayt (1 MiB) olmalıdır. Content-Type application/json olmalıdır. Sürüm 1, en az bir medya ve boş olmayan her file_id doğrulanır. Kabul yanıtının state alanı queued olur; Location göreli durum yoludur.",
         "tags": ["jobs"],
@@ -101,6 +1073,7 @@
       ],
       "get": {
         "operationId": "getJob",
+        "security": [{"oturumBelirteci": [], "kullaniciOturumu": []}, {"kullaniciOturumu": []}, {"oturumBelirteci": []}, {}],
         "summary": "İşin güncel durumunu getirir",
         "tags": ["jobs"],
         "responses": {
@@ -130,6 +1103,7 @@
       ],
       "get": {
         "operationId": "streamJobEvents",
+        "security": [{"oturumBelirteci": [], "kullaniciOturumu": []}, {"kullaniciOturumu": []}, {"oturumBelirteci": []}, {}],
         "summary": "İşin ilerlemesini SSE ile izler",
         "description": "İlk olay anlık durumdur; her adsız message olayında id ve ProgressEvent JSON'u taşıyan data vardır. id her bağlantıda 1'den başlar. succeeded/failed/cancelled son olayından sonra akış kapanır. 15 saniyede bir boşta canlılık yorumu gönderilir; yavaş alıcıda ara olaylar atlanıp güncel durum gönderilebilir. Last-Event-ID bir geçmiş imleci değildir; yalnız bitmiş işte yeniden bağlantıyı 204 ile durdurur.",
         "tags": ["jobs"],
@@ -181,6 +1155,7 @@
       ],
       "get": {
         "operationId": "getJobGlb",
+        "security": [{"oturumBelirteci": [], "kullaniciOturumu": []}, {"kullaniciOturumu": []}, {"oturumBelirteci": []}, {}],
         "summary": "Başarılı işin GLB sonucunu getirir",
         "description": "queued/running işte 409 conflict, 'İş sonucu henüz hazır değil.' ve retryable true; failed/cancelled işte 409 conflict, 'İşin durumu bu işleme izin vermiyor.' ve retryable false döner.",
         "tags": ["jobs"],
@@ -214,6 +1189,7 @@
       ],
       "get": {
         "operationId": "getJobValidation",
+        "security": [{"oturumBelirteci": [], "kullaniciOturumu": []}, {"kullaniciOturumu": []}, {"oturumBelirteci": []}, {}],
         "summary": "İşin girdi doğrulama raporunu getirir",
         "tags": [
           "jobs"
@@ -265,6 +1241,7 @@
       ],
       "post": {
         "operationId": "cancelJob",
+        "security": [{"oturumBelirteci": [], "kullaniciOturumu": []}, {"kullaniciOturumu": []}, {"oturumBelirteci": []}, {}],
         "summary": "İşin iptalini ister",
         "description": "queued iş hemen cancelled olur, bekleyen kuyruktan çıkarılır ve terminal olay yayımlanır. running işte ortak iptal belirteci işaretlenir ve kalıcı depoda iptal isteği kaydedilir. Yanıt o anki running durumunu taşır. Çalışan sonlandırana kadar durum running kalır; son durum SSE veya durum sorgusuyla izlenir. running durumunda yinelenen iptal zararsızdır ve 200 döner. Terminal işe iptal 409 üretir. İptal isteği gövde gerektirmez.",
         "tags": ["jobs"],
@@ -293,6 +1270,7 @@
   },
   "components": {
     "securitySchemes": {
+      "kullaniciOturumu": {"type": "apiKey", "in": "header", "name": "X-NasoFrame-Session", "description": "Giriş yanıtındaki kullanıcı oturumu; kabuk Bearer belirtecinden ayrıdır."},
       "oturumBelirteci": {
         "type": "http",
         "scheme": "bearer",
@@ -300,6 +1278,22 @@
       }
     },
     "schemas": {
+      "UserInfo": {"type": "object", "properties": {"id": {"type": "string"}, "username": {"type": "string"}, "display_name": {"type": "string"}, "role": {"$ref": "#/components/schemas/UserRole"}, "totp_enabled": {"type": "boolean"}, "disabled": {"type": "boolean"}}, "required": ["id", "username", "display_name", "role", "totp_enabled", "disabled"]},
+      "UserRole": {"type": "string", "enum": ["admin", "doctor", "assistant"]},
+      "AuthStatus": {"type": "object", "properties": {"setup_required": {"type": "boolean"}, "user": {"anyOf": [{"$ref": "#/components/schemas/UserInfo"}, {"type": "null"}]}}, "required": ["setup_required", "user"]},
+      "LoginResponse": {"type": "object", "properties": {"session": {"type": "string"}, "user": {"$ref": "#/components/schemas/UserInfo"}}, "required": ["session", "user"]},
+      "TotpSetupResponse": {"type": "object", "properties": {"secret": {"type": "string"}, "uri": {"type": "string"}}, "required": ["secret", "uri"]},
+      "RecoveryCodes": {"type": "object", "properties": {"recovery_codes": {"type": "array", "items": {"type": "string"}}}, "required": ["recovery_codes"]},
+      "SetupRequest": {"type": "object", "properties": {"username": {"type": "string"}, "display_name": {"type": "string"}, "password": {"type": "string"}}, "required": ["username", "display_name", "password"]},
+      "LoginRequest": {"type": "object", "properties": {"username": {"type": "string"}, "password": {"type": "string"}, "code": {"type": ["string", "null"]}}, "required": ["username", "password"]},
+      "PasswordChangeRequest": {"type": "object", "properties": {"current_password": {"type": "string"}, "new_password": {"type": "string"}}, "required": ["current_password", "new_password"]},
+      "TotpBeginRequest": {"type": "object", "properties": {"password": {"type": "string"}}, "required": ["password"]},
+      "TotpConfirmRequest": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]},
+      "TotpDisableRequest": {"type": "object", "properties": {"password": {"type": "string"}, "code": {"type": "string"}}, "required": ["password", "code"]},
+      "CreateUserRequest": {"type": "object", "properties": {"username": {"type": "string"}, "display_name": {"type": "string"}, "role": {"$ref": "#/components/schemas/UserRole"}, "password": {"type": "string"}}, "required": ["username", "display_name", "role", "password"]},
+      "UpdateUserRequest": {"type": "object", "properties": {"role": {"anyOf": [{"$ref": "#/components/schemas/UserRole"}, {"type": "null"}]}, "disabled": {"type": ["boolean", "null"]}}, "required": [], "description": "En az bir alan null olmayan değer taşımalıdır; gönderilmeyen alan korunur."},
+      "PasswordResetRequest": {"type": "object", "properties": {"new_password": {"type": "string"}}, "required": ["new_password"]},
+
       "HealthResponse": {
         "type": "object",
         "required": ["status", "api_version", "schema_version"],
@@ -439,7 +1433,7 @@
       },
       "ErrorCode": {
         "type": "string",
-        "enum": ["invalid_input", "no_face", "missing_view", "model_unavailable", "gpu_unavailable", "timeout", "cancelled", "not_found", "conflict", "internal"]
+        "enum": ["invalid_input", "no_face", "missing_view", "model_unavailable", "gpu_unavailable", "timeout", "cancelled", "not_found", "conflict", "unauthorized", "forbidden", "second_factor_required", "internal"]
       },
       "ErrorInfo": {
         "type": "object",
@@ -867,7 +1861,7 @@
       "WwwAuthenticate": {
         "required": true,
         "description": "Oturum belirteci için gereken kimlik doğrulama şeması.",
-        "schema": {"type": "string", "const": "Bearer"}
+        "schema": {"type": "string", "enum": ["Bearer", "NasoFrame-Session"]}
       },
       "NoSniff": {
         "required": true,
@@ -903,7 +1897,7 @@
     },
     "responses": {
       "Unauthorized": {
-        "description": "Oturum belirteci eksik veya geçersiz: invalid_input, retryable false.",
+        "description": "Kabuk belirteci eksik veya geçersizse invalid_input ve Bearer; kullanıcı oturumu veya giriş bilgisi geçersizse unauthorized, ikinci faktör eksikse second_factor_required ve NasoFrame-Session challenge döner. retryable false.",
         "headers": {
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
           "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
@@ -941,7 +1935,7 @@
         }
       },
       "Forbidden": {
-        "description": "İzinli olmayan Host veya Origin: invalid_input, 'Bu kaynaktan erişime izin verilmiyor.', retryable false. access-control-* başlıkları yoktur.",
+        "description": "Yetki eksikliği forbidden; izinli olmayan Host veya Origin: invalid_input, 'Bu kaynaktan erişime izin verilmiyor.', retryable false. access-control-* başlıkları yoktur.",
         "headers": {
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
           "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
