@@ -271,6 +271,20 @@ async fn manager_errors_have_safe_documented_statuses() {
             "Koltuk sınırı dolu.",
         ),
         (
+            ManagerError::Http(425),
+            409,
+            "conflict",
+            true,
+            "Aynı istek az önce işlendi; birkaç saniye sonra yeniden deneyin.",
+        ),
+        (
+            ManagerError::AlreadyActive,
+            409,
+            "conflict",
+            false,
+            "Etkin lisans var; değiştirmek için önce bırakın.",
+        ),
+        (
             ManagerError::Http(400),
             502,
             "internal",

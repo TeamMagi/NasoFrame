@@ -294,7 +294,7 @@ async fn birakilan_kurulum_yenileyemez_ve_koltuk_bosalir() {
     assert_failure(&reply, StatusCode::NOT_FOUND, ErrorCode::NotFound);
     // Yakalanmış eski istek bırakılan koltuğu geri alamaz.
     let reply = post(&app, ACTIVATE, &original).await;
-    assert_failure(&reply, StatusCode::CONFLICT, ErrorCode::Conflict);
+    assert_failure(&reply, StatusCode::TOO_EARLY, ErrorCode::Conflict);
     assert_eq!(fixture.summary().active_seats, 0);
 
     // Boşalan koltuk yedek bilgisayara gider; doluyken eskisi dönemez.
@@ -545,7 +545,7 @@ async fn zaman_penceresi_disindaki_istek_401() {
 }
 
 #[tokio::test]
-async fn tekrarlanan_istek_409_ve_bosalan_koltugu_geri_alamaz() {
+async fn tekrarlanan_istek_425_ve_bosalan_koltugu_geri_alamaz() {
     let fixture = Fixture::new();
     let (id, key) = fixture.license(1, 365);
     let app = fixture.app(at_start);
@@ -559,7 +559,7 @@ async fn tekrarlanan_istek_409_ve_bosalan_koltugu_geri_alamaz() {
         post(&app, ACTIVATE, &activate).await,
         post(&app, REFRESH, &refresh).await,
     ] {
-        assert_failure(&reply, StatusCode::CONFLICT, ErrorCode::Conflict);
+        assert_failure(&reply, StatusCode::TOO_EARLY, ErrorCode::Conflict);
     }
 
     let request = DeactivateRequest::new(&id, NOW, &install);
@@ -568,7 +568,7 @@ async fn tekrarlanan_istek_409_ve_bosalan_koltugu_geri_alamaz() {
     // Yakalanmış etkinleştirme isteği, sunucu yeniden başlasa da koltuğu geri alamaz.
     for app in [app, fixture.app(at_start)] {
         let reply = post(&app, ACTIVATE, &activate).await;
-        assert_failure(&reply, StatusCode::CONFLICT, ErrorCode::Conflict);
+        assert_failure(&reply, StatusCode::TOO_EARLY, ErrorCode::Conflict);
     }
     assert_eq!(fixture.summary().active_seats, 0);
 }

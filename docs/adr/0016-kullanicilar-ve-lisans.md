@@ -103,6 +103,14 @@ korunuyor (ADR 0006).
   olur ve lisans değiştiren işlemler InvalidRecord hatası verir.
 - Lisans yalnız yeni iş oluşturmayı engeller. Kliniğin mevcut kayıtlarına ve
   verisine erişim açık kalır.
+- Geçerli lisans varken yeni etkinleştirme reddedilir (önce bırakma): üzerine
+  yazmak sunucudaki eski koltuğu bırakılamaz hale getirirdi.
+- Sunucu koltuk sınırında 409, yinelenen imzalı istekte 425 döner.
+- Sunucudan gelen ve yerel saatle en çok bir gün farklı olan yeni belirteç saat
+  üst sınırını yeniden kurar; böylece saati yanlışlıkla ileri giden bilgisayar,
+  saat düzeltilip yenilenince çalışır. Bilinen sınır: TLS'i araya girerek
+  dinleyebilen biri eski bir yanıtı geri saatle yeniden oynatabilir; bu, programı
+  değiştirmekle aynı düzeyde bir saldırıdır ve ayrıca önlenmez.
 
 ## Sonuçlar
 

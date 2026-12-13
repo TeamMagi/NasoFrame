@@ -43,6 +43,8 @@ Lisans uçlarında hata eşlemesi:
 | `Http(404)` | 404 `not_found` | Lisans anahtarı bulunamadı. |
 | `Http(403)` | 403 `forbidden` | Lisans reddedildi (iptal edilmiş ya da süresi dolmuş). |
 | `Http(409)` | 409 `conflict` | Koltuk sınırı dolu. |
+| `Http(425)` | 409 `conflict`, yeniden denenebilir | Aynı istek az önce işlendi; birkaç saniye sonra yeniden deneyin. |
+| `AlreadyActive` | 409 `conflict` | Etkin lisans var; değiştirmek için önce bırakın. |
 | Diğer `Http`, `InvalidResponse` | 502 `internal` | Lisans sunucusu isteği reddetti; bilgisayar saatini denetleyin. |
 | `TokenRejected` | 409 `conflict` | Lisans belirteci kabul edilmedi; bilgisayar saatini denetleyin. |
 | `Missing` | 409 `conflict` | Etkin lisans yok. |

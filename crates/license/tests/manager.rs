@@ -293,15 +293,26 @@ fn unverified_or_unusable_tokens_never_replace_the_local_token() {
             Err(ManagerError::TokenRejected(rejected.clone()))
         );
         assert_eq!(storage.0.borrow().bytes, original);
+        // Geçerli lisans varken etkinleştirme ağa gitmeden reddedilir.
+        let calls = transport.0.borrow().calls.len();
         assert_eq!(
             client.activate(key(), NOW),
-            Err(ManagerError::TokenRejected(rejected))
+            Err(ManagerError::AlreadyActive)
         );
+        assert_eq!(transport.0.borrow().calls.len(), calls);
         assert_eq!(storage.0.borrow().bytes, original);
         assert!(matches!(
             client.status(NOW).unwrap(),
             LicenseState::Valid(_)
         ));
+        // İlk etkinleştirmede aynı yanıt belirteç kaydettirmez.
+        let storage = Storage::default();
+        let mut client = manager(&storage, &transport);
+        assert_eq!(
+            client.activate(key(), NOW),
+            Err(ManagerError::TokenRejected(rejected))
+        );
+        assert!(token(&storage).is_none());
     }
 }
 
@@ -349,10 +360,16 @@ fn expiry_offline_boundary_and_persisted_clock_rollback() {
         client.status(NOW + 119 * DAY).unwrap(),
         LicenseState::OfflineTooLong
     );
-    assert_eq!(
-        client.refresh(NOW).unwrap_err(),
-        ManagerError::TokenRejected(LicenseState::ClockRolledBack)
-    );
+    // Sunucu taze belirteç imzalarsa (isteğin saatini kabul etmiştir) üst sınır yeniden
+    // kurulur: saati yanlışlıkla ileri gitmiş bilgisayar kalıcı olarak kilitli kalmaz.
+    assert!(matches!(
+        client.refresh(NOW).unwrap(),
+        LicenseState::Valid(_)
+    ));
+    assert!(matches!(
+        client.status(NOW).unwrap(),
+        LicenseState::Valid(_)
+    ));
 }
 
 #[test]
@@ -372,11 +389,11 @@ fn refresh_denials_clear_token_but_keep_identity_and_high_water() {
         drop(client);
         let mut client = manager(&storage, &transport);
         assert_eq!(client.status(NOW).unwrap(), LicenseState::Missing);
+        // Taze olmayan yanıt üst sınırı sıfırlamaz.
+        transport.0.borrow_mut().reply = Reply::Expired;
+        assert!(client.activate(key(), NOW).is_err());
+        assert!(token(&storage).is_none());
         transport.0.borrow_mut().reply = Reply::Good;
-        assert_eq!(
-            client.activate(key(), NOW),
-            Err(ManagerError::TokenRejected(LicenseState::ClockRolledBack))
-        );
         client.activate(key(), NOW + 2 * DAY).unwrap();
         let server = transport.0.borrow();
         assert!(
@@ -408,8 +425,15 @@ fn temporary_errors_and_failed_activation_preserve_existing_license() {
     }
     for status in [403, 404, 409] {
         transport.0.borrow_mut().reply = Reply::Http(status);
-        assert_eq!(client.activate(key(), NOW), Err(ManagerError::Http(status)));
+        assert_eq!(
+            client.activate(key(), NOW),
+            Err(ManagerError::AlreadyActive)
+        );
         assert_eq!(token(&storage), original);
+        let empty = Storage::default();
+        let mut fresh = manager(&empty, &transport);
+        assert_eq!(fresh.activate(key(), NOW), Err(ManagerError::Http(status)));
+        assert!(token(&empty).is_none());
     }
 }
 

@@ -123,6 +123,18 @@ impl From<naso_license::ManagerError> for ApiError {
                 "Koltuk sınırı dolu.",
                 false,
             ),
+            ManagerError::Http(425) => (
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "Aynı istek az önce işlendi; birkaç saniye sonra yeniden deneyin.",
+                true,
+            ),
+            ManagerError::AlreadyActive => (
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "Etkin lisans var; değiştirmek için önce bırakın.",
+                false,
+            ),
             ManagerError::Http(_) | ManagerError::InvalidResponse => (
                 StatusCode::BAD_GATEWAY,
                 ErrorCode::Internal,

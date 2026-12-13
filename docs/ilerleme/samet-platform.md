@@ -1,6 +1,6 @@
 # Samet — Platform ve çalışma zamanı: ilerleme durumu
 
-Son güncelleme: 2026-12-12. Kaynak görev listesi: [URUN_PLANI.md §11.3](../URUN_PLANI.md).
+Son güncelleme: 2026-12-13. Kaynak görev listesi: [URUN_PLANI.md §11.3](../URUN_PLANI.md).
 
 ## Görev durumu
 
@@ -18,6 +18,7 @@ Son güncelleme: 2026-12-12. Kaynak görev listesi: [URUN_PLANI.md §11.3](../UR
 | SAM-10 | Yüz bulma + MediaPipe landmark'ı ONNX'e çevirip `ort` ile çalıştırma | Yarım: yerelde parite geçti, CI'daki `perception-parity` işi ilk kez koşacak; [ADR 0013](../adr/0013-algilama-sozlesmesi-ve-mediapipe-hatti.md) önerildi | `crates/perceive`, `crates/contracts`, `ml/perceive`, `.github/workflows/ci.yml` | Modeller MediaPipe `face_landmarker.task`'tan (Apache-2.0) çevrilip imzalı pakete konur. Referansa fark sentetik görüntülerde ortalama 0,25 px, en büyük 1,53 px; gerçek fotoğrafla ölçülmedi. Yüz profile yaklaştıkça MediaPipe zayıf |
 | SAM-11 | Girdi doğrulama: bulanıklık, parlaklık, yüz boyutu, açı etiketi, slot düzeltme, Türkçe uyarılar | ✅ Doğrulama testleri geçiyor; [ADR 0014](../adr/0014-girdi-dogrulama.md) önerildi | `crates/perceive`, `crates/contracts`, `crates/queue`, `crates/store`, `crates/worker`, `crates/api` | Açı, MediaPipe'ın kanonik yüz modeliyle hesaplanır. Yalnız ön fotoğraf zorunlu; eksikse iş `missing_view` ile durur. Sonuç `GET /v1/jobs/{id}/validation`. Eşikler gerçek fotoğrafla ayarlanmadı; profil/bazal M6 ile doğrulanacak; gözlük/saç kontrolü yok |
 | SAM-13 | Telefon bağlantısı: QR eşleştirme, sabitlenmiş TLS, mDNS, devam ettirilebilir yükleme, iptal, masaüstü onayı | ✅ Eşleşmemiş cihaz reddi ve yarıda kalan yüklemenin sürmesi testle doğrulandı; [ADR 0015](../adr/0015-telefon-baglantisi.md) önerildi | `crates/link`, `crates/store`, `crates/api`, `crates/host` | Telefon ucu `/link/v1/*` (ayrı HTTPS, yalnız yerel ağ), masaüstü ucu `/v1/link/*`. Gerçek telefon, Windows güvenlik duvarı, mDNS ve USB denenmedi; uygulama tarafı SAD-7. Sunucu yalnız IPv4 dinliyor |
+| SAM-15 | Yerel kullanıcılar, roller, 2FA; lisans etkinleştirme, çevrimdışı tolerans; lisans sunucusu | ✅ Rol ve lisans testleri geçiyor; güvenlik incelemesi bulguları giderildi; [ADR 0016](../adr/0016-kullanicilar-ve-lisans.md) önerildi | `crates/auth`, `crates/license`, `crates/license-server`, `crates/store`, `crates/api`, `crates/host` | Lisans yalnız yeni iş açmayı engeller, mevcut veriye erişim açık. Derlemede `NASO_LICENSE_SERVER_URL` ve `NASO_LICENSE_PUBLIC_KEY` verilmezse denetim kapalı. Gerçek sunucu kurulumu ve Windows/macOS'ta TLS denenmedi; arayüz SAD-12; HTTP vekil sunucu desteklenmiyor |
 
 SAM-1/SAM-2 sonunda CI'ın komutları yerelde (Windows, MSVC, Rust 1.100.1) geçti: 306 test, `cargo deny --all-features check` temiz. GitHub'da `develop` push'larında ve PR #2'de de yeşil. Gerçek FLAME dosyası isteyen 3 test, dosya olmadığında erken dönüyor (anatomy, parity, flame_contracts); CI'da da öyle olacak.
 

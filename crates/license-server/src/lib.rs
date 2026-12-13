@@ -27,9 +27,12 @@ pub enum Error {
     /// Lisans iptal edilmiştir veya süresi dolmuştur.
     #[error("Lisans işlemi yapılamadı")]
     Forbidden,
-    /// Koltuk sınırı veya tekrar istek koruması işlemi engelledi.
+    /// Koltuk sınırı işlemi engelledi.
     #[error("Lisans işlemi yapılamadı")]
     Conflict,
+    /// Aynı imzalı istek daha önce işlendi (tekrar oynatma koruması).
+    #[error("Lisans işlemi yapılamadı")]
+    Replay,
 }
 
 impl From<rusqlite::Error> for Error {

@@ -9,6 +9,8 @@ use crate::{
 };
 
 const MAX_RECORD_BYTES: usize = 128 * 1024;
+/// Sunucu belirtecinin "taze" sayıldığı en büyük saat farkı (saniye).
+const FRESH_SECONDS: u64 = 86_400;
 
 /// Tek lisans kaydının deposu. Uygulama baytları diskte şifreli saklamalıdır.
 ///
@@ -72,6 +74,9 @@ pub enum ManagerError {
     /// Yeni belirteç doğrulanamadı; eski belirteç korunur.
     #[error("Lisans belirteci kabul edilmedi")]
     TokenRejected(LicenseState),
+    /// Geçerli bir lisans varken başka etkinleştirme yapılmaz; önce bırakılmalıdır.
+    #[error("Etkin lisans var; değiştirmek için önce bırakın")]
+    AlreadyActive,
     /// Yenileme için doğrulanabilir bir yerel belirteç yoktur.
     #[error("Yenilenecek lisans bulunamadı")]
     Missing,
@@ -190,6 +195,8 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
     }
 
     /// Yeni veya mevcut kurulumu etkinleştirir; başarısızlık eski belirteci korur.
+    /// Geçerli lisans varken reddedilir: üzerine yazmak sunucudaki eski koltuğu
+    /// bırakılamaz hale getirirdi.
     pub fn activate(
         &mut self,
         license_key: LicenseKey,
@@ -198,7 +205,9 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
         if self.server_public_key.is_none() {
             return Ok(LicenseState::Disabled);
         }
-        self.status(now)?;
+        if matches!(self.status(now)?, LicenseState::Valid(_)) {
+            return Err(ManagerError::AlreadyActive);
+        }
         if self.stored.is_none() {
             let key = InstallKey::generate().map_err(|_| ManagerError::RandomUnavailable)?;
             self.persist(StoredState {
@@ -314,12 +323,19 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
             .ok_or(ManagerError::InvalidServerKey)?;
         let stored = self.stored.as_ref().ok_or(ManagerError::InvalidRecord)?;
         let key = InstallKey::from_secret(Zeroizing::new(stored.install_secret));
+        // Sunucu isteğin zaman damgasını kendi saatine göre denetleyip imzaladığı için taze
+        // bir belirteç saat üst sınırını yeniden kurar. Aksi halde saati bir kez yanlışlıkla
+        // ileri giden bilgisayar, saat düzeltildikten sonra da kalıcı olarak reddedilirdi.
+        let high_water = match verify_license(&response.token, public) {
+            Ok(claims) if claims.issued_at.abs_diff(now) <= FRESH_SECONDS => i64::MIN,
+            _ => stored.high_water,
+        };
         let result = evaluate(
             Some(&response.token),
             public,
             &key.public_key_hex(),
             now,
-            stored.high_water,
+            high_water,
         );
         let LicenseState::Valid(claims) = &result.state else {
             return Err(ManagerError::TokenRejected(result.state));

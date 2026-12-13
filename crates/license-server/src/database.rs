@@ -276,7 +276,7 @@ impl Database {
             [signature],
             |row| row.get::<_, bool>(0),
         )? {
-            return Err(Error::Conflict);
+            return Err(Error::Replay);
         }
         match operation {
             Operation::Activate(_) => {

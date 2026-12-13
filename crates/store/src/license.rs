@@ -12,6 +12,8 @@ use zeroize::Zeroizing;
 use crate::{StoreError, crypto::RecordCipher, keys};
 
 const AAD: &[u8] = b"nasoframe/license-store/v1";
+/// Yöneticinin 128 KiB kayıt sınırı ve şifreleme ek yükü için bolca yeterlidir.
+const MAX_FILE_BYTES: u64 = 256 * 1024;
 
 /// Kurulum anahtarı, belirteç ve saat bilgisinin opak baytlarını şifreli saklar.
 ///
@@ -57,6 +59,7 @@ impl LicenseStore {
         let mut existing = false;
         for name in [
             "jobs.sqlite3",
+            "clinic.sqlite3",
             "files.sqlite3",
             "link.sqlite3",
             "license.bin",
@@ -83,7 +86,8 @@ impl LicenseStore {
         let _access = self.access.lock().map_err(|_| StoreError::InvalidRecord)?;
         let path = self.directory.join("license.bin");
         match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.file_type().is_file() => {}
+            // Aşırı büyük (bozuk) dosya belleğe alınmadan reddedilir.
+            Ok(metadata) if metadata.file_type().is_file() && metadata.len() <= MAX_FILE_BYTES => {}
             Ok(_) => return Err(StoreError::InvalidRecord),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
@@ -167,6 +171,7 @@ mod tests {
     fn key_loading_detects_all_shared_encrypted_stores() {
         for existing_name in [
             "jobs.sqlite3",
+            "clinic.sqlite3",
             "files.sqlite3",
             "link.sqlite3",
             "license.bin",

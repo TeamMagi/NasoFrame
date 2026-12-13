@@ -210,10 +210,10 @@ pub(crate) fn open(config: &HostConfig) -> Result<Option<LicenseHandle>, HostErr
     };
     let store = match store {
         Ok(store) => store,
-        Err(StoreError::Authentication | StoreError::InvalidRecord) => {
-            return Ok(Some(LicenseHandle::new(InvalidControl)));
-        }
-        Err(error) => return Err(error.into()),
+        Err(StoreError::InUse) => return Err(HostError::AlreadyRunning),
+        // Lisans kaydına özgü her hata (bozuk kayıt, erişim reddi) yalnız yeni işi kapatır;
+        // ortak anahtar ya da dizin sorunu varsa diğer depolar açılırken ayrıca bildirilir.
+        Err(_) => return Ok(Some(LicenseHandle::new(InvalidControl))),
     };
     match LicenseManager::new(
         store,

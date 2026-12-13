@@ -258,6 +258,8 @@ impl IntoResponse for Error {
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
             Self::Forbidden => (StatusCode::FORBIDDEN, ErrorCode::InvalidInput),
             Self::Conflict => (StatusCode::CONFLICT, ErrorCode::Conflict),
+            // 409 koltuk sınırına ayrılmıştır; istemci ikisini farklı bildirir.
+            Self::Replay => (StatusCode::TOO_EARLY, ErrorCode::Conflict),
             Self::InvalidInput => (StatusCode::BAD_REQUEST, ErrorCode::InvalidInput),
             Self::Storage | Self::Crypto => {
                 (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal)
