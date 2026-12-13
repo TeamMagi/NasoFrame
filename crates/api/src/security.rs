@@ -218,13 +218,19 @@ pub(crate) async fn guard(
 
 /// Doğrulanmış ilkeyi kimlik bilgisi veya joker değer içermeyen CORS katmanına çevirir.
 /// `accounts` açıkken oturum başlığına ve kullanıcı uçlarının yöntemlerine de izin verilir.
-pub(crate) fn cors_layer(policy: &SecurityPolicy, accounts: bool, link: bool) -> CorsLayer {
+pub(crate) fn cors_layer(
+    policy: &SecurityPolicy,
+    accounts: bool,
+    link: bool,
+    clinic: bool,
+) -> CorsLayer {
     // İlke yalnız ASCII kaynak biçimini saklar; dönüşemeyen değer güvenli biçimde dışlanır.
     let origins = policy
         .allowed_origins()
         .iter()
         .filter_map(|origin| HeaderValue::from_str(origin).ok());
     let mut methods = vec![Method::GET, Method::POST, Method::OPTIONS];
+    let mut exposed = vec![header::LOCATION, header::RETRY_AFTER];
     let mut headers = vec![
         header::AUTHORIZATION,
         header::CONTENT_TYPE,
@@ -234,20 +240,37 @@ pub(crate) fn cors_layer(policy: &SecurityPolicy, accounts: bool, link: bool) ->
         methods.push(Method::PATCH);
         headers.push(header::HeaderName::from_static(SESSION_HEADER));
     }
-    if accounts || link {
+    if clinic {
+        methods.push(Method::PUT);
+        exposed.push(header::CONTENT_DISPOSITION);
+    }
+    if accounts || link || clinic {
         methods.push(Method::DELETE);
     }
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
         .allow_methods(AllowMethods::list(methods))
         .allow_headers(AllowHeaders::list(headers))
-        .expose_headers(ExposeHeaders::list([header::LOCATION, header::RETRY_AFTER]))
+        .expose_headers(ExposeHeaders::list(exposed))
         .max_age(MaxAge::exact(Duration::from_secs(600)))
 }
 
 /// Günlük için sorgu dizgisini dışlayan, uzunluğu sınırlı yol döndürür.
 pub(crate) fn log_path(request: &Request) -> String {
-    request.uri().path().chars().take(96).collect()
+    let path = request.uri().path();
+    for (prefix, template) in [
+        ("/v1/patients/", "/v1/patients/{id}"),
+        ("/v1/sessions/", "/v1/sessions/{id}"),
+    ] {
+        if path.starts_with(prefix) {
+            return request
+                .extensions()
+                .get::<axum::extract::MatchedPath>()
+                .map_or(template, axum::extract::MatchedPath::as_str)
+                .to_owned();
+        }
+    }
+    path.chars().take(96).collect()
 }
 
 /// Tamamlanan istekleri başlık, gövde veya sorgu dizgisi olmadan günlüğe yazar.

@@ -33,6 +33,20 @@ pub trait JobQueue: Send + Sync {
     /// Rastgele kimlikli işi `Queued` olarak kaydeder ve bekleyen çalışanı uyandırır.
     fn submit(&self, request: JobRequest) -> Result<JobStatusResponse, QueueError>;
 
+    /// Önceden ilişkilendirilmiş kimlikle yeni iş kaydeder; mevcut işi değiştirmez.
+    fn submit_with_id(
+        &self,
+        _job_id: JobId,
+        _request: JobRequest,
+    ) -> Result<JobStatusResponse, QueueError> {
+        Err(QueueError::Storage)
+    }
+
+    /// Varsa işi iptal edip isteği ve sonuçlarıyla birlikte siler.
+    fn cancel_and_delete(&self, _job_id: &JobId) -> Result<(), QueueError> {
+        Err(QueueError::Storage)
+    }
+
     /// İşin güncel durumunu getirir; bilinmeyen kimlikte `NotFound` döner.
     fn status(&self, job_id: &JobId) -> Result<JobStatusResponse, QueueError>;
 

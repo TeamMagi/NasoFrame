@@ -307,6 +307,28 @@ impl LinkService {
             .await
     }
 
+    /// Hasta imhasında dosyayı ve varsa ona ait telefon yüklemesini siler.
+    /// Dosya veya kayıt önceden silindiyse işlem yine başarılıdır.
+    pub async fn erase_file(&self, file_id: &str) -> Result<(), LinkError> {
+        check_id(file_id)?;
+        let file = file_id.to_owned();
+        let upload = self
+            .shared
+            .blocking(move |shared| shared.upload_of_file(&file))
+            .await?;
+        let lock = match &upload {
+            Some(id) => Some(self.shared.locks.lock(id).await),
+            None => None,
+        };
+        let file = file_id.to_owned();
+        self.shared
+            .blocking(move |shared| {
+                let _lock = lock;
+                shared.erase_file(&file, upload.as_deref())
+            })
+            .await
+    }
+
     /// Dosyanın yüklemesini işe bağlanmış olarak işaretleyip kotadan çıkarır.
     /// Bu dosyaya ait tamamlanmış yükleme yoksa `false` döner; tekrar çağrı güvenlidir.
     pub async fn mark_bound(&self, file_id: &str) -> Result<bool, LinkError> {

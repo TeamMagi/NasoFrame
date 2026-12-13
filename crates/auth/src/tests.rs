@@ -125,17 +125,17 @@ fn enable_totp(f: &mut Fixture, token: &Secret) -> (Vec<u8>, Vec<Secret>) {
 #[test]
 fn permissions_follow_the_adr_table() {
     use Permission::*;
-    for permission in [ManageUsers, ManageLicense, ManageDevices] {
+    for permission in [ManageUsers, ManageLicense, ManageDevices, ViewAudit] {
         assert!(Role::Admin.allows(permission));
         assert!(!Role::Doctor.allows(permission));
         assert!(!Role::Assistant.allows(permission));
     }
-    for permission in [DeleteJob, DeleteUpload] {
+    for permission in [DeleteJob, DeleteUpload, DeletePatient, ExportPatient] {
         assert!(Role::Admin.allows(permission));
         assert!(Role::Doctor.allows(permission));
         assert!(!Role::Assistant.allows(permission));
     }
-    for permission in [CreateJob, ViewJob, CancelJob] {
+    for permission in [CreateJob, ViewJob, CancelJob, ViewPatient, ManagePatient] {
         for role in [Role::Admin, Role::Doctor, Role::Assistant] {
             assert!(role.allows(permission));
         }

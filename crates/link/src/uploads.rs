@@ -589,6 +589,22 @@ impl Shared {
         self.discard(&upload)
     }
 
+    pub(crate) fn erase_file(
+        &self,
+        file_id: &str,
+        upload_id: Option<&str>,
+    ) -> Result<(), LinkError> {
+        self.files.delete(file_id)?;
+        if let Some(id) = upload_id {
+            let upload = self.core.blocking_lock().store.upload(id)?;
+            if let Some(upload) = upload.filter(|upload| upload.file_id.as_deref() == Some(file_id))
+            {
+                self.discard(&upload)?;
+            }
+        }
+        Ok(())
+    }
+
     /// İş kabul edilirken kilit tutulur; yalnız bu kabulün yaptığı geçiş geri alınır.
     pub(crate) fn bind_for_job(&self, id: &str, file_id: &str) -> Result<bool, LinkError> {
         let core = self.core.blocking_lock();

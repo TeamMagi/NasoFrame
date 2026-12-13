@@ -487,6 +487,7 @@ pub fn assert_response(doc: &Value, id: &str, response: &RawResponse) {
             }
         }
         "model/gltf-binary" => assert!(response.body.starts_with(b"glTF")),
+        "application/x-tar" => assert!(response.body.starts_with(b"records.json\0")),
         _ => panic!("Beklenmeyen içerik türü: {media_type}"),
     }
 }

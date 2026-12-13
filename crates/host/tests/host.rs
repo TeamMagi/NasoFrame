@@ -122,6 +122,8 @@ async fn health_requires_session_token() {
     assert_eq!(unauthorized.status, 401);
     let authorized = request(&host, "GET", "/v1/health", Some(host.token()), "").await;
     assert_eq!(authorized.status, 200);
+    let clinic = request(&host, "GET", "/v1/patients", Some(host.token()), "").await;
+    assert_eq!(clinic.status, 401);
     host.shutdown().await;
 }
 
@@ -197,7 +199,8 @@ async fn destroy_on_the_data_directory_removes_everything_the_host_wrote() {
         .expect("Sentetik veri depoya yazılmalı.");
     host.shutdown().await;
     let data = |name: &str| name.ends_with(".sqlite3") || name == file_id;
-    assert_eq!(files_under(directory.path(), &data).len(), 5);
+    assert_eq!(files_under(directory.path(), &data).len(), 6);
+    assert!(directory.path().join("clinic.sqlite3").is_file());
     naso_store::destroy_with(directory.path(), |_| Ok(())).expect("İmha tamamlanmalı.");
     assert_eq!(
         files_under(directory.path(), &data),

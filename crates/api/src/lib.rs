@@ -9,6 +9,7 @@
 mod access;
 mod accounts;
 mod auth;
+mod clinic;
 mod error;
 mod fake;
 mod fixture;

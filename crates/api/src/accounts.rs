@@ -3,18 +3,21 @@
 //! İstek tipleri parola ve kod taşıdığından `Debug` türetmez. Bütün yanıtlar ortak
 //! `Cache-Control: no-store` başlığını alır.
 
+use std::sync::Arc;
+
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, State, rejection::PathRejection},
     http::{HeaderMap, StatusCode},
     routing::{MethodRouter, get, patch, post},
 };
 use naso_auth::{AuthError, Permission, Role, User};
-use naso_contracts::ErrorCode;
+use naso_contracts::{AuditAction, AuditObject, AuditOutcome, ErrorCode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    access::{Access, Accounts, Session, gate, session_token},
+    access::{Access, Accounts, Actor, Session, gate, session_token},
+    clinic::{Clinic, audit_event},
     error::{ApiError, ApiJson},
 };
 
@@ -151,6 +154,23 @@ struct PasswordResetRequest {
 }
 
 type UserPath = Result<Path<String>, PathRejection>;
+type Audit = Extension<Option<Arc<Clinic>>>;
+
+async fn user_event(
+    clinic: Option<&Arc<Clinic>>,
+    actor: Actor,
+    action: AuditAction,
+    user_id: String,
+) -> Result<(), ApiError> {
+    audit_event(
+        clinic,
+        actor,
+        action,
+        Some((AuditObject::User, user_id)),
+        AuditOutcome::Success,
+    )
+    .await
+}
 
 fn role(value: &str) -> Result<Role, AuthError> {
     Role::parse(value).ok_or(AuthError::InvalidInput)
@@ -190,6 +210,7 @@ async fn status(
 
 async fn setup(
     State(accounts): State<Accounts>,
+    Extension(clinic): Audit,
     ApiJson(body): ApiJson<SetupRequest>,
 ) -> Result<(StatusCode, Json<UserInfo>), ApiError> {
     let user = accounts
@@ -201,11 +222,19 @@ async fn setup(
             service.setup(&body.username, &body.display_name, &body.password)
         })
         .await?;
+    user_event(
+        clinic.as_ref(),
+        Actor::default(),
+        AuditAction::UserCreated,
+        user.id.clone(),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(user.into())))
 }
 
 async fn login(
     State(accounts): State<Accounts>,
+    Extension(clinic): Audit,
     ApiJson(body): ApiJson<LoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
     let response = accounts
@@ -217,10 +246,44 @@ async fn login(
                 user: user.into(),
             })
         })
-        .await
-        .map_err(|error| {
-            credentials(error, "Kullanıcı adı, parola ya da doğrulama kodu hatalı.")
-        })?;
+        .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(error) => {
+            let outcome = match error {
+                AuthError::Crypto | AuthError::Store(_) => AuditOutcome::Failed,
+                _ => AuditOutcome::Denied,
+            };
+            audit_event(
+                clinic.as_ref(),
+                Actor::default(),
+                AuditAction::LoginFailed,
+                None,
+                outcome,
+            )
+            .await?;
+            return Err(credentials(
+                error,
+                "Kullanıcı adı, parola ya da doğrulama kodu hatalı.",
+            ));
+        }
+    };
+    if let Err(error) = user_event(
+        clinic.as_ref(),
+        Actor(Some(response.user.id.clone())),
+        AuditAction::Login,
+        response.user.id.clone(),
+    )
+    .await
+    {
+        accounts
+            .call(move |service| {
+                service.logout(&response.session);
+                Ok(())
+            })
+            .await?;
+        return Err(error);
+    }
     Ok(Json(response))
 }
 
@@ -314,6 +377,8 @@ async fn list_users(
 
 async fn create_user(
     State(accounts): State<Accounts>,
+    Extension(clinic): Audit,
+    Extension(actor): Extension<Actor>,
     Session(session): Session,
     ApiJson(body): ApiJson<CreateUserRequest>,
 ) -> Result<(StatusCode, Json<UserInfo>), ApiError> {
@@ -329,12 +394,21 @@ async fn create_user(
             )
         })
         .await?;
+    user_event(
+        clinic.as_ref(),
+        actor,
+        AuditAction::UserCreated,
+        user.id.clone(),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(user.into())))
 }
 
 // Gönderilmeyen alan korunur. Değişiklik hedefin oturumlarını düşürür.
 async fn update_user(
     State(accounts): State<Accounts>,
+    Extension(clinic): Audit,
+    Extension(actor): Extension<Actor>,
     Session(session): Session,
     path: UserPath,
     ApiJson(body): ApiJson<UpdateUserRequest>,
@@ -359,42 +433,61 @@ async fn update_user(
             )
         })
         .await?;
+    user_event(
+        clinic.as_ref(),
+        actor,
+        AuditAction::UserUpdated,
+        user.id.clone(),
+    )
+    .await?;
     Ok(Json(user.into()))
 }
 
 async fn delete_user(
     State(accounts): State<Accounts>,
+    Extension(clinic): Audit,
+    Extension(actor): Extension<Actor>,
     Session(session): Session,
     path: UserPath,
 ) -> Result<StatusCode, ApiError> {
     let Path(id) = path?;
+    let target = id.clone();
     accounts
         .call(move |service| service.delete_user(&session, &id))
         .await?;
+    user_event(clinic.as_ref(), actor, AuditAction::UserDeleted, target).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn reset_password(
     State(accounts): State<Accounts>,
+    Extension(clinic): Audit,
+    Extension(actor): Extension<Actor>,
     Session(session): Session,
     path: UserPath,
     ApiJson(body): ApiJson<PasswordResetRequest>,
 ) -> Result<StatusCode, ApiError> {
     let Path(id) = path?;
+    let target = id.clone();
     accounts
         .call(move |service| service.reset_password(&session, &id, &body.new_password))
         .await?;
+    user_event(clinic.as_ref(), actor, AuditAction::UserUpdated, target).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn reset_totp(
     State(accounts): State<Accounts>,
+    Extension(clinic): Audit,
+    Extension(actor): Extension<Actor>,
     Session(session): Session,
     path: UserPath,
 ) -> Result<StatusCode, ApiError> {
     let Path(id) = path?;
+    let target = id.clone();
     accounts
         .call(move |service| service.reset_totp(&session, &id))
         .await?;
+    user_event(clinic.as_ref(), actor, AuditAction::UserUpdated, target).await?;
     Ok(StatusCode::NO_CONTENT)
 }

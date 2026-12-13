@@ -1,6 +1,6 @@
 # Ürün Planı: Fotoğraftan Kişiye Özel 3D Kafa ve Burun Simülasyonu
 
-> Sürüm: 0.6 (taslak) · Tarih: 10 Aralık 2026 · Son durum güncellemesi: 12 Aralık 2026
+> Sürüm: 0.6 (taslak) · Tarih: 10 Aralık 2026 · Son durum güncellemesi: 13 Aralık 2026
 > Durum: Ekip onayı bekliyor. "Açık kararlar" bölümündeki maddeler kapanmadan Faz 1'e geçilmez.
 >
 > **0.6'da değişenler:** Sadık'ın 17–24. hafta yükünü azaltmak için SAD-14, SAD-15 ve SAD-17 pilot sonrasına kaydırıldı (bağımlılık değişmedi). Ürünü **yalnız klinik personeli, klinik içinde** kullanır; hastanın erişimi yok, evden çekim yok. Telefon tarafı QR'lı web sayfası yerine **çekim uygulaması** (iOS/Android) oldu; dosyalar klinik Wi-Fi'ı üzerinden doğrudan bilgisayara gider. Bulut aktarma kutusu (relay) ve hasta paylaşım linki kaldırıldı: **hasta verisi hiçbir koşulda buluta çıkmaz** (§1, §2, §3, §5.1.1, §8, §9, §10, §11–§14).
@@ -488,7 +488,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 | ✅ | SAM-13 | `link`: telefon bağlantısı — bir kerelik QR eşleştirme, sabitlenmiş anahtarlı TLS, mDNS keşfi, klinik Wi-Fi'ı üzerinden devam ettirilebilir foto/video yükleme ucu, eşleştirme iptali; USB yedek yolu; protokol ADR'si | Eşleşmemiş cihaz reddedilir (test); yarıda kalan yükleme devam eder | 9–11 | SAM-3 |
 | ⬜ | SAM-14 | Video kare seçimi: işletim sisteminin çözücüsüyle video çözme, açı boşluğu doldurma, yön meta verisi | Örnek videolarda doğru kareler | 13–14 | SAM-11 |
 | ✅ | SAM-15 | `license` + kullanıcılar: yerel kullanıcılar, roller, 2FA; lisans etkinleştirme, çevrimdışı tolerans; lisans sunucusu | Rol ve lisans testleri | 13–15 | SAM-4 |
-| ⬜ | SAM-16 | Hasta/seans API, denetim kaydı, kliniğin KVKK işlemleri (veri silme/dışa verme) | API + testler | 15–16 | SAM-15 |
+| ✅ | SAM-16 | Hasta/seans API, denetim kaydı, kliniğin KVKK işlemleri (veri silme/dışa verme) | API, OpenAPI ve sentetik kabul testleri | 15–16 | SAM-15 |
 | ⬜ | SAM-17 | İmzalı otomatik güncelleme (uygulama + model paketleri), beta/kararlı kanal, güncelleme sunucusu; yerel log + onaylı çökme raporu | Güncelleme ve geri alma testi | 17–19 | SAM-9 |
 | ⬜ | SAM-18 | Model paketi koruması: şifreli paket, lisansa bağlı anahtar, yalnız bellekte çözme (yalnız kendi modellerimiz; FLAME 2023 Open verisi şifrelenmez, §4.3) | Paket diskte düz okunamaz | 19–20 | SAM-15, SAM-7 |
 | ⬜ | SAM-19 | Çok koltuklu klinik: bir makine işlem sunucusu, diğerleri LAN'dan TLS + eşleştirmeyle bağlanır | İki makineli kabul testi | 21–26 | SAM-15 |

@@ -23,6 +23,7 @@ export type { ViewLabel } from '@contracts/ViewLabel';
 // Facemodel Measurements dışa aktarılmaz: NaN/null uyumsuzluğu vardır.
 // JSON sözleşmesinde eksik ölçümleri null ile taşıyan NoseMeasurements kullanılır.
 export type { Patient } from '@contracts/Patient';
+export type { PatientExport } from '@contracts/PatientExport';
 export type { Consent } from '@contracts/Consent';
 export type { Session } from '@contracts/Session';
 export type { AuditAction } from '@contracts/AuditAction';

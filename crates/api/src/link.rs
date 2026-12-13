@@ -1,18 +1,20 @@
 //! Telefon bağlantısının yalnız loopback üzerinden sunulan yönetim uçları.
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, State, rejection::PathRejection},
     http::StatusCode,
     routing::{MethodRouter, delete, get, post},
 };
 use naso_auth::Permission;
+use naso_contracts::{AuditAction, AuditObject, AuditOutcome};
 use naso_link::{DeviceInfo, LinkService, UploadInfo};
 use serde::Serialize;
 
 use crate::{
     AppState,
-    access::{Access, Accounts, gate},
+    access::{Access, Accounts, Actor, gate},
+    clinic::audit_event,
     error::ApiError,
 };
 
@@ -78,19 +80,37 @@ async fn devices(State(state): State<AppState>) -> Result<Json<Vec<DeviceInfo>>,
 
 async fn approve(
     State(state): State<AppState>,
+    Extension(actor): Extension<Actor>,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<StatusCode, ApiError> {
     let Path(id) = path?;
     service(&state)?.approve(&id).await?;
+    audit_event(
+        state.clinic.as_ref(),
+        actor,
+        AuditAction::DevicePaired,
+        Some((AuditObject::Device, id)),
+        AuditOutcome::Success,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn revoke(
     State(state): State<AppState>,
+    Extension(actor): Extension<Actor>,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<StatusCode, ApiError> {
     let Path(id) = path?;
     service(&state)?.revoke(&id).await?;
+    audit_event(
+        state.clinic.as_ref(),
+        actor,
+        AuditAction::DeviceRemoved,
+        Some((AuditObject::Device, id)),
+        AuditOutcome::Success,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

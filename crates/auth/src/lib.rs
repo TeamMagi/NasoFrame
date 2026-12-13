@@ -20,14 +20,22 @@ pub enum Role {
 }
 
 impl Role {
-    /// Rolün ADR 0016 kapsamındaki yetkisini döndürür.
+    /// Rolün ADR 0016 ve ADR 0017 kapsamındaki yetkisini döndürür.
     pub fn allows(self, permission: Permission) -> bool {
         match permission {
-            Permission::ManageUsers | Permission::ManageLicense | Permission::ManageDevices => {
-                self == Self::Admin
-            }
-            Permission::DeleteJob | Permission::DeleteUpload => self != Self::Assistant,
-            Permission::CreateJob | Permission::ViewJob | Permission::CancelJob => true,
+            Permission::ManageUsers
+            | Permission::ManageLicense
+            | Permission::ManageDevices
+            | Permission::ViewAudit => self == Self::Admin,
+            Permission::DeleteJob
+            | Permission::DeleteUpload
+            | Permission::DeletePatient
+            | Permission::ExportPatient => self != Self::Assistant,
+            Permission::CreateJob
+            | Permission::ViewJob
+            | Permission::CancelJob
+            | Permission::ViewPatient
+            | Permission::ManagePatient => true,
         }
     }
 
@@ -51,9 +59,19 @@ impl Role {
     }
 }
 
-/// ADR 0016 tarafından tanımlanan uygulama izinleri.
+/// ADR 0016 ve ADR 0017 tarafından tanımlanan uygulama izinleri.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Permission {
+    /// Hasta görme.
+    ViewPatient,
+    /// Hasta ve rıza yönetimi.
+    ManagePatient,
+    /// Hasta silme.
+    DeletePatient,
+    /// Hasta dışa verme.
+    ExportPatient,
+    /// Denetim kaydını görme.
+    ViewAudit,
     /// Kullanıcı yönetimi.
     ManageUsers,
     /// Lisans yönetimi.

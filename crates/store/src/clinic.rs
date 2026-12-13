@@ -323,6 +323,24 @@ impl ClinicStore {
     }
     /// Hastayı ve bağlı kayıtları tek işlemde siler; denetim kayıtlarını korur.
     pub fn delete_patient(&self, id: &str) -> Result<bool, StoreError> {
+        self.delete_patient_inner(id, None)
+    }
+
+    /// Hasta kaydının silinmesini ve bekleyen temizliği denetimle aynı işlemde kaydeder.
+    pub fn delete_patient_audited(
+        &self,
+        id: &str,
+        at: i64,
+        user_id: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        self.delete_patient_inner(id, Some((at, user_id)))
+    }
+
+    fn delete_patient_inner(
+        &self,
+        id: &str,
+        audit: Option<(i64, Option<&str>)>,
+    ) -> Result<bool, StoreError> {
         validate_id(id)?;
         let mut conn = self.connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -368,6 +386,16 @@ impl ClinicStore {
             tx.execute("DELETE FROM consents WHERE id=?1", [&c.id])?;
         }
         tx.execute("DELETE FROM patients WHERE id=?1", [id])?;
+        if let Some((at, user_id)) = audit {
+            self.write_audit(
+                &tx,
+                at,
+                user_id,
+                AuditAction::PatientDeleted,
+                Some((AuditObject::Patient, id)),
+                AuditOutcome::Success,
+            )?;
+        }
         tx.commit()?;
         crate::checkpoint(&conn);
         Ok(true)
@@ -462,6 +490,33 @@ impl ClinicStore {
             .into_iter()
             .filter(|s| s.patient_id == patient_id)
             .collect())
+    }
+
+    /// Kuyrukta bulunmayan iş bağlantılarını kaldırır (örneğin kabul sırasında süreç durduysa).
+    /// Kapanış, bu depoyu yeniden çağırmamalıdır.
+    pub fn reconcile_jobs<E>(
+        &self,
+        mut exists: impl FnMut(&JobId) -> Result<bool, E>,
+    ) -> Result<(), E>
+    where
+        E: From<StoreError>,
+    {
+        let mut conn = self.connection().map_err(E::from)?;
+        let tx = conn.transaction().map_err(StoreError::from)?;
+        for mut session in self.read_sessions(&tx)? {
+            let mut retained = Vec::with_capacity(session.jobs.len());
+            for job in &session.jobs {
+                if exists(job)? {
+                    retained.push(job.clone());
+                }
+            }
+            if retained.len() != session.jobs.len() {
+                session.jobs = retained;
+                self.put(&tx, "sessions", &session.id, &session, true)?;
+            }
+        }
+        tx.commit().map_err(StoreError::from)?;
+        Ok(())
     }
     /// Kapanışı kilit ve işlem altında çalıştırır; hata durumunda geri alır.
     pub fn modify_session<R, E>(
@@ -620,7 +675,21 @@ impl ClinicStore {
     ) -> Result<AuditEntry, StoreError> {
         let mut conn = self.connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let head = self.tail_head(&tx)?;
+        let entry = self.write_audit(&tx, at, user_id, action, object, outcome)?;
+        tx.commit()?;
+        Ok(entry)
+    }
+
+    fn write_audit(
+        &self,
+        conn: &Connection,
+        at: i64,
+        user_id: Option<&str>,
+        action: AuditAction,
+        object: Option<(AuditObject, &str)>,
+        outcome: AuditOutcome,
+    ) -> Result<AuditEntry, StoreError> {
+        let head = self.tail_head(conn)?;
         let seq = head
             .seq
             .checked_add(1)
@@ -648,18 +717,17 @@ impl ClinicStore {
                 digest,
             },
         )?;
-        tx.execute(
+        conn.execute(
             "INSERT INTO audit(seq,payload) VALUES (?1,?2)",
             params![
                 i64::try_from(seq).map_err(|_| StoreError::InvalidRecord)?,
                 payload
             ],
         )?;
-        tx.execute(
+        conn.execute(
             "UPDATE store_metadata SET payload=?1 WHERE id=2",
             [self.seal("head", "2", &Head { seq, digest })?],
         )?;
-        tx.commit()?;
         Ok(entry)
     }
     /// En yeniden eskiye sayfalar; en fazla 500 kayıt döndürür.

@@ -42,7 +42,9 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | uuid (Rust crate, `queue`, rastgele iş kimliği) | 1.x | https://crates.io/crates/uuid | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
 | anyhow (Rust crate, `api` ikilisi) | 1.x | https://crates.io/crates/anyhow | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-12 |
 | jsonschema (Rust crate, `api`, yalnız test: OpenAPI belgesine karşı yanıt doğrulaması) | 0.65.x | https://crates.io/crates/jsonschema | MIT | — | — | Evet | Hayır (yalnız geliştirme; ürüne girmez) | Samet | 2026-12-12 |
-| getrandom (Rust crate, `store`, işletim sisteminden anahtar üretimi) | 0.4.x | https://crates.io/crates/getrandom | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| getrandom (Rust crate, `store` anahtar üretimi, `api` klinik kimlik üretimi) | 0.4.x | https://crates.io/crates/getrandom | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| tar (Rust crate, `api`, hasta arşivini akışla yazma) | 0.4.46 | https://crates.io/crates/tar/0.4.46 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-13 |
+| filetime (Rust crate, `tar` bağımlılığı) | 0.2.30 | https://crates.io/crates/filetime/0.2.30 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-13 |
 | sha2 (Rust crate, `store`, yerel anahtar kaydının kimliği) | 0.11.x | https://crates.io/crates/sha2 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
 | zeroize (Rust crate, `store`, anahtar tamponu) | 1.9.x | https://crates.io/crates/zeroize | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
 | keyring-core (Rust crate, `store`) | 1.1.x | https://crates.io/crates/keyring-core | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |

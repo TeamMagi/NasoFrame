@@ -9,7 +9,7 @@ use naso_api::{AppState, SecurityPolicy, SessionToken};
 use naso_auth::{AuthError, AuthService};
 use naso_link::{LinkConfig, LinkService};
 use naso_queue::{GpuSemaphore, SqliteJobQueue};
-use naso_store::{FileStore, JobStore, LinkStore, StoreError, UserStore};
+use naso_store::{ClinicStore, FileStore, JobStore, LinkStore, StoreError, UserStore};
 use naso_worker::{Worker, WorkerConfig, WorkerHandle};
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -156,18 +156,20 @@ impl Host {
         // Bütün depolar aynı dizindedir: yedek ve imha (naso-store) bunu varsayar.
         let license = license::open(&config)?;
         let dir = &config.data_dir;
-        let (jobs, files, users, link_store) = match &config.store_key {
+        let (jobs, files, users, link_store, clinic) = match &config.store_key {
             StoreKey::Keychain => (
                 JobStore::open(dir)?,
                 FileStore::open(dir)?,
                 UserStore::open(dir)?,
                 LinkStore::open(dir)?,
+                ClinicStore::open(dir)?,
             ),
             StoreKey::Fixed(key) => (
                 JobStore::open_with_key(dir, key)?,
                 FileStore::open_with_key(dir, key)?,
                 UserStore::open_with_key(dir, key)?,
                 LinkStore::open_with_key(dir, key)?,
+                ClinicStore::open_with_key(dir, key)?,
             ),
         };
         let files = Arc::new(files);
@@ -192,10 +194,12 @@ impl Host {
             .with_token(session_token)
             .with_security(SecurityPolicy::local_default())
             .with_auth(auth)
+            .with_clinic(Arc::new(clinic), files.clone())
             .with_link(Arc::clone(&link));
         if let Some(handle) = &license {
             state = state.with_license(handle.clone());
         }
+        state.recover_clinic().await;
         let renewal = license
             .as_ref()
             .map(|handle| license::renewal(handle.clone()));

@@ -1,6 +1,6 @@
 //! Hasta, açık rıza, seans ve kişisel veri içermeyen denetim sözleşmeleri.
 use crate::error::{validate_field, validate_version};
-use crate::{ContractError, JobId, MediaInput};
+use crate::{ContractError, JobId, JobStatusResponse, MediaInput};
 /// Hasta sözleşmelerinin desteklenen sürümü.
 pub const PATIENT_SCHEMA_VERSION: u32 = 1;
 /// Asgari hasta kaydı.
@@ -57,6 +57,21 @@ pub struct Session {
     pub media: Vec<MediaInput>,
     /// Bağlı işler.
     pub jobs: Vec<JobId>,
+}
+/// `records.json` içeriği; medya ve GLB sonuçları arşivde ayrı dosyalardır.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PatientExport {
+    /// Sözleşme sürümü.
+    pub schema_version: u32,
+    /// Hasta kaydı.
+    pub patient: Patient,
+    /// Rıza geçmişi.
+    pub consents: Vec<Consent>,
+    /// Hasta seansları.
+    pub sessions: Vec<Session>,
+    /// Seansların iş durumları ve mevcut sonuç bilgileri.
+    pub jobs: Vec<JobStatusResponse>,
 }
 /// Denetlenen eylem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -217,7 +232,17 @@ impl AuditEntry {
             id(v)?;
         }
         if let Some(v) = &self.object_id {
-            id(v)?;
+            if self.object == Some(AuditObject::Job) && v.len() == 36 {
+                validate_field(
+                    v.bytes().enumerate().all(|(i, b)| match i {
+                        8 | 13 | 18 | 23 => b == b'-',
+                        _ => b.is_ascii_hexdigit(),
+                    }),
+                    "object_id",
+                )?;
+            } else {
+                id(v)?;
+            }
         }
         validate_field(self.object.is_some() == self.object_id.is_some(), "object")
     }

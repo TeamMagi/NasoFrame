@@ -84,6 +84,62 @@ ve yükleme kaydı silinse bile dosyası korunur. İstemci bağlantısı kesilse
 kabul/bağlama ve gerekirse geri alma görevi tamamlanır. İş ve telefon depoları
 arasında ortak işlem yoktur; geri alma hatası API'ye yansır.
 
+## Klinik (hasta, rıza, seans, dışa verme, denetim)
+
+Masaüstü, klinik uçlarını `AppState::with_clinic(...)` ile loopback adresinde
+açar. İstekler kabuk belirteci için `Authorization: Bearer` ve kullanıcı oturumu
+için `X-NasoFrame-Session` taşır. Kurulum sırasında da kullanıcı oturumu gerekir.
+Yeni hasta, rıza, seans ve seans işi kimlikleri 32 küçük harfli onaltılık haneden
+oluşur.
+
+| Yöntem ve yol | Kullanıcı yetkisi | Başarı yanıtı |
+|---|---|---|
+| `GET /v1/patients` | asistan, hekim, admin | 200 `Patient[]` |
+| `POST /v1/patients` | asistan, hekim, admin | 201 `Patient` |
+| `GET /v1/patients/{id}` | asistan, hekim, admin | 200 `Patient` |
+| `PUT /v1/patients/{id}` | asistan, hekim, admin | 200 `Patient` |
+| `DELETE /v1/patients/{id}` | hekim, admin | 204 |
+| `GET /v1/patients/{id}/consent` | asistan, hekim, admin | 200 `Consent[]` |
+| `POST /v1/patients/{id}/consent` | asistan, hekim, admin | 201 `Consent` |
+| `DELETE /v1/patients/{id}/consent` | asistan, hekim, admin | 204 |
+| `GET /v1/patients/{id}/sessions` | asistan, hekim, admin | 200 `Session[]` |
+| `POST /v1/patients/{id}/sessions` | asistan, hekim, admin | 201 `Session` |
+| `GET /v1/sessions/{id}` | asistan, hekim, admin | 200 `Session` |
+| `POST /v1/sessions/{id}/media` | asistan, hekim, admin | 200 `Session` |
+| `POST /v1/sessions/{id}/jobs` | asistan, hekim, admin | 202 `JobStatusResponse`, `Location` |
+| `GET /v1/patients/{id}/export` | hekim, admin | 200 `application/x-tar` |
+| `GET /v1/audit` | admin | 200 `AuditEntry[]` |
+
+Hasta oluşturma ve `PUT` için `full_name` zorunludur. `file_number` ve
+`birth_year` verilmediğinde `null` kaydedilir. Sunucu `id` ve `created_at`
+alanlarını üretir. Hasta imhası bağlı rıza, seans, medya ve iş kayıtlarını
+temizler. Başka hastaların seanslarına bağlı ortak medya korunur. Temizlik
+yarıda kalırsa aynı silme isteğiyle veya masaüstü yeniden açıldığında sürer.
+
+Rıza gövdesi `text_version`, seans gövdesi isteğe bağlı `label` alanını taşır.
+Rıza silme tüm etkin rızaları geri alır ve tekrarlandığında da 204 döner. Medya
+ekleme depolanmış bir `file_id`, `kind` ve isteğe bağlı `view` alır. Aynı
+medyayı tekrar eklemek 200 döndürür. Tür veya görünüm çelişirse ya da seans 64
+medya girdisine ulaştıysa 409 döner.
+
+Seans işi isteği `quality` alanını taşır. Sunucu etkin rızayı ve kurulumda
+etkinleştirilmiş lisans denetimini uygular. Seansın medyası yoksa 400, etkin
+rıza veya lisans yoksa 403, seans 256 işe ulaştıysa 409 döner. Başarılı yanıt,
+`Location` başlığında `/v1/jobs/{job_id}` yolunu verir.
+
+`GET /v1/patients/{id}/export` tek `application/x-tar` arşivi döndürür ve
+`Content-Disposition: attachment; filename=nasoframe-patient.tar` taşır. Arşivde
+`schema_version: 1` taşıyan `records.json` (`patient`, `consents`, `sessions` ve
+`JobStatusResponse` listesi olarak `jobs`), `media/{file_id}` dosyaları ve varsa
+`results/{job_id}.glb` sonuçları bulunur. Dışa verme denetime yazılır.
+
+`GET /v1/audit` yalnız adminindir ve en yeniden eskiye döner. `before` bu sıradan
+küçük girdileri seçer. `limit` varsayılan olarak 100, en çok 500 girdidir.
+Girdiler sıra, zaman, kullanıcı kimliği, eylem, nesne kimliği ve sonuç taşır.
+
+Dolu kuyruk veya geçici temizlik hatası 503 döndürür. `Retry-After` başlığı
+yeniden denemeden önce beş saniye beklenmesini belirtir.
+
 [openapi.json](openapi.json), yerel HTTP/SSE API'sinin elle yazılmış OpenAPI 3.1.0 sözleşmesidir. Alanlar Rust sözleşmelerinden ve serde çıktısından alınır; örnekler sentetiktir.
 
 Belgeyi Swagger Editor'a aktarabilir veya depo kökünde şu komutla görüntüleyebilirsiniz (araç kurulumu ve görüntüleme ağ gerektirebilir):

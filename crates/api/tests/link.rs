@@ -15,7 +15,8 @@ use naso_contracts::{CaptureValidation, JobId, JobRequest, JobStatusResponse, Me
 use naso_link::{Clock, LinkConfig, LinkService};
 use naso_queue::{JobQueue, MemoryJobQueue, QueueError, Subscription};
 use naso_store::{
-    DevicePlatform, DeviceState, FileStore, LinkDevice, LinkStore, LinkUpload, UploadState,
+    ClinicStore, DevicePlatform, DeviceState, FileStore, LinkDevice, LinkStore, LinkUpload,
+    StoreError, UploadState,
 };
 use serde_json::{Value, json};
 
@@ -37,7 +38,7 @@ struct Api {
     files: Arc<FileStore>,
     file_id: String,
     clock: Arc<TestClock>,
-    _directory: tempfile::TempDir,
+    directory: tempfile::TempDir,
 }
 
 impl Api {
@@ -101,7 +102,7 @@ impl Api {
             files,
             file_id,
             clock,
-            _directory: directory,
+            directory,
         }
     }
 
@@ -289,6 +290,61 @@ async fn accepted_job_binds_upload_and_rejected_job_does_not() {
         .status,
         202
     );
+    api.link.shutdown().await;
+}
+
+#[tokio::test]
+async fn erasing_a_patient_removes_the_attached_phone_upload() {
+    let mut api = Api::new().await;
+    let clinic = Arc::new(ClinicStore::open_with_key(api.directory.path(), &[41; 32]).unwrap());
+    api.app = router(
+        AppState::new(Arc::new(MemoryJobQueue::new()))
+            .with_token(SessionToken::new(TOKEN).unwrap())
+            .with_link(api.link.clone())
+            .with_clinic(clinic.clone(), api.files.clone()),
+    );
+    let approval = api
+        .send(
+            "POST",
+            &format!("/v1/link/devices/{DEVICE}/approve"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(approval.status, 204);
+    let patient = api
+        .send(
+            "POST",
+            "/v1/patients",
+            json!({"full_name": "Sentetik Hasta"}),
+        )
+        .await;
+    assert_eq!(patient.status, 201);
+    let patient_id = patient.json()["id"].as_str().unwrap().to_owned();
+    let patient = format!("/v1/patients/{patient_id}");
+    let session = api
+        .send("POST", &format!("{patient}/sessions"), json!({}))
+        .await;
+    assert_eq!(session.status, 201);
+    let session_id = session.json()["id"].as_str().unwrap().to_owned();
+    let attached = api
+        .send(
+            "POST",
+            &format!("/v1/sessions/{session_id}/media"),
+            json!({"file_id": api.file_id, "kind": "photo"}),
+        )
+        .await;
+    assert_eq!(attached.status, 200);
+    assert!(api.link.uploads().await.unwrap()[0].bound);
+    assert_eq!(api.send("DELETE", &patient, Value::Null).await.status, 204);
+    assert!(matches!(
+        api.files.size(&api.file_id),
+        Err(StoreError::NotFound)
+    ));
+    assert!(api.link.uploads().await.unwrap().is_empty());
+    assert!(clinic.audit(None, 100).unwrap().iter().any(|entry| {
+        entry.action == naso_contracts::AuditAction::DevicePaired
+            && entry.object_id.as_deref() == Some(DEVICE)
+    }));
     api.link.shutdown().await;
 }
 

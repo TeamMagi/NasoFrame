@@ -52,7 +52,7 @@ impl ApiError {
         error
     }
 
-    fn unavailable(message: &'static str) -> Self {
+    pub(crate) fn unavailable(message: &'static str) -> Self {
         let mut error = Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::Internal,

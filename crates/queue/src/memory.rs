@@ -112,6 +112,14 @@ impl Default for MemoryJobQueue {
 
 impl JobQueue for MemoryJobQueue {
     fn submit(&self, request: JobRequest) -> Result<JobStatusResponse, QueueError> {
+        self.submit_with_id(JobId(uuid::Uuid::new_v4().to_string()), request)
+    }
+
+    fn submit_with_id(
+        &self,
+        job_id: JobId,
+        request: JobRequest,
+    ) -> Result<JobStatusResponse, QueueError> {
         request.validate().map_err(QueueError::InvalidRequest)?;
         let mut inner = self.lock();
         let pending = inner
@@ -122,12 +130,9 @@ impl JobQueue for MemoryJobQueue {
         if pending >= self.limits.max_pending {
             return Err(QueueError::Full);
         }
-        let job_id = loop {
-            let candidate = JobId(uuid::Uuid::new_v4().to_string());
-            if !inner.jobs.contains_key(&candidate) {
-                break candidate;
-            }
-        };
+        if inner.jobs.contains_key(&job_id) {
+            return Err(QueueError::Storage);
+        }
         let status = queued_status(job_id.clone());
         let (sender, _) = broadcast::channel(EVENT_CAPACITY);
         let entry = Entry {
@@ -144,6 +149,19 @@ impl JobQueue for MemoryJobQueue {
         drop(inner);
         self.available.notify_one();
         Ok(status)
+    }
+
+    fn cancel_and_delete(&self, job_id: &JobId) -> Result<(), QueueError> {
+        let mut inner = self.lock();
+        if let Some(mut entry) = inner.jobs.remove(job_id) {
+            if matches!(entry.status.state, JobState::Queued | JobState::Running) {
+                entry.cancel.cancel();
+                entry.finish(JobState::Cancelled, "İş iptal edildi.");
+            }
+            inner.pending_order.retain(|id| id != job_id);
+            inner.finished_order.retain(|id| id != job_id);
+        }
+        Ok(())
     }
 
     fn status(&self, job_id: &JobId) -> Result<JobStatusResponse, QueueError> {

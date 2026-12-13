@@ -51,10 +51,14 @@ pub(crate) enum Access {
     Permission(Permission),
 }
 
+/// Denetlenen isteğin kullanıcı kimliği; kullanıcı yönetimi yoksa veya kurulumda boştur.
+#[derive(Clone, Default)]
+pub(crate) struct Actor(pub(crate) Option<String>);
+
 impl Access {
-    fn check(self, service: &mut AuthService, session: Option<&str>) -> Result<(), AuthError> {
+    fn check(self, service: &mut AuthService, session: Option<&str>) -> Result<Actor, AuthError> {
         if matches!(self, Self::AfterSetup(_)) && service.is_setup_mode()? {
-            return Ok(());
+            return Ok(Actor(None));
         }
         let session = session.ok_or(AuthError::Unauthorized)?;
         match self {
@@ -63,7 +67,7 @@ impl Access {
                 service.authorize(session, permission)
             }
         }
-        .map(drop)
+        .map(|user| Actor(Some(user.id)))
     }
 }
 
@@ -105,15 +109,19 @@ impl<S: Sync> FromRequestParts<S> for Session {
 
 async fn require_access(
     State((accounts, access)): State<(Accounts, Access)>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let session = session_token(request.headers());
     let checked = accounts
         .call(move |service| access.check(service, session.as_deref()))
         .await;
-    let Err(error) = checked else {
-        return next.run(request).await;
+    let error = match checked {
+        Ok(actor) => {
+            request.extensions_mut().insert(actor);
+            return next.run(request).await;
+        }
+        Err(error) => error,
     };
     let reason = match error {
         AuthError::Unauthorized => "oturum",

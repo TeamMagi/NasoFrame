@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, State, rejection::PathRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -11,16 +11,18 @@ use axum::{
 };
 use naso_auth::{AuthService, Permission};
 use naso_contracts::{
-    CaptureValidation, ErrorCode, JOB_SCHEMA_VERSION, JobId, JobRequest, JobStatusResponse,
+    AuditAction, AuditObject, AuditOutcome, CaptureValidation, ErrorCode, JOB_SCHEMA_VERSION,
+    JobId, JobRequest, JobStatusResponse,
 };
 use naso_link::LinkService;
 use naso_queue::{JobQueue, QueueError};
 use serde::Serialize;
 
 use crate::{
-    access::{Access, Accounts, gate},
+    access::{Access, Accounts, Actor, gate},
     accounts,
     auth::{SessionToken, require_token},
+    clinic,
     error::{ApiError, ApiJson},
     license::{self, LicenseHandle},
     link,
@@ -36,10 +38,11 @@ pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Yolların paylaştığı durum.
 #[derive(Clone)]
 pub struct AppState {
-    queue: Arc<dyn JobQueue>,
+    pub(crate) queue: Arc<dyn JobQueue>,
     security: Arc<SecurityPolicy>,
     token: Option<SessionToken>,
     accounts: Option<Accounts>,
+    pub(crate) clinic: Option<Arc<clinic::Clinic>>,
     pub(crate) link: Option<Arc<LinkService>>,
     pub(crate) license: Option<LicenseHandle>,
 }
@@ -66,6 +69,7 @@ impl AppState {
             accounts: None,
             link: None,
             license: None,
+            clinic: None,
         }
     }
 
@@ -95,7 +99,12 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     let policy = Arc::clone(&state.security);
     let accounts = state.accounts.clone();
-    let cors = cors_layer(&policy, accounts.is_some(), state.link.is_some());
+    let cors = cors_layer(
+        &policy,
+        accounts.is_some(),
+        state.link.is_some(),
+        state.clinic.is_some(),
+    );
     // Kullanıcı yönetimi yoksa iş uçları olduğu gibi kalır.
     let job = |route: MethodRouter<AppState>, permission: Permission| match &accounts {
         Some(accounts) => gate(route, accounts, Access::AfterSetup(permission)),
@@ -117,15 +126,19 @@ pub fn router(state: AppState) -> Router {
             job(post(cancel_job), Permission::CancelJob),
         );
     app = app.merge(license::routes(accounts.as_ref(), state.license.is_some()));
+    if state.clinic.is_some() {
+        app = app.merge(clinic::routes(accounts.as_ref()));
+    }
     if state.link.is_some() {
         app = app.merge(link::routes(accounts.as_ref()));
     }
     if let Some(accounts) = &accounts {
-        app = app.merge(accounts::routes(accounts));
+        app = app.merge(accounts::routes(accounts).layer(Extension(state.clinic.clone())));
     }
     let app = app
         .fallback(unknown_route)
         .method_not_allowed_fallback(unsupported_method)
+        .layer(Extension(Actor::default()))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
     // Kimlik denetimi CORS içindedir; ön kontroller belirteç gerektirmez.
     let app = if let Some(token) = state.token.clone() {
@@ -157,8 +170,59 @@ async fn health() -> Json<HealthResponse> {
 
 async fn create_job(
     State(state): State<AppState>,
+    Extension(actor): Extension<Actor>,
     ApiJson(request): ApiJson<JobRequest>,
 ) -> Result<Response, ApiError> {
+    require_job_license(&state).await?;
+    // Dosya deposu kimlikleri 32 onaltılık karakterdir; diğer kaynaklar (ör. fake:)
+    // telefon yüklemesi olamaz.
+    let files: Vec<_> = request
+        .media
+        .iter()
+        .map(|media| media.file_id.clone())
+        .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .collect();
+    // İstemci bağlantısı kesilse de bağlama, kabul ve gerekirse geri alma tamamlanır.
+    let status = tokio::spawn(async move {
+        let binding = match &state.link {
+            Some(link) => Some(link.bind_for_job(&files).await?),
+            None => None,
+        };
+        let result = match queue_call(state.queue.clone(), move |queue| queue.submit(request)).await
+        {
+            Ok(status) => {
+                match clinic::audit_event(
+                    state.clinic.as_ref(),
+                    actor,
+                    AuditAction::JobCreated,
+                    Some((AuditObject::Job, status.job_id.0.clone())),
+                    AuditOutcome::Success,
+                )
+                .await
+                {
+                    Ok(()) => Ok(status),
+                    Err(error) => {
+                        let id = status.job_id;
+                        queue_call(state.queue, move |queue| queue.cancel_and_delete(&id)).await?;
+                        Err(error)
+                    }
+                }
+            }
+            Err(error) => Err(error),
+        };
+        if result.is_err()
+            && let (Some(link), Some(binding)) = (&state.link, binding)
+        {
+            link.unmark_bound(binding).await?;
+        }
+        result
+    })
+    .await
+    .map_err(|_| QueueError::Storage)??;
+    accepted_job(status)
+}
+
+pub(crate) async fn require_job_license(state: &AppState) -> Result<(), ApiError> {
     if let Some(license) = &state.license {
         let status = license.status().await.map_err(|_| {
             ApiError::new(
@@ -180,30 +244,10 @@ async fn create_job(
             ));
         }
     }
-    // Dosya deposu kimlikleri 32 onaltılık karakterdir; diğer kaynaklar (ör. fake:)
-    // telefon yüklemesi olamaz.
-    let files: Vec<_> = request
-        .media
-        .iter()
-        .map(|media| media.file_id.clone())
-        .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .collect();
-    // İstemci bağlantısı kesilse de bağlama, kabul ve gerekirse geri alma tamamlanır.
-    let status = tokio::spawn(async move {
-        let binding = match &state.link {
-            Some(link) => Some(link.bind_for_job(&files).await?),
-            None => None,
-        };
-        let result = queue_call(state.queue, move |queue| queue.submit(request)).await;
-        if result.is_err()
-            && let (Some(link), Some(binding)) = (&state.link, binding)
-        {
-            link.unmark_bound(binding).await?;
-        }
-        result
-    })
-    .await
-    .map_err(|_| QueueError::Storage)??;
+    Ok(())
+}
+
+pub(crate) fn accepted_job(status: JobStatusResponse) -> Result<Response, ApiError> {
     let location =
         HeaderValue::from_str(&format!("/v1/jobs/{}", status.job_id.0)).map_err(|_| {
             ApiError::new(

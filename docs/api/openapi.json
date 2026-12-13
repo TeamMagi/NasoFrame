@@ -21,6 +21,10 @@
     {
       "name": "jobs",
       "description": "İş oluşturma, izleme, sonuç ve iptal."
+    },
+    {
+      "name": "clinic",
+      "description": "Masaüstü klinik uçları loopback üzerinde çalışır. Kabuk belirteci ve kullanıcı oturumu gerekir. Klinik deposu eklenmemiş sunucularda bu yollar 404 döner."
     }
   ],
   "security": [{"oturumBelirteci": []}, {}],
@@ -2251,6 +2255,579 @@
         ]
       }
     },
+    "/v1/patients": {
+      "get": {
+        "operationId": "listPatients",
+        "summary": "Hastaları listele",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin listeleyebilir. En yeni hasta önce gelir. Listeleme denetime yazılır.",
+        "responses": {
+          "200": {
+            "description": "En yeni kayıtla başlayan hasta listesi.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Patient"}}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "operationId": "createPatient",
+        "summary": "Hasta oluştur",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin hasta oluşturabilir. Sunucu 32 küçük harfli onaltılık haneden oluşan kimlik üretir.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/PatientInput"},
+              "example": {"full_name": "Sentetik Hasta", "file_number": "DOSYA-1", "birth_year": 1990}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Oluşturulan hasta kaydı.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Patient"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/patients/{id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ClinicIdPath"}
+      ],
+      "get": {
+        "operationId": "getPatient",
+        "summary": "Hastayı getir",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin hastayı görüntüleyebilir. Görüntüleme denetime yazılır.",
+        "responses": {
+          "200": {
+            "description": "Hasta kaydı.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Patient"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "operationId": "updatePatient",
+        "summary": "Hastayı güncelle",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin güncelleyebilir. Hasta kimliği ve oluşturma zamanı korunur. Gönderilmeyen isteğe bağlı alanlar null olur.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/PatientInput"},
+              "example": {"full_name": "Sentetik Hasta", "file_number": null, "birth_year": null}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Güncellenmiş hasta kaydı.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Patient"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "delete": {
+        "operationId": "deletePatient",
+        "summary": "Hastayı ve bağlı verileri sil",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Hekim ve admin hastayı ve bağlı veriyi imha edebilir. Diğer hastalara bağlı ortak medya korunur. Geçici temizlik hatasında aynı istek yeniden denenebilir.",
+        "responses": {
+          "204": {
+            "description": "Hasta ve bağlı veriler silindi.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/ClinicUnavailable"}
+        }
+      }
+    },
+    "/v1/patients/{id}/consent": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ClinicIdPath"}
+      ],
+      "get": {
+        "operationId": "listConsents",
+        "summary": "Hastanın rıza kayıtlarını listele",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin rıza geçmişini okuyabilir. Etkin rızada withdrawn_at null olur.",
+        "responses": {
+          "200": {
+            "description": "Hastanın rıza kayıtları.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Consent"}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "operationId": "grantConsent",
+        "summary": "Açık rıza kaydet",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin metin sürümüyle birlikte rıza kaydedebilir.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ConsentInput"},
+              "example": {"text_version": "v1"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Kaydedilen rıza.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Consent"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "delete": {
+        "operationId": "withdrawConsent",
+        "summary": "Etkin rızaları geri al",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin bütün etkin rızaları geri alabilir. Yinelenen istek de 204 döner.",
+        "responses": {
+          "204": {
+            "description": "Etkin rızalar geri alındı.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/patients/{id}/sessions": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ClinicIdPath"}
+      ],
+      "get": {
+        "operationId": "listPatientSessions",
+        "summary": "Hastanın seanslarını listele",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin seansları listeleyebilir. En yeni seans önce gelir.",
+        "responses": {
+          "200": {
+            "description": "Hastaya bağlı seanslar.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Session"}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "operationId": "createSession",
+        "summary": "Seans oluştur",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin seans oluşturabilir. Gövde isteğe bağlı etiket taşır.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/SessionInput"},
+              "example": {"label": "Sentetik Seans"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Oluşturulan seans.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Session"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/sessions/{id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ClinicIdPath"}
+      ],
+      "get": {
+        "operationId": "getSession",
+        "summary": "Seansı getir",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin seansı görüntüleyebilir.",
+        "responses": {
+          "200": {
+            "description": "Seans kaydı.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Session"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/sessions/{id}/media": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ClinicIdPath"}
+      ],
+      "post": {
+        "operationId": "addSessionMedia",
+        "summary": "Seansa depolanmış medya ekle",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin depolanmış medyayı seansa ekleyebilir. Aynı medya yeniden verilirse 200 döner. Tür veya görünüm çelişirse ya da seans medyası doluysa 409 döner.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/SessionMediaRequest"},
+              "example": {"file_id": "0123456789abcdef0123456789abcdef", "kind": "photo", "view": "front"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Medya kaydını içeren seans.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Session"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "409": {"$ref": "#/components/responses/ClinicConflict"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/ClinicUnavailable"}
+        }
+      }
+    },
+    "/v1/sessions/{id}/jobs": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ClinicIdPath"}
+      ],
+      "post": {
+        "operationId": "createSessionJob",
+        "summary": "Seans medyasıyla iş oluştur",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Asistan, hekim ve admin iş oluşturabilir. Etkin rıza yoksa veya lisans denetimi isteği reddederse 403 döner. Seans medyası yoksa 400, seans iş sınırı doluysa 409, kuyruk doluysa 503 döner.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/SessionJobRequest"},
+              "example": {"quality": "fast"}
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "İş queued durumunda kabul edildi.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+              "Location": {"$ref": "#/components/headers/JobLocation"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/JobStatusResponse"},
+                "example": {
+                  "schema_version": 1,
+                  "job_id": "0123456789abcdef0123456789abcdef",
+                  "state": "queued",
+                  "stage": null,
+                  "stage_progress": null,
+                  "error": null,
+                  "result": null
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "409": {"$ref": "#/components/responses/ClinicConflict"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/ClinicUnavailable"}
+        }
+      }
+    },
+    "/v1/patients/{id}/export": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ClinicIdPath"}
+      ],
+      "get": {
+        "operationId": "exportPatient",
+        "summary": "Hastanın verilerini arşivle dışa ver",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Hekim ve admin hasta verisini tek TAR arşivinde dışa aktarabilir. Arşiv PatientExport şemasındaki records.json, media/{file_id} ve mevcut results/{job_id}.glb dosyalarını içerir. Arşiv isteği denetime yazılır.",
+        "responses": {
+          "200": {
+            "description": "Hastanın kayıt, medya ve GLB sonuçlarını taşıyan tar arşivi.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+              "Content-Disposition": {"$ref": "#/components/headers/Attachment"}
+            },
+            "content": {
+              "application/x-tar": {
+                "schema": {"type": "string", "format": "binary"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/ClinicNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/audit": {
+      "get": {
+        "operationId": "listAudit",
+        "summary": "Denetim kaydını sayfala",
+        "tags": ["clinic"],
+        "security": [
+          {"oturumBelirteci": [], "kullaniciOturumu": []},
+          {"kullaniciOturumu": []}
+        ],
+        "description": "Admin denetim girdilerini en yeniden eskiye görüntüleyebilir. before, verilen sıradan küçük girdileri seçer. limit varsayılan 100 ve en çok 500 girdidir.",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "Bu sıradan küçük (dışlayan) girdileri döndürür.",
+            "schema": {"type": "integer", "minimum": 1}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Girdi sayısı. Varsayılan 100, üst sınır 500.",
+            "schema": {"type": "integer", "minimum": 0, "maximum": 500}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "En yeni girdiden başlayan denetim listesi.",
+            "headers": {
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"type": "array", "items": {"$ref": "#/components/schemas/AuditEntry"}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/ClinicBadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
 
     "/v1/health": {
       "get": {
@@ -2864,6 +3441,271 @@
       "UpdateUserRequest": {"type": "object", "properties": {"role": {"anyOf": [{"$ref": "#/components/schemas/UserRole"}, {"type": "null"}]}, "disabled": {"type": ["boolean", "null"]}}, "required": [], "description": "En az bir alan null olmayan değer taşımalıdır; gönderilmeyen alan korunur."},
       "PasswordResetRequest": {"type": "object", "properties": {"new_password": {"type": "string"}}, "required": ["new_password"]},
 
+      "Patient": {
+        "type": "object",
+        "description": "Asgari hasta kaydı; kimlik numarası, iletişim bilgisi ve serbest not tutulmaz. Yeni kimlikler 32 küçük harf onaltılıktır.",
+        "required": ["schema_version", "id", "full_name", "file_number", "birth_year", "created_at"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+          "full_name": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Kırpılmış ad soyad; denetim kaydına yazılmaz."},
+          "file_number": {
+            "anyOf": [
+              {"type": "string", "maxLength": 64},
+              {"type": "null"}
+            ]
+          },
+          "birth_year": {
+            "anyOf": [
+              {"type": "integer", "minimum": 1900, "maximum": 2100},
+              {"type": "null"}
+            ]
+          },
+          "created_at": {"type": "integer", "format": "int64"}
+        },
+        "example": {
+          "schema_version": 1,
+          "id": "0123456789abcdef0123456789abcdef",
+          "full_name": "Sentetik Hasta",
+          "file_number": "DOSYA-1",
+          "birth_year": 1990,
+          "created_at": 1700000000
+        }
+      },
+      "Consent": {
+        "type": "object",
+        "description": "Sürümlü açık rıza kaydı. Etkin rızada withdrawn_at null olur; geri alınan kayıtlar korunur.",
+        "required": ["schema_version", "id", "patient_id", "text_version", "granted_at", "recorded_by", "withdrawn_at"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+          "patient_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+          "text_version": {"type": "string", "minLength": 1, "maxLength": 64},
+          "granted_at": {"type": "integer", "format": "int64"},
+          "recorded_by": {
+            "anyOf": [
+              {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+              {"type": "null"}
+            ]
+          },
+          "withdrawn_at": {
+            "anyOf": [
+              {"type": "integer", "format": "int64"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "example": {
+          "schema_version": 1,
+          "id": "11111111111111111111111111111111",
+          "patient_id": "0123456789abcdef0123456789abcdef",
+          "text_version": "v1",
+          "granted_at": 1700000000,
+          "recorded_by": "22222222222222222222222222222222",
+          "withdrawn_at": null
+        }
+      },
+      "Session": {
+        "type": "object",
+        "description": "Bir hastanın medya ve iş bağlantıları. Medyada file_id depolanmış 32 onaltılık dosya kimliğidir; işler seans işi kimliklerini taşır.",
+        "required": ["schema_version", "id", "patient_id", "created_at", "label", "media", "jobs"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+          "patient_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+          "created_at": {"type": "integer", "format": "int64"},
+          "label": {
+            "anyOf": [
+              {"type": "string", "maxLength": 200},
+              {"type": "null"}
+            ]
+          },
+          "media": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {"$ref": "#/components/schemas/MediaInput"}
+          },
+          "jobs": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {"$ref": "#/components/schemas/JobId"}
+          }
+        },
+        "example": {
+          "schema_version": 1,
+          "id": "33333333333333333333333333333333",
+          "patient_id": "0123456789abcdef0123456789abcdef",
+          "created_at": 1700000000,
+          "label": "Sentetik Seans",
+          "media": [
+            {"file_id": "0123456789abcdef0123456789abcdef", "kind": "photo", "view": "front"}
+          ],
+          "jobs": ["fedcba9876543210fedcba9876543210"]
+        }
+      },
+      "PatientExport": {
+        "type": "object",
+        "description": "Hasta arşivinde yer alan records.json dosyası.",
+        "required": ["schema_version", "patient", "consents", "sessions", "jobs"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "patient": {"$ref": "#/components/schemas/Patient"},
+          "consents": {"type": "array", "items": {"$ref": "#/components/schemas/Consent"}},
+          "sessions": {"type": "array", "items": {"$ref": "#/components/schemas/Session"}},
+          "jobs": {"type": "array", "items": {"$ref": "#/components/schemas/JobStatusResponse"}}
+        }
+      },
+      "AuditAction": {
+        "type": "string",
+        "enum": [
+          "login",
+          "login_failed",
+          "patient_created",
+          "patient_viewed",
+          "patient_updated",
+          "patient_deleted",
+          "patient_exported",
+          "consent_granted",
+          "consent_withdrawn",
+          "session_created",
+          "media_added",
+          "job_created",
+          "device_paired",
+          "device_removed",
+          "user_created",
+          "user_updated",
+          "user_deleted"
+        ]
+      },
+      "AuditObject": {
+        "type": "string",
+        "enum": ["user", "patient", "session", "job", "device", "consent"]
+      },
+      "AuditOutcome": {
+        "type": "string",
+        "enum": ["success", "denied", "failed"]
+      },
+      "AuditEntry": {
+        "type": "object",
+        "description": "Denetim zinciri girdisi. Nesne varsa object ve object_id birlikte bulunur.",
+        "required": ["schema_version", "seq", "at", "user_id", "action", "object", "object_id", "outcome"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "seq": {"type": "integer", "minimum": 1},
+          "at": {"type": "integer", "format": "int64"},
+          "user_id": {
+            "anyOf": [
+              {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+              {"type": "null"}
+            ]
+          },
+          "action": {"$ref": "#/components/schemas/AuditAction"},
+          "object": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/AuditObject"},
+              {"type": "null"}
+            ]
+          },
+          "object_id": {
+            "anyOf": [
+              {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+              {"type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"},
+              {"type": "null"}
+            ]
+          },
+          "outcome": {"$ref": "#/components/schemas/AuditOutcome"}
+        },
+        "example": {
+          "schema_version": 1,
+          "seq": 1,
+          "at": 1700000000,
+          "user_id": "22222222222222222222222222222222",
+          "action": "patient_created",
+          "object": "patient",
+          "object_id": "0123456789abcdef0123456789abcdef",
+          "outcome": "success"
+        }
+      },
+      "PatientInput": {
+        "type": "object",
+        "description": "Hasta oluşturma ve güncelleme gövdesi.",
+        "required": ["full_name"],
+        "additionalProperties": false,
+        "properties": {
+          "full_name": {"type": "string", "minLength": 1, "maxLength": 200},
+          "file_number": {
+            "anyOf": [
+              {"type": "string", "maxLength": 64},
+              {"type": "null"}
+            ]
+          },
+          "birth_year": {
+            "anyOf": [
+              {"type": "integer", "minimum": 1900, "maximum": 2100},
+              {"type": "null"}
+            ]
+          }
+        },
+        "example": {"full_name": "Sentetik Hasta", "file_number": null, "birth_year": null}
+      },
+      "ConsentInput": {
+        "type": "object",
+        "description": "Açık rıza gövdesi; yalnız metin sürümünü taşır.",
+        "required": ["text_version"],
+        "additionalProperties": false,
+        "properties": {
+          "text_version": {"type": "string", "minLength": 1, "maxLength": 64}
+        },
+        "example": {"text_version": "v1"}
+      },
+      "SessionInput": {
+        "type": "object",
+        "description": "Seans oluşturma gövdesi; isteğe bağlı etiket.",
+        "required": [],
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "anyOf": [
+              {"type": "string", "maxLength": 200},
+              {"type": "null"}
+            ]
+          }
+        },
+        "example": {"label": "Sentetik Seans"}
+      },
+      "SessionMediaRequest": {
+        "type": "object",
+        "description": "Depolanmış medya girişi. view isteğe bağlıdır.",
+        "required": ["file_id", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+          "kind": {"$ref": "#/components/schemas/MediaKind"},
+          "view": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/ViewLabel"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "example": {"file_id": "0123456789abcdef0123456789abcdef", "kind": "photo", "view": "front"}
+      },
+      "SessionJobRequest": {
+        "type": "object",
+        "description": "Seans işi gövdesi; kalite modunu taşır.",
+        "required": ["quality"],
+        "additionalProperties": false,
+        "properties": {
+          "quality": {"$ref": "#/components/schemas/QualityMode"}
+        },
+        "example": {"quality": "fast"}
+      },
+
       "HealthResponse": {
         "type": "object",
         "required": ["status", "api_version", "schema_version"],
@@ -3425,6 +4267,13 @@
         "required": true,
         "description": "İşin opak kimliği.",
         "schema": {"$ref": "#/components/schemas/JobId"}
+      },
+      "ClinicIdPath": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Hasta ya da seansın 32 küçük harf onaltılık kimliği.",
+        "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
       }
     },
     "headers": {
@@ -3463,6 +4312,11 @@
         "required": true,
         "description": "Yeniden denemeden önce beklenecek saniye sayısı: 5.",
         "schema": {"type": "string", "const": "5"}
+      },
+      "Attachment": {
+        "required": true,
+        "description": "Tar arşivinin indirme dosya adı.",
+        "schema": {"type": "string", "const": "attachment; filename=nasoframe-patient.tar"}
       }
     },
     "responses": {
@@ -3610,6 +4464,86 @@
           "application/json": {
             "schema": {"$ref": "#/components/schemas/ErrorInfo"},
             "example": {"code": "internal", "message": "İş deposuna erişilemedi, biraz sonra yeniden deneyin.", "stage": null, "file_id": null, "view": null, "retryable": true}
+          }
+        }
+      },
+      "ClinicBadRequest": {
+        "description": "Geçersiz gövde, alan, parametre veya kimlik.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "examples": {
+              "invalidBody": {
+                "summary": "Bozuk JSON veya alan türü",
+                "value": {"code": "invalid_input", "message": "Geçersiz istek gövdesi.", "stage": null, "file_id": null, "view": null, "retryable": false}
+              },
+              "invalidClinicRequest": {
+                "summary": "Hasta/seans doğrulaması reddi",
+                "value": {"code": "invalid_input", "message": "Geçersiz girdi.", "stage": null, "file_id": null, "view": null, "retryable": false}
+              }
+            }
+          }
+        }
+      },
+      "ClinicNotFound": {
+        "description": "Hasta, seans veya dosya kaydı bulunamadı.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "not_found", "message": "Kayıt bulunamadı.", "stage": null, "file_id": null, "view": null, "retryable": false}
+          }
+        }
+      },
+      "ClinicConflict": {
+        "description": "Seans sınırı dolu, dosya imha için ayrılmış veya medya bilgisi çelişiyor.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "conflict", "message": "İşlem mevcut durumla çelişiyor.", "stage": null, "file_id": null, "view": null, "retryable": false}
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Klinik deposunda beklenmeyen hata.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "internal", "message": "İç hata.", "stage": null, "file_id": null, "view": null, "retryable": false}
+          }
+        }
+      },
+      "ClinicUnavailable": {
+        "description": "İmha, telefon servisi veya iş kuyruğu geçici olarak isteği tamamlayamadı. İstemci beş saniye sonra yeniden deneyebilir.",
+        "headers": {
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+          "Retry-After": {"$ref": "#/components/headers/RetryAfter"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorInfo"},
+            "example": {"code": "internal", "message": "İşlem tamamlanamadı, biraz sonra yeniden deneyin.", "stage": null, "file_id": null, "view": null, "retryable": true}
           }
         }
       }

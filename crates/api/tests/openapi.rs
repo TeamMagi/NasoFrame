@@ -11,9 +11,10 @@ use naso_api::{
     AppState, FAKE_NO_FACE_FILE_ID, FakeConfig, FakeRunner, MAX_BODY_BYTES, SessionToken, router,
 };
 use naso_contracts::{
-    CaptureValidation, ErrorCode, ErrorInfo, FrameSource, GeometryResult, IntrinsicsSource,
-    IssueCode, JobId, JobRequest, JobState, JobStatusResponse, MediaKind, ProgressEvent,
-    QualityMode, ScaleSource, Severity, StageKind, ViewLabel,
+    AuditAction, AuditEntry, AuditObject, AuditOutcome, CaptureValidation, Consent, ErrorCode,
+    ErrorInfo, FrameSource, GeometryResult, IntrinsicsSource, IssueCode, JobId, JobRequest,
+    JobState, JobStatusResponse, MediaKind, Patient, ProgressEvent, QualityMode, ScaleSource,
+    Session, Severity, StageKind, ViewLabel,
 };
 use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, QueueError, QueueLimits, Subscription};
 use serde_json::{Value, json};
@@ -43,6 +44,19 @@ const SCHEMAS: &[&str] = &[
     "CreateUserRequest",
     "UpdateUserRequest",
     "PasswordResetRequest",
+    "Patient",
+    "PatientExport",
+    "Consent",
+    "Session",
+    "AuditAction",
+    "AuditObject",
+    "AuditOutcome",
+    "AuditEntry",
+    "PatientInput",
+    "ConsentInput",
+    "SessionInput",
+    "SessionMediaRequest",
+    "SessionJobRequest",
     "HealthResponse",
     "JobId",
     "JobRequest",
@@ -70,6 +84,90 @@ const SCHEMAS: &[&str] = &[
     "FrameSource",
     "Severity",
     "IssueCode",
+];
+
+// Klinik yolları isteğe bağlıdır; kendi tablosunu taşır ve ortak tablolara bağlı değildir.
+const CLINIC_ROUTES: &[(&str, &str, &str, &[u16])] = &[
+    ("/v1/patients", "get", "listPatients", &[200, 401, 403, 500]),
+    (
+        "/v1/patients",
+        "post",
+        "createPatient",
+        &[201, 400, 401, 403, 413, 415, 500],
+    ),
+    (
+        "/v1/patients/{id}",
+        "get",
+        "getPatient",
+        &[200, 400, 401, 403, 404, 500],
+    ),
+    (
+        "/v1/patients/{id}",
+        "put",
+        "updatePatient",
+        &[200, 400, 401, 403, 404, 413, 415, 500],
+    ),
+    (
+        "/v1/patients/{id}",
+        "delete",
+        "deletePatient",
+        &[204, 400, 401, 403, 404, 500, 503],
+    ),
+    (
+        "/v1/patients/{id}/consent",
+        "get",
+        "listConsents",
+        &[200, 400, 401, 403, 404, 500],
+    ),
+    (
+        "/v1/patients/{id}/consent",
+        "post",
+        "grantConsent",
+        &[201, 400, 401, 403, 404, 413, 415, 500],
+    ),
+    (
+        "/v1/patients/{id}/consent",
+        "delete",
+        "withdrawConsent",
+        &[204, 400, 401, 403, 404, 500],
+    ),
+    (
+        "/v1/patients/{id}/sessions",
+        "get",
+        "listPatientSessions",
+        &[200, 400, 401, 403, 404, 500],
+    ),
+    (
+        "/v1/patients/{id}/sessions",
+        "post",
+        "createSession",
+        &[201, 400, 401, 403, 404, 413, 415, 500],
+    ),
+    (
+        "/v1/sessions/{id}",
+        "get",
+        "getSession",
+        &[200, 400, 401, 403, 404, 500],
+    ),
+    (
+        "/v1/sessions/{id}/media",
+        "post",
+        "addSessionMedia",
+        &[200, 400, 401, 403, 404, 409, 413, 415, 500, 503],
+    ),
+    (
+        "/v1/sessions/{id}/jobs",
+        "post",
+        "createSessionJob",
+        &[202, 400, 401, 403, 404, 409, 413, 415, 500, 503],
+    ),
+    (
+        "/v1/patients/{id}/export",
+        "get",
+        "exportPatient",
+        &[200, 400, 401, 403, 404, 500],
+    ),
+    ("/v1/audit", "get", "listAudit", &[200, 400, 401, 403, 500]),
 ];
 
 #[test]
@@ -105,6 +203,7 @@ fn document_top_level_structure() {
             .chain(ACCOUNT_TABLE)
             .chain(LINK_TABLE)
             .chain(LICENSE_TABLE)
+            .chain(CLINIC_ROUTES)
             .map(|row| row.0)
             .collect()
     );
@@ -131,6 +230,7 @@ fn document_top_level_structure() {
             .chain(ACCOUNT_TABLE)
             .chain(LINK_TABLE)
             .chain(LICENSE_TABLE)
+            .chain(CLINIC_ROUTES)
             .map(|row| (row.0, row.1, row.2))
             .collect()
     );
@@ -196,6 +296,7 @@ fn documented_status_codes_match_table() {
         .chain(ACCOUNT_TABLE)
         .chain(LINK_TABLE)
         .chain(LICENSE_TABLE)
+        .chain(CLINIC_ROUTES)
     {
         let actual: BTreeSet<u16> = operation(&doc, id)["responses"]
             .as_object()
@@ -229,6 +330,22 @@ fn assert_rust_example(name: &str, example: &Value) {
             .unwrap()
             .validate()
             .unwrap(),
+        "Patient" => serde_json::from_value::<Patient>(example.clone())
+            .unwrap()
+            .validate()
+            .unwrap(),
+        "Consent" => serde_json::from_value::<Consent>(example.clone())
+            .unwrap()
+            .validate()
+            .unwrap(),
+        "Session" => serde_json::from_value::<Session>(example.clone())
+            .unwrap()
+            .validate()
+            .unwrap(),
+        "AuditEntry" => serde_json::from_value::<AuditEntry>(example.clone())
+            .unwrap()
+            .validate()
+            .unwrap(),
         "ErrorInfo" => {
             let _: ErrorInfo = serde_json::from_value(example.clone()).unwrap();
         }
@@ -245,6 +362,10 @@ fn check_example(doc: &Value, schema: &Value, example: &Value) {
         "ErrorInfo",
         "GeometryResult",
         "CaptureValidation",
+        "Patient",
+        "Consent",
+        "Session",
+        "AuditEntry",
     ] {
         if schema.get("$ref").and_then(Value::as_str)
             == Some(format!("#/components/schemas/{name}").as_str())
@@ -417,6 +538,35 @@ fn enums_match_rust_contracts() {
             HairOcclusion
         ]
     );
+    check_enum!(
+        doc,
+        AuditAction,
+        [
+            Login,
+            LoginFailed,
+            PatientCreated,
+            PatientViewed,
+            PatientUpdated,
+            PatientDeleted,
+            PatientExported,
+            ConsentGranted,
+            ConsentWithdrawn,
+            SessionCreated,
+            MediaAdded,
+            JobCreated,
+            DevicePaired,
+            DeviceRemoved,
+            UserCreated,
+            UserUpdated,
+            UserDeleted
+        ]
+    );
+    check_enum!(
+        doc,
+        AuditObject,
+        [User, Patient, Session, Job, Device, Consent]
+    );
+    check_enum!(doc, AuditOutcome, [Success, Denied, Failed]);
 }
 
 fn app(queue: &Arc<MemoryJobQueue>) -> Router {

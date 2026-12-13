@@ -132,16 +132,39 @@ impl SqliteJobQueue {
 
 impl JobQueue for SqliteJobQueue {
     fn submit(&self, request: JobRequest) -> Result<JobStatusResponse, QueueError> {
+        self.submit_with_id(JobId(uuid::Uuid::new_v4().to_string()), request)
+    }
+
+    fn submit_with_id(
+        &self,
+        job_id: JobId,
+        request: JobRequest,
+    ) -> Result<JobStatusResponse, QueueError> {
         request.validate().map_err(QueueError::InvalidRequest)?;
         let inner = self.lock();
         if inner.store.active_count()? >= self.max_pending {
             return Err(QueueError::Full);
         }
-        let status = queued_status(JobId(uuid::Uuid::new_v4().to_string()));
+        let status = queued_status(job_id);
         inner.store.insert(&request, status.clone())?;
         drop(inner);
         self.available.notify_one();
         Ok(status)
+    }
+
+    fn cancel_and_delete(&self, job_id: &JobId) -> Result<(), QueueError> {
+        let mut inner = self.lock();
+        let Some(record) = inner.store.status(job_id)? else {
+            return Ok(());
+        };
+        if matches!(record.status.state, JobState::Queued | JobState::Running) {
+            if let Some(active) = inner.active.get(job_id) {
+                active.cancel.cancel();
+            }
+            inner.finish(record, JobState::Cancelled, "İş iptal edildi.", None)?;
+        }
+        inner.store.delete(job_id)?;
+        Ok(())
     }
 
     fn status(&self, job_id: &JobId) -> Result<JobStatusResponse, QueueError> {
