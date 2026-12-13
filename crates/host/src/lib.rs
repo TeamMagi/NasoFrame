@@ -107,18 +107,18 @@ impl Host {
     /// Tokio içinde depoları, gerçek işleme hattını ve kimlik denetimli API'yi açar.
     /// Algılama modeli yoksa API açılır, işler açık bir model hatasıyla sonlanır.
     pub async fn start(config: HostConfig) -> Result<Self, HostError> {
-        let jobs_dir = config.data_dir.join("jobs");
-        let files_dir = config.data_dir.join("files");
+        // Bütün depolar aynı dizindedir: yedek ve imha (naso-store) bunu varsayar.
+        let dir = &config.data_dir;
         let (jobs, files, users) = match &config.store_key {
             StoreKey::Keychain => (
-                JobStore::open(jobs_dir)?,
-                FileStore::open(files_dir)?,
-                UserStore::open(&config.data_dir)?,
+                JobStore::open(dir)?,
+                FileStore::open(dir)?,
+                UserStore::open(dir)?,
             ),
             StoreKey::Fixed(key) => (
-                JobStore::open_with_key(jobs_dir, key)?,
-                FileStore::open_with_key(files_dir, key)?,
-                UserStore::open_with_key(&config.data_dir, key)?,
+                JobStore::open_with_key(dir, key)?,
+                FileStore::open_with_key(dir, key)?,
+                UserStore::open_with_key(dir, key)?,
             ),
         };
         let files = Arc::new(files);

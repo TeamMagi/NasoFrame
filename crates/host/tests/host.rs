@@ -160,6 +160,44 @@ async fn synthetic_photo_fails_at_perceive_when_model_is_missing() {
     host.shutdown().await;
 }
 
+/// Depo dizini altında verilen koşula uyan dosyalar (alt dizinler dahil).
+fn files_under(directory: &Path, matches: &dyn Fn(&str) -> bool) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(directory).expect("Dizin okunmalı.") {
+        let path = entry.expect("Dizin girdisi okunmalı.").path();
+        if path.is_dir() {
+            found.extend(files_under(&path, matches));
+        } else if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(matches)
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn destroy_on_the_data_directory_removes_everything_the_host_wrote() {
+    let directory = tempfile::tempdir().expect("Geçici dizin oluşturulmalı.");
+    let host = Host::start(config(directory.path()))
+        .await
+        .expect("Ana süreç başlamalı.");
+    let file_id = host
+        .files()
+        .put(Cursor::new(b"sentetik hasta verisi"))
+        .expect("Sentetik veri depoya yazılmalı.");
+    host.shutdown().await;
+    let data = |name: &str| name.ends_with(".sqlite3") || name == file_id;
+    assert_eq!(files_under(directory.path(), &data).len(), 4);
+    naso_store::destroy_with(directory.path(), |_| Ok(())).expect("İmha tamamlanmalı.");
+    assert_eq!(
+        files_under(directory.path(), &data),
+        Vec::<std::path::PathBuf>::new()
+    );
+}
+
 #[tokio::test]
 async fn store_lock_is_released_after_shutdown() {
     let directory = tempfile::tempdir().expect("Geçici dizin oluşturulmalı.");
