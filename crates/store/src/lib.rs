@@ -1,6 +1,7 @@
 //! Şifreli yerel depolar, taşınabilir kurtarma yedekleri ve seçici toplu imha.
 
 mod backup;
+mod clinic;
 mod crypto;
 mod error;
 mod files;
@@ -13,6 +14,7 @@ mod users;
 pub use backup::{
     BackupReport, RecoveryKey, RestoreReport, destroy, destroy_with, restore, restore_with,
 };
+pub use clinic::{Cleanup, ClinicStore};
 pub use error::StoreError;
 pub use files::{FileReader, FileStore};
 pub use jobs::{JobStore, StoredJobStatus};

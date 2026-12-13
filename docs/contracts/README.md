@@ -15,6 +15,10 @@ Kurallar: [URUN_PLANI.md §3.4](../URUN_PLANI.md#34-veri-sözleşmeleri).
 | geometry_result | `geometry` | `geometry_result/example.json` |
 | edit_document | `edit` | `edit_document/example.json` |
 | model_manifest | `model` | `model_manifest/example.json` |
+| patient | `patient` | `patient/example.json` |
+| consent | `patient` | `consent/example.json` |
+| session | `patient` | `session/example.json` |
+| audit_entry | `patient` | `audit_entry/example.json` |
 | rig | `naso-facemodel` (`rig`) | [`rig/`](rig/README.md) |
 | topology | `naso-facemodel` (`topology`) | [`topology/`](topology/README.md) |
 

@@ -70,6 +70,7 @@ impl JobStore {
                 &directory,
                 exists
                     || directory.join("files.sqlite3").try_exists()?
+                    || directory.join("clinic.sqlite3").try_exists()?
                     || directory.join("link.sqlite3").try_exists()?,
             )?;
             RecordCipher::new(&key)
@@ -310,5 +311,21 @@ fn state_code(state: JobState) -> i64 {
         JobState::Succeeded => 2,
         JobState::Failed => 3,
         JobState::Cancelled => 4,
+    }
+}
+
+#[cfg(test)]
+mod clinic_key_tests {
+    use super::*;
+
+    #[test]
+    fn clinic_database_marks_existing_encrypted_data() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("clinic.sqlite3"), b"synthetic").unwrap();
+        let result = JobStore::open_with(dir.path(), |_, exists| {
+            assert!(exists);
+            Err(StoreError::MissingKey)
+        });
+        assert!(matches!(result, Err(StoreError::MissingKey)));
     }
 }

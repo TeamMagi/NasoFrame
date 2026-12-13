@@ -64,6 +64,7 @@ impl FileStore {
             &directory,
             exists
                 || directory.join("jobs.sqlite3").try_exists()?
+                || directory.join("clinic.sqlite3").try_exists()?
                 || directory.join("link.sqlite3").try_exists()?,
         )?;
         let blobs = directory.join("blobs");
@@ -453,4 +454,20 @@ fn fill(reader: &mut impl Read, mut output: &mut [u8]) -> io::Result<usize> {
         }
     }
     Ok(count)
+}
+
+#[cfg(test)]
+mod clinic_key_tests {
+    use super::*;
+
+    #[test]
+    fn clinic_database_marks_existing_encrypted_data() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("clinic.sqlite3"), b"synthetic").unwrap();
+        let result = FileStore::open_with(dir.path(), |_, exists| {
+            assert!(exists);
+            Err(StoreError::MissingKey)
+        });
+        assert!(matches!(result, Err(StoreError::MissingKey)));
+    }
 }

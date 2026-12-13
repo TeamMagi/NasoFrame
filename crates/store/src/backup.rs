@@ -288,16 +288,16 @@ impl FileStore {
             return Err(StoreError::InvalidBackup);
         }
         let mut manifest = Manifest {
-            format: 1,
+            format: 2,
             created_unix_ms: created,
             files: Vec::new(),
             missing: Vec::new(),
         };
-        // Sıra önemli: iş görüntüsü önce alınır, böylece bir işin başvurduğu dosyalar
-        // sonra alınan dosya görüntüsünde de bulunur.
-        for name in ["jobs.sqlite3", "files.sqlite3"] {
+        // Sıra önemli: iş ve ardından klinik görüntüsü alınır; işlerin ve seansların
+        // başvurduğu dosyalar sonra alınan dosya görüntüsünde de bulunur.
+        for name in ["jobs.sqlite3", "clinic.sqlite3", "files.sqlite3"] {
             let source = directory.join(name);
-            if name == "jobs.sqlite3" && !source.try_exists()? {
+            if name != "files.sqlite3" && !source.try_exists()? {
                 continue;
             }
             drop(regular_file(&source)?);
@@ -339,7 +339,7 @@ impl FileStore {
             }
         }
         drop(snapshot);
-        for name in ["jobs.sqlite3", "files.sqlite3"] {
+        for name in ["jobs.sqlite3", "clinic.sqlite3", "files.sqlite3"] {
             let path = stage.0.join(name);
             if !path.try_exists()? {
                 continue;
@@ -436,10 +436,11 @@ pub fn restore_with(
     let manifest: Manifest =
         serde_json::from_slice(&plaintext).map_err(|_| StoreError::InvalidBackup)?;
     let mut seen = HashSet::new();
-    if manifest.format != 1
+    if !matches!(manifest.format, 1 | 2)
         || manifest.files.iter().any(|e| {
             !(e.path == "jobs.sqlite3"
                 || e.path == "files.sqlite3"
+                || (manifest.format == 2 && e.path == "clinic.sqlite3")
                 || e.path.strip_prefix("blobs/").is_some_and(valid_id))
                 || !seen.insert(e.path.as_str())
         })
@@ -486,6 +487,7 @@ pub fn restore_with(
     // Anahtar henüz kurulmadığı için aradaki sürede depo açılamaz. `stage`den sonra
     // tanımlandıkları için başarısızlıkta hedef silinmeden önce kapanırlar.
     let _jobs = lock(&target.join("jobs.lock"))?;
+    let _clinic = lock(&target.join("clinic.lock"))?;
     let _files = lock(&target.join("files.lock"))?;
     sync_directory(&parent)?;
     install(&target.canonicalize()?, master)?;
@@ -511,7 +513,7 @@ fn lock(path: &Path) -> Result<File, StoreError> {
     }
 }
 
-/// Anahtarları ve tanınan depo dosyalarını siler: iş, dosya, kullanıcı, lisans ve telefon
+/// Anahtarları ve tanınan depo dosyalarını siler: iş, klinik, dosya, kullanıcı, lisans ve telefon
 /// bağlantısı depoları. Eski yedekler kurtarma anahtarıyla hâlâ açılabilir; klinik
 /// bunları ayrıca imha etmelidir.
 pub fn destroy(directory: impl AsRef<Path>) -> Result<(), StoreError> {
@@ -528,6 +530,7 @@ pub fn destroy_with(
 ) -> Result<(), StoreError> {
     let directory = directory.as_ref().canonicalize()?;
     let jobs = lock(&directory.join("jobs.lock"))?;
+    let clinic = lock(&directory.join("clinic.lock"))?;
     let files = lock(&directory.join("files.lock"))?;
     let users = lock(&directory.join("users.lock"))?;
     let link = lock(&directory.join("link.lock"))?;
@@ -550,6 +553,7 @@ pub fn destroy_with(
     }
     for name in [
         "jobs.sqlite3",
+        "clinic.sqlite3",
         "files.sqlite3",
         "users.sqlite3",
         "link.sqlite3",
@@ -598,10 +602,11 @@ pub fn destroy_with(
         "users.lock",
         "link.lock",
         "license.lock",
+        "clinic.lock",
     ] {
         remove_if_exists(&directory.join(name))?;
     }
-    drop((jobs, files, users, link, license));
+    drop((jobs, clinic, files, users, link, license));
     Ok(())
 }
 

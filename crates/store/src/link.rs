@@ -171,6 +171,7 @@ impl LinkStore {
             &directory,
             exists
                 || directory.join("jobs.sqlite3").try_exists()?
+                || directory.join("clinic.sqlite3").try_exists()?
                 || directory.join("files.sqlite3").try_exists()?,
         )?;
         let cipher = RecordCipher::new(&key);
@@ -609,6 +610,7 @@ mod tests {
         for name in [
             None,
             Some("jobs.sqlite3"),
+            Some("clinic.sqlite3"),
             Some("files.sqlite3"),
             Some("link.sqlite3"),
         ] {

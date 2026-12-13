@@ -23,6 +23,10 @@ fn round_trip<T: DeserializeOwned + Serialize>(
 
 #[test]
 fn fixtures_round_trip() {
+    round_trip::<Patient>("patient", Patient::validate);
+    round_trip::<Consent>("consent", Consent::validate);
+    round_trip::<Session>("session", Session::validate);
+    round_trip::<AuditEntry>("audit_entry", AuditEntry::validate);
     round_trip::<JobRequest>("job_request", JobRequest::validate);
     round_trip::<JobStatusResponse>("job_status", JobStatusResponse::validate);
     round_trip::<ProgressEvent>("progress_event", ProgressEvent::validate);
@@ -54,6 +58,50 @@ fn every_top_level_rejects_unknown_version() {
     rejects!(GeometryResult, "geometry_result");
     rejects!(EditDocument, "edit_document");
     rejects!(ModelManifest, "model_manifest");
+    rejects!(Patient, "patient");
+    rejects!(Consent, "consent");
+    rejects!(Session, "session");
+    rejects!(AuditEntry, "audit_entry");
+}
+
+#[test]
+fn patient_contract_bounds_and_identifiers() {
+    let original: Patient = fixture("patient");
+    for name in ["", " Hasta", "Hasta ", "Hasta\n", &"a".repeat(201)] {
+        let mut patient = original.clone();
+        patient.full_name = name.into();
+        assert!(patient.validate().is_err());
+    }
+    let mut patient = original.clone();
+    patient.full_name = "İ".repeat(200);
+    patient.validate().unwrap();
+    patient.birth_year = Some(1899);
+    assert!(patient.validate().is_err());
+    patient = original.clone();
+    patient.file_number = Some("a".repeat(65));
+    assert!(patient.validate().is_err());
+    patient = original;
+    patient.id = "z".repeat(32);
+    assert!(patient.validate().is_err());
+    let mut consent: Consent = fixture("consent");
+    consent.text_version.clear();
+    assert!(consent.validate().is_err());
+    let mut session: Session = fixture("session");
+    session.jobs = vec![JobId("1".repeat(32)); 257];
+    assert!(session.validate().is_err());
+    session.jobs.clear();
+    session.media = vec![
+        MediaInput {
+            file_id: "1".repeat(32),
+            kind: MediaKind::Photo,
+            view: None
+        };
+        65
+    ];
+    assert!(session.validate().is_err());
+    let mut audit: AuditEntry = fixture("audit_entry");
+    audit.object = None;
+    assert!(audit.validate().is_err());
 }
 
 #[test]

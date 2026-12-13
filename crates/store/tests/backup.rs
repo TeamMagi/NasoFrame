@@ -576,6 +576,94 @@ fn edit_authenticated_manifest(directory: &Path, edit: impl FnOnce(&mut serde_js
 }
 
 #[test]
+fn clinic_wal_snapshot_round_trips_and_v1_rejects_clinic() {
+    let source = tempfile::tempdir().unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    let files = FileStore::open_with_key(source.path(), &KEY).unwrap();
+    let clinic = rusqlite::Connection::open(source.path().join("clinic.sqlite3")).unwrap();
+    clinic.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE records (value TEXT NOT NULL); INSERT INTO records VALUES ('sentetik');").unwrap();
+    let recovery = files.create_recovery_key().unwrap();
+    let backup = files.backup(destination.path()).unwrap();
+    let target = destination.path().join("hedef");
+    restore_with(&backup.directory, &target, &recovery, |_, _| Ok(())).unwrap();
+    let restored = rusqlite::Connection::open(target.join("clinic.sqlite3")).unwrap();
+    let value: String = restored
+        .query_row("SELECT value FROM records", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(value, "sentetik");
+
+    edit_authenticated_manifest(&backup.directory, |manifest| manifest["format"] = 1.into());
+    let invalid_target = destination.path().join("eski-gecersiz");
+    assert!(matches!(
+        restore_with(
+            &backup.directory,
+            &invalid_target,
+            &recovery,
+            |_, _| panic!("Anahtar kurulmamalı")
+        ),
+        Err(StoreError::InvalidBackup)
+    ));
+    assert!(!invalid_target.exists());
+}
+
+#[test]
+fn legacy_format_one_backup_restores() {
+    let source = tempfile::tempdir().unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    let files = FileStore::open_with_key(source.path(), &KEY).unwrap();
+    let recovery = files.create_recovery_key().unwrap();
+    let backup = files.backup(destination.path()).unwrap();
+    edit_authenticated_manifest(&backup.directory, |manifest| manifest["format"] = 1.into());
+    let target = destination.path().join("hedef");
+    restore_with(&backup.directory, &target, &recovery, |_, _| Ok(())).unwrap();
+    assert!(target.join("files.sqlite3").exists());
+    assert!(!target.join("clinic.sqlite3").exists());
+}
+
+#[test]
+fn destruction_waits_for_clinic_lock_and_removes_all_clinic_files() {
+    let source = tempfile::tempdir().unwrap();
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        fs::write(
+            source.path().join(format!("clinic.sqlite3{suffix}")),
+            b"sentetik",
+        )
+        .unwrap();
+    }
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(source.path().join("clinic.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    assert!(matches!(
+        destroy_with(source.path(), |_| panic!("Anahtar silinmemeli")),
+        Err(StoreError::InUse)
+    ));
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        assert!(
+            source
+                .path()
+                .join(format!("clinic.sqlite3{suffix}"))
+                .exists()
+        );
+    }
+    drop(lock);
+    destroy_with(source.path(), |_| Ok(())).unwrap();
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        assert!(
+            !source
+                .path()
+                .join(format!("clinic.sqlite3{suffix}"))
+                .exists()
+        );
+    }
+    assert!(!source.path().join("clinic.lock").exists());
+}
+
+#[test]
 fn authenticated_invalid_format_duplicates_missing_database_and_paths_are_rejected() {
     let invalid_paths = [
         "../koru.txt",
@@ -595,7 +683,7 @@ fn authenticated_invalid_format_duplicates_missing_database_and_paths_are_reject
         let recovery = files.create_recovery_key().unwrap();
         let backup = files.backup(destination.path()).unwrap();
         edit_authenticated_manifest(&backup.directory, |manifest| match mode {
-            0 => manifest["format"] = serde_json::json!(2),
+            0 => manifest["format"] = serde_json::json!(3),
             1 => {
                 let entries = manifest["files"].as_array_mut().unwrap();
                 entries.push(entries[0].clone());
