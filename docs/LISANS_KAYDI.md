@@ -96,6 +96,7 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | openssl-probe / schannel / security-framework + security-framework-sys (rustls-native-certs, platforma bağlı kök sertifika erişimi) | 0.2.2 / 0.1.31 / 3.7.0 / 2.17.0 | https://crates.io/crates/openssl-probe ; https://crates.io/crates/schannel ; https://crates.io/crates/security-framework | MIT OR Apache-2.0 (schannel: MIT) | — | — | Evet | Hayır (lisans metinleri dağıtımda) | Codex | 2026-12-13 |
 | hyper + hyper-util + http-body-util (Rust crate, `host`, HTTP/1 lisans istemcisi; rustls/tokio-rustls ring ile) | 1.13.1 / 0.1.22 / 0.1.5 | https://crates.io/crates/hyper ; https://crates.io/crates/http-body-util | MIT | — | — | Evet | Hayır (lisans metinleri dağıtımda) | Codex | 2026-12-13 |
 | actions/download-artifact (GitHub Actions, MSI kurulum sınaması) | v8 | https://github.com/actions/download-artifact/blob/v8/LICENSE | MIT | — | — | Evet | Hayır (yalnız CI) | Samet | 2026-12-13 |
+| libglvnd çalışma zamanı (`libegl1`, `libgles2`, `libgl1`, MediaPipe parite koşucusu) | Ubuntu sistem paketleri | https://gitlab.freedesktop.org/glvnd/libglvnd | MIT (çalışma zamanı) | — | — | Evet | Hayır (yalnız CI) | Samet | 2026-12-13 |
 
 SAM-4'te eklenen Rust bağımlılıklarının MIT lisans metinleri kayda eklendi. [Lisans metinleri](lisanslar/sam4-2026-12-12.txt)
 
