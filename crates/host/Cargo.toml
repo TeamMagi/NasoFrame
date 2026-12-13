@@ -18,11 +18,20 @@ naso-queue = { path = "../queue" }
 naso-store = { path = "../store" }
 naso-worker = { path = "../worker" }
 getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+rustls-native-certs = "0.8"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tracing = "0.1"
 
 [dev-dependencies]
+naso-license-server = { path = "../license-server" }
+axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
+serde_json = "1"
 tempfile = "3.27"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }

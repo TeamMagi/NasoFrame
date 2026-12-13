@@ -25,6 +25,7 @@ async fn start(directory: &Path) -> Result<Host, HostError> {
 
 fn config(directory: &Path) -> HostConfig {
     HostConfig {
+        license: None,
         data_dir: directory.to_path_buf(),
         store_key: StoreKey::Fixed([37; 32]),
         // Var olan ortam kitaplığına veya gerçek modellere bağımlı değildir.

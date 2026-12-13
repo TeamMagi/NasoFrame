@@ -20,6 +20,7 @@ fn link_config() -> LinkConfig {
 
 fn host_config(directory: &Path) -> HostConfig {
     HostConfig {
+        license: None,
         data_dir: directory.to_owned(),
         store_key: StoreKey::Fixed([37; 32]),
         ort_library: Some(directory.join("missing-ort")),

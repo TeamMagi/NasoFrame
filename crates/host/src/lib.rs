@@ -1,5 +1,6 @@
 //! Masaüstü kabuğunun şifreli depolarını, çalışanını ve yerel API'sini yönetir.
 
+mod license;
 mod pipeline;
 
 use std::{fmt, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
@@ -31,6 +32,8 @@ impl fmt::Debug for StoreKey {
 
 /// Masaüstü ana sürecinin depolama ve imzalı model ayarları.
 pub struct HostConfig {
+    /// Lisans sunucusu ayarları; yoksa geliştirme denetimi kapalıdır.
+    pub license: Option<LicenseConfig>,
     /// İş ve medya depolarının ortak üst dizini; kullanıcı deposu doğrudan buradadır.
     pub data_dir: PathBuf,
     /// Depolar açılırken kullanılacak anahtar kaynağı.
@@ -46,6 +49,9 @@ pub struct HostConfig {
 /// Ana süreç açılış hatası; belirteç veya hasta verisi içermez.
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
+    /// Lisans sunucusu yapılandırması geçersiz veya hazırlanamadı.
+    #[error("Lisans sunucusu yapılandırılamadı.")]
+    License,
     /// Aynı depoyu başka bir ana süreç açık tutuyor.
     #[error("Uygulama zaten açık olabilir.")]
     AlreadyRunning,
@@ -67,6 +73,31 @@ pub enum HostError {
     /// Telefon bağlantısı servisi hazırlanamadı.
     #[error("Telefon bağlantısı başlatılamadı.")]
     Link,
+}
+
+/// Lisans sunucusunun adresi ve imza doğrulama anahtarı.
+pub struct LicenseConfig {
+    /// HTTPS sunucu kökü; HTTP yalnız açık loopback adreslerinde kabul edilir.
+    pub server_url: String,
+    /// Ed25519 sunucu açık anahtarının onaltılık kodlaması.
+    pub server_public_key: String,
+}
+
+impl LicenseConfig {
+    /// İki derleme ayarını birlikte çözümler; yarım yapılandırmayı reddeder.
+    pub fn from_options(url: Option<&str>, key: Option<&str>) -> Result<Option<Self>, HostError> {
+        match (
+            url.filter(|value| !value.is_empty()),
+            key.filter(|value| !value.is_empty()),
+        ) {
+            (None, None) => Ok(None),
+            (Some(url), Some(key)) => Ok(Some(Self {
+                server_url: url.into(),
+                server_public_key: key.into(),
+            })),
+            _ => Err(HostError::License),
+        }
+    }
 }
 
 impl From<StoreError> for HostError {
@@ -98,6 +129,8 @@ pub struct Host {
     stop: Option<oneshot::Sender<()>>,
     server: Option<JoinHandle<std::io::Result<()>>>,
     worker: Option<WorkerHandle>,
+    renewal: Option<JoinHandle<()>>,
+    license: Option<naso_api::LicenseHandle>,
 }
 
 impl fmt::Debug for Host {
@@ -121,6 +154,7 @@ impl Host {
         link_config: LinkConfig,
     ) -> Result<Self, HostError> {
         // Bütün depolar aynı dizindedir: yedek ve imha (naso-store) bunu varsayar.
+        let license = license::open(&config)?;
         let dir = &config.data_dir;
         let (jobs, files, users, link_store) = match &config.store_key {
             StoreKey::Keychain => (
@@ -154,11 +188,17 @@ impl Host {
                 .map_err(|_| HostError::Link)?,
         );
         let queue = Arc::new(SqliteJobQueue::new(jobs));
-        let state = AppState::new(queue.clone())
+        let mut state = AppState::new(queue.clone())
             .with_token(session_token)
             .with_security(SecurityPolicy::local_default())
             .with_auth(auth)
             .with_link(Arc::clone(&link));
+        if let Some(handle) = &license {
+            state = state.with_license(handle.clone());
+        }
+        let renewal = license
+            .as_ref()
+            .map(|handle| license::renewal(handle.clone()));
         let worker = Worker::spawn(
             queue,
             pipeline,
@@ -177,6 +217,8 @@ impl Host {
             stop: Some(stop),
             server: Some(server),
             worker: Some(worker),
+            renewal,
+            license,
         })
     }
 
@@ -199,6 +241,10 @@ impl Host {
     /// Açık kalan HTTP bağlantıları için en fazla beş saniye bekler.
     /// Çağıranın klonladığı medya deposu, son Arc bırakılana kadar açık kalır.
     pub async fn shutdown(mut self) {
+        if let Some(renewal) = self.renewal.take() {
+            renewal.abort();
+            let _ = renewal.await;
+        }
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -217,11 +263,18 @@ impl Host {
             }
         }
         self.link.shutdown().await;
+        // İptal edilen yenilemenin bloklayan çağrısı da tamamlanmış olmalıdır.
+        if let Some(license) = self.license.take() {
+            let _ = license.status().await;
+        }
     }
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
+        if let Some(renewal) = self.renewal.take() {
+            renewal.abort();
+        }
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }

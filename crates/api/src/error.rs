@@ -81,6 +81,75 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl From<naso_license::ManagerError> for ApiError {
+    fn from(error: naso_license::ManagerError) -> Self {
+        use naso_license::ManagerError;
+        let (status, code, message, retryable) = match error {
+            ManagerError::Storage
+            | ManagerError::InvalidRecord
+            | ManagerError::InvalidServerKey
+            | ManagerError::RandomUnavailable => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "İç hata.",
+                false,
+            ),
+            ManagerError::Transport | ManagerError::Http(500..=599) => {
+                return Self::unavailable(
+                    "Lisans sunucusuna erişilemedi, biraz sonra yeniden deneyin.",
+                );
+            }
+            ManagerError::Http(429) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorCode::Internal,
+                "Çok fazla lisans isteği; biraz sonra yeniden deneyin.",
+                true,
+            ),
+            ManagerError::Http(404) => (
+                StatusCode::NOT_FOUND,
+                ErrorCode::NotFound,
+                "Lisans anahtarı bulunamadı.",
+                false,
+            ),
+            ManagerError::Http(403) => (
+                StatusCode::FORBIDDEN,
+                ErrorCode::Forbidden,
+                "Lisans reddedildi (iptal edilmiş ya da süresi dolmuş).",
+                false,
+            ),
+            ManagerError::Http(409) => (
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "Koltuk sınırı dolu.",
+                false,
+            ),
+            ManagerError::Http(_) | ManagerError::InvalidResponse => (
+                StatusCode::BAD_GATEWAY,
+                ErrorCode::Internal,
+                "Lisans sunucusu isteği reddetti; bilgisayar saatini denetleyin.",
+                false,
+            ),
+            ManagerError::TokenRejected(_) => (
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "Lisans belirteci kabul edilmedi; bilgisayar saatini denetleyin.",
+                false,
+            ),
+            ManagerError::Missing => (
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "Etkin lisans yok.",
+                false,
+            ),
+        };
+        let mut error = Self::new(status, code, message, retryable);
+        if retryable {
+            error.retry_after = Some(5);
+        }
+        error
+    }
+}
+
 impl From<AuthError> for ApiError {
     fn from(error: AuthError) -> Self {
         let (status, code, message) = match error {

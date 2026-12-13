@@ -21,6 +21,8 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 const SCHEMAS: &[&str] = &[
+    "LicenseResponse",
+    "LicenseActivateRequest",
     "PairingResponse",
     "DeviceInfo",
     "UploadInfo",
@@ -102,6 +104,7 @@ fn document_top_level_structure() {
             .iter()
             .chain(ACCOUNT_TABLE)
             .chain(LINK_TABLE)
+            .chain(LICENSE_TABLE)
             .map(|row| row.0)
             .collect()
     );
@@ -127,6 +130,7 @@ fn document_top_level_structure() {
             .iter()
             .chain(ACCOUNT_TABLE)
             .chain(LINK_TABLE)
+            .chain(LICENSE_TABLE)
             .map(|row| (row.0, row.1, row.2))
             .collect()
     );
@@ -187,7 +191,12 @@ fn every_schema_compiles() {
 #[test]
 fn documented_status_codes_match_table() {
     let doc = openapi();
-    for (_, _, id, statuses) in TABLE.iter().chain(ACCOUNT_TABLE).chain(LINK_TABLE) {
+    for (_, _, id, statuses) in TABLE
+        .iter()
+        .chain(ACCOUNT_TABLE)
+        .chain(LINK_TABLE)
+        .chain(LICENSE_TABLE)
+    {
         let actual: BTreeSet<u16> = operation(&doc, id)["responses"]
             .as_object()
             .unwrap()
@@ -509,6 +518,54 @@ impl JobQueue for UnavailableStore {
 async fn conformance_matches_documentation() {
     let doc = openapi();
     let mut seen = BTreeSet::new();
+    struct FailedLicense;
+    impl naso_api::LicenseControl for FailedLicense {
+        fn status(
+            &mut self,
+            _: i64,
+        ) -> Result<naso_license::LicenseState, naso_license::ManagerError> {
+            Err(naso_license::ManagerError::Storage)
+        }
+        fn activate(
+            &mut self,
+            _: naso_license::LicenseKey,
+            now: i64,
+        ) -> Result<naso_license::LicenseState, naso_license::ManagerError> {
+            self.status(now)
+        }
+        fn refresh(
+            &mut self,
+            now: i64,
+        ) -> Result<naso_license::LicenseState, naso_license::ManagerError> {
+            self.status(now)
+        }
+        fn deactivate(
+            &mut self,
+            now: i64,
+        ) -> Result<naso_license::LicenseState, naso_license::ManagerError> {
+            self.status(now)
+        }
+    }
+    let failed_license = router(
+        AppState::new(Arc::new(MemoryJobQueue::new()))
+            .with_license(naso_api::LicenseHandle::new(FailedLicense)),
+    );
+    let response = observe(
+        &doc,
+        &mut seen,
+        "createJob",
+        call(
+            &failed_license,
+            "POST",
+            "/v1/jobs",
+            &[],
+            serde_json::to_vec(&job_request()).unwrap(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(response.status, 500);
+    assert_error(&response, "internal", "İç hata.", false);
     let protected = router(
         AppState::new(Arc::new(MemoryJobQueue::new()))
             .with_token(SessionToken::new("sentetik-belirtec-0123456789abcdef").unwrap()),

@@ -22,6 +22,7 @@ use crate::{
     accounts,
     auth::{SessionToken, require_token},
     error::{ApiError, ApiJson},
+    license::{self, LicenseHandle},
     link,
     security::{SecurityPolicy, access_log, cors_layer, guard},
     sse,
@@ -40,9 +41,16 @@ pub struct AppState {
     token: Option<SessionToken>,
     accounts: Option<Accounts>,
     pub(crate) link: Option<Arc<LinkService>>,
+    pub(crate) license: Option<LicenseHandle>,
 }
 
 impl AppState {
+    /// Lisans yönetimini ve yeni işlerde lisans denetimini açar.
+    pub fn with_license(mut self, handle: LicenseHandle) -> Self {
+        self.license = Some(handle);
+        self
+    }
+
     /// Telefon yönetim uçlarını ve kabul edilen işlere yükleme bağlamayı açar.
     pub fn with_link(mut self, service: Arc<LinkService>) -> Self {
         self.link = Some(service);
@@ -57,6 +65,7 @@ impl AppState {
             token: None,
             accounts: None,
             link: None,
+            license: None,
         }
     }
 
@@ -107,6 +116,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/jobs/{job_id}/cancel",
             job(post(cancel_job), Permission::CancelJob),
         );
+    app = app.merge(license::routes(accounts.as_ref(), state.license.is_some()));
     if state.link.is_some() {
         app = app.merge(link::routes(accounts.as_ref()));
     }
@@ -149,6 +159,27 @@ async fn create_job(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<JobRequest>,
 ) -> Result<Response, ApiError> {
+    if let Some(license) = &state.license {
+        let status = license.status().await.map_err(|_| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "İç hata.",
+                false,
+            )
+        })?;
+        if !matches!(
+            status,
+            naso_license::LicenseState::Disabled | naso_license::LicenseState::Valid(_)
+        ) {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                ErrorCode::Forbidden,
+                "Lisans geçerli değil.",
+                false,
+            ));
+        }
+    }
     // Dosya deposu kimlikleri 32 onaltılık karakterdir; diğer kaynaklar (ör. fake:)
     // telefon yüklemesi olamaz.
     let files: Vec<_> = request

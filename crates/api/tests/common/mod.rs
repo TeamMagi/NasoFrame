@@ -65,13 +65,35 @@ pub const LINK_TABLE: &[(&str, &str, &str, &[u16])] = &[
         &[204, 401, 403, 404, 500, 503],
     ),
 ];
+/// Lisans durumu her zaman, yönetim uçları tutamaç yapılandırıldığında sunulur.
+pub const LICENSE_TABLE: &[(&str, &str, &str, &[u16])] = &[
+    ("/v1/license", "get", "getLicense", &[200, 401, 403, 500]),
+    (
+        "/v1/license/activate",
+        "post",
+        "activateLicense",
+        &[200, 400, 401, 403, 404, 409, 413, 415, 429, 500, 502, 503],
+    ),
+    (
+        "/v1/license/refresh",
+        "post",
+        "refreshLicense",
+        &[200, 401, 403, 404, 409, 429, 500, 502, 503],
+    ),
+    (
+        "/v1/license/deactivate",
+        "post",
+        "deactivateLicense",
+        &[200, 401, 403, 404, 409, 429, 500, 502, 503],
+    ),
+];
 pub const TABLE: &[(&str, &str, &str, &[u16])] = &[
     ("/v1/health", "get", "getHealth", &[200, 401, 403]),
     (
         "/v1/jobs",
         "post",
         "createJob",
-        &[202, 400, 401, 403, 413, 415, 503],
+        &[202, 400, 401, 403, 413, 415, 500, 503],
     ),
     (
         "/v1/jobs/{job_id}",
@@ -428,7 +450,9 @@ pub fn assert_response(doc: &Value, id: &str, response: &RawResponse) {
     if response.status == 503 {
         assert_eq!(response.header("retry-after"), Some("5"));
     }
-    if response.status == 403 {
+    // Host/Origin reddinin kodu `invalid_input`'tur ve CORS başlığı taşımaz; rol ve
+    // lisans reddi (`forbidden`) CORS katmanından geçen olağan yanıttır.
+    if response.status == 403 && response.json()["code"] == "invalid_input" {
         assert!(
             response
                 .headers

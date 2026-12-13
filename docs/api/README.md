@@ -1,5 +1,55 @@
 # Yerel API
 
+Lisans yönetimi `AppState::with_license(LicenseHandle::new(control))` ile açılır.
+`LicenseControl`, `LicenseManager<S, T>` tarafından uygulanır; tutamaç her çağrıyı
+ortak kilit altında `spawn_blocking` ile çalıştırır ve zamanı Unix saniyesi olarak
+sistem saatinden alır. Lisans yöneticisi async iş parçacığında çalıştırılmaz.
+
+| Yöntem ve yol | Kurulum sonrası kullanıcı yetkisi | Başarı yanıtı |
+|---|---|---|
+| `GET /v1/license` | `ViewJob` | 200 `LicenseResponse`; her zaman tanımlı |
+| `POST /v1/license/activate` | `ManageLicense` | 200 `LicenseResponse` |
+| `POST /v1/license/refresh` | `ManageLicense` | 200 `LicenseResponse` |
+| `POST /v1/license/deactivate` | `ManageLicense` | 200 `LicenseResponse` |
+
+Tutamaç yoksa GET yalnız `{"state":"disabled"}` döndürür, POST yolları 404 döner.
+Etkinleştirme `{"license_key":"NF-XXXXX-XXXXX-XXXXX-XXXXX"}` gövdesi alır;
+`LicenseActivateRequest` bilinmeyen alanları reddeder. Bozuk anahtar 400
+`invalid_input` döner. Anahtar metni sıfırlanan bellekte ayrıştırılır ve loglanmaz.
+Yenileme ve bırakma gövde gerektirmez. `LicenseResponse.state` değerleri:
+`disabled`, `missing`, `valid`, `expired`, `offline_too_long`, `clock_rolled_back`,
+`wrong_install`, `invalid`. Yalnız `valid` yanıtında `clinic_name`, `seats`,
+`expires_at`, `offline_until` bulunur; zamanlar Unix saniyesidir. Lisans kimliği,
+kurulum anahtarı ve belirteç hiçbir yanıtta dönmez.
+
+Kullanıcı yönetimi kapalıyken veya kurulum modunda kullanıcı oturumu gerekmez.
+Kurulumdan sonra bütün roller GET yapabilir; POST uçları yalnız adminindir.
+Oturumsuz istek 401 `unauthorized`, yetkisiz rol 403 `forbidden` alır.
+Kabuk belirteci, Host/Origin, CORS ve `Cache-Control: no-store` kuralları ortaktır.
+
+`POST /v1/jobs`, tutamaç varsa kuyruk kabulü ve telefon yüklemesi bağlamadan
+**önce** lisans durumunu denetler. `Disabled` ve `Valid` devam eder; diğer
+durumlar 403 `forbidden`, `Lisans geçerli değil.` döndürür ve iş kuyruğa girmez.
+Bu denetimde yönetici hatası 500 `internal` döner. Mevcut işlerin okunması,
+GLB erişimi, iptal ve silme lisansa bağlanmaz; klinik verisine erişim korunur.
+
+Lisans uçlarında hata eşlemesi:
+
+| Yönetici hatası | HTTP / kod | İleti |
+|---|---|---|
+| `Storage`, `InvalidRecord`, `InvalidServerKey`, `RandomUnavailable` | 500 `internal` | İç hata. |
+| `Transport`, `Http(5xx)` | 503 `internal`, yeniden denenebilir | Lisans sunucusuna erişilemedi, biraz sonra yeniden deneyin. |
+| `Http(429)` | 429 `internal`, yeniden denenebilir | Çok fazla lisans isteği; biraz sonra yeniden deneyin. |
+| `Http(404)` | 404 `not_found` | Lisans anahtarı bulunamadı. |
+| `Http(403)` | 403 `forbidden` | Lisans reddedildi (iptal edilmiş ya da süresi dolmuş). |
+| `Http(409)` | 409 `conflict` | Koltuk sınırı dolu. |
+| Diğer `Http`, `InvalidResponse` | 502 `internal` | Lisans sunucusu isteği reddetti; bilgisayar saatini denetleyin. |
+| `TokenRejected` | 409 `conflict` | Lisans belirteci kabul edilmedi; bilgisayar saatini denetleyin. |
+| `Missing` | 409 `conflict` | Etkin lisans yok. |
+
+429 ve 503 yanıtlarında `retryable: true`, `Retry-After: 5`; diğerlerinde
+`retryable: false` döner. Hatalar hasta verisi, anahtar ve sunucu gövdesi içermez.
+
 Telefon yönetimi `AppState::with_link(Arc<LinkService>)` ile açılır; servis
 verilmezse aşağıdaki yollar bulunmaz (404). Ana süreç servisi ortak medya
 deposu ve veri dizinindeki şifreli `LinkStore` ile kurar, kapanışta durdurur.
@@ -25,13 +75,12 @@ yanıtlarında belirteç özeti, sertifika anahtarı ve parça kimlikleri bulunm
 Bilinmeyen veya biçimsiz kayıt kimliği 404, kapalı servis/ağ/depo hatası
 503 (`Retry-After: 5`), kripto/yapılandırma hatası ayrıntısız 500 döner.
 
-`POST /v1/jobs`, kuyruk isteği kabul ettikten sonra medyadaki tamamlanmış
-telefon yüklemeleri için `mark_bound` çağırır. Reddedilen kuyruk isteği
-yüklemeyi bağlamaz; bağlanan yükleme 30 günlük temizliğe girmez ve yükleme
-kaydı silinse bile dosyası korunur. İstemci bağlantısı kesilse de kabul/bağlama
-görevi tamamlanır. İş ve telefon depoları arasında ortak işlem yoktur:
-kabulden sonraki bağlama hatasında iş kuyrukta kalır ve API hata döndürür;
-bu durumda aynı işi otomatik tekrar göndermek çift iş oluşturabilir.
+`POST /v1/jobs`, lisans denetiminden sonra medyadaki tamamlanmış telefon
+yüklemelerini `bind_for_job` ile bağlar ve kuyruğa gönderir. Kuyruk isteği
+reddederse bağlama geri alınır. Bağlanan yükleme 30 günlük temizliğe girmez
+ve yükleme kaydı silinse bile dosyası korunur. İstemci bağlantısı kesilse de
+kabul/bağlama ve gerekirse geri alma görevi tamamlanır. İş ve telefon depoları
+arasında ortak işlem yoktur; geri alma hatası API'ye yansır.
 
 [openapi.json](openapi.json), yerel HTTP/SSE API'sinin elle yazılmış OpenAPI 3.1.0 sözleşmesidir. Alanlar Rust sözleşmelerinden ve serde çıktısından alınır; örnekler sentetiktir.
 

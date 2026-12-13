@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use naso_host::{Host, HostConfig, StoreKey};
+use naso_host::{Host, HostConfig, LicenseConfig, StoreKey};
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 type HostState = Mutex<Option<Host>>;
@@ -71,6 +71,10 @@ fn main() {
             let library = resources.join("onnxruntime").join(library_name);
             let models = resources.join("models");
             let config = HostConfig {
+                license: LicenseConfig::from_options(
+                    option_env!("NASO_LICENSE_SERVER_URL"),
+                    option_env!("NASO_LICENSE_PUBLIC_KEY"),
+                )?,
                 data_dir: app.path().app_local_data_dir()?,
                 store_key: StoreKey::Keychain,
                 ort_library: library.is_file().then_some(library),

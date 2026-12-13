@@ -3,7 +3,7 @@
   "info": {
     "title": "NasoFrame Yerel API",
     "version": "1",
-    "description": "Yerel API varsayılan olarak yalnız loopback üzerinde `127.0.0.1:48080` adresinde dinler; `NASO_API_ADDR` ile yalnız başka bir sayısal loopback adresi seçilebilir. Host sunucusu yalnız `localhost`, `127.0.0.1` veya `[::1]` olabilir; isteğe bağlı port 1–65535 aralığında ve başında sıfır olmadan yazılır. Eksik/geçersiz/çoklu Host veya izin dışı/geçersiz/çoklu Origin 403 üretir.\n\nİzinli Origin listesi: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, `http://127.0.0.1:4173`, `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`. Eşleşme ASCII büyük/küçük harf duyarsız tam eşleşmedir. `NASO_API_ORIGINS` virgülle ayrılmış ek kaynakları kabul eder. Origin başlığı olmayan yerel istemciler Host denetimiyle erişebilir. Host/Origin denetiminde reddedilen istekte `access-control-*` başlıkları bulunmaz; izinli Origin ile alınan 401 yanıtı CORS başlıklarını taşır. CORS kimlik bilgisi veya joker kullanmaz; GET/POST/OPTIONS yöntemlerini (kullanıcı yönetimi açıksa PATCH/DELETE de; telefon servisi açıksa DELETE de), Authorization/Content-Type/Last-Event-ID istek başlıklarını (kullanıcı yönetimi açıksa X-NasoFrame-Session da) kabul eder, Location/Retry-After yanıt başlıklarını tarayıcıya açar; ön kontrol önbelleği 600 saniyedir. Oturum belirteci yapılandırılmışsa ön kontrol dışındaki bütün istekler `Authorization: Bearer <belirteç>` ister; eksik veya geçersiz kimlik bilgisi 401 döndürür. Geliştirme sunucusunda `NASO_API_TOKEN` ile açılır, ayarlanmamışsa kapalıdır. OpenAPI güvenlik alternatifleri yapılandırma ve kurulum durumunu tek başına ifade edemez; iş uçlarında boş veya yalnız Bearer alternatifi yalnız kullanıcı yönetimi kapalıyken ya da kurulum modunda geçerlidir. Kullanıcı yönetimi yapılandırıldığında /v1/auth ve /v1/users uçları açılır. Hiç kullanıcı yokken iş uçları kullanıcı oturumu istemez; ilk admin oluşturulduktan sonra oturum ve yetki gerekir. Sağlık ucu kullanıcı oturumu istemez. Kabuk belirteci yapılandırılmışsa ayrıca her istekte gereklidir.\n\nGeometri metre, burun ölçümleri mm/derece birimindedir; +Y yukarı, +Z ileri, +X kişinin soludur. Yol sürümü `/v1`, gövde sözleşme sürümü `schema_version: 1`'dir. Hatalar application/json türünde ErrorInfo taşır: code, message, stage, file_id, view, retryable. Null alınabilen alanlar da JSON çıktısında bulunur. Her yanıtta X-Content-Type-Options: nosniff ve Referrer-Policy: no-referrer vardır; Cache-Control yalnız SSE 200 için no-cache, diğerlerinde no-store olur.\n\nBilinmeyen yol 404/not_found ve `Yol bulunamadı.`, desteklenmeyen yöntem 405/invalid_input ve `Bu yol bu yöntemi desteklemiyor.`, çözümlenemeyen yol parametresi 400/invalid_input ve `Geçersiz yol parametresi.` döndürür; bu hatalarda retryable false olur. Bu genel yönlendirici davranışları işlem yanıt tablolarına eklenmemiştir. İstisnalar: `OPTIONS` her yolda (bilinmeyen yollar dahil) CORS ön kontrolü sayılır ve gövdesiz 200 döner, Origin izinliyse CORS başlıkları eklenir; `HEAD`, `GET` yollarında gövdesiz yanıtlanır.\n\nBelirteç açıkken `EventSource` başlık gönderemediği için akış `fetch` ile okunur. Kimlik doğrulama kapalıyken SSE için `new EventSource(base + '/v1/jobs/' + jobId + '/events')` ve onmessage içinde JSON.parse(event.data) kullanılabilir; terminal durumda istemci close() çağırmalıdır. fetch ile gövde artımlı okunmalı, UTF-8 ve boş satırla ayrılan olay sınırları korunmalıdır. Olaylar adsızdır (message); data bir ProgressEvent JSON'udur. İlk olay anlık durumdur, id bağlantı başına 1'den artar; geçmiş olayları yeniden oynatma yoktur. İş terminal olduğunda son olayın ardından sunucu akışı kapatır; Last-Event-ID bulunan yeniden bağlantı terminal iş için 204 döndürür. Yaklaşık 15 saniyelik boşluklarda `: canlı` yorumları gönderilir. Yavaş alıcıda kaçan ara olayların yerine güncel durum gönderilir.\n\nGeliştirme sunucusu `naso-api-dev` sahte hat ve sentetik geometri kullanır; depo kökünden `cargo run -p naso-api` ile başlatılır. `file_id: fake:no_face`, perceive aşamasında no_face / `Yüz bulunamadı.` hatasını tetikler. Örneklerde gerçek hasta verisi yoktur.\n\nTelefon yönetimi yalnız AppState::with_link yapılandırıldığında açılır; diğer durumda /v1/link/* yolları 404 döner. Eşleştirme ve cihaz yönetimi ManageDevices, yükleme listesi ViewJob, silme DeleteUpload ister; kurulum modunda kullanıcı oturumu gerekmez. Yüklemeler iş kuyruk tarafından kabul edildikten sonra bağlanır. Depolar arasında ortak işlem yoktur; kabulden sonraki bağlama hatasında iş kuyrukta kalır ve hata yanıtı döner."
+    "description": "Yerel API varsayılan olarak yalnız loopback üzerinde `127.0.0.1:48080` adresinde dinler; `NASO_API_ADDR` ile yalnız başka bir sayısal loopback adresi seçilebilir. Host sunucusu yalnız `localhost`, `127.0.0.1` veya `[::1]` olabilir; isteğe bağlı port 1–65535 aralığında ve başında sıfır olmadan yazılır. Eksik/geçersiz/çoklu Host veya izin dışı/geçersiz/çoklu Origin 403 üretir.\n\nİzinli Origin listesi: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, `http://127.0.0.1:4173`, `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`. Eşleşme ASCII büyük/küçük harf duyarsız tam eşleşmedir. `NASO_API_ORIGINS` virgülle ayrılmış ek kaynakları kabul eder. Origin başlığı olmayan yerel istemciler Host denetimiyle erişebilir. Host/Origin denetiminde reddedilen istekte `access-control-*` başlıkları bulunmaz; izinli Origin ile alınan 401 yanıtı CORS başlıklarını taşır. CORS kimlik bilgisi veya joker kullanmaz; GET/POST/OPTIONS yöntemlerini (kullanıcı yönetimi açıksa PATCH/DELETE de; telefon servisi açıksa DELETE de), Authorization/Content-Type/Last-Event-ID istek başlıklarını (kullanıcı yönetimi açıksa X-NasoFrame-Session da) kabul eder, Location/Retry-After yanıt başlıklarını tarayıcıya açar; ön kontrol önbelleği 600 saniyedir. Oturum belirteci yapılandırılmışsa ön kontrol dışındaki bütün istekler `Authorization: Bearer <belirteç>` ister; eksik veya geçersiz kimlik bilgisi 401 döndürür. Geliştirme sunucusunda `NASO_API_TOKEN` ile açılır, ayarlanmamışsa kapalıdır. OpenAPI güvenlik alternatifleri yapılandırma ve kurulum durumunu tek başına ifade edemez; iş uçlarında boş veya yalnız Bearer alternatifi yalnız kullanıcı yönetimi kapalıyken ya da kurulum modunda geçerlidir. Kullanıcı yönetimi yapılandırıldığında /v1/auth ve /v1/users uçları açılır. Hiç kullanıcı yokken iş uçları kullanıcı oturumu istemez; ilk admin oluşturulduktan sonra oturum ve yetki gerekir. Sağlık ucu kullanıcı oturumu istemez. Kabuk belirteci yapılandırılmışsa ayrıca her istekte gereklidir.\n\nGeometri metre, burun ölçümleri mm/derece birimindedir; +Y yukarı, +Z ileri, +X kişinin soludur. Yol sürümü `/v1`, gövde sözleşme sürümü `schema_version: 1`'dir. Hatalar application/json türünde ErrorInfo taşır: code, message, stage, file_id, view, retryable. Null alınabilen alanlar da JSON çıktısında bulunur. Her yanıtta X-Content-Type-Options: nosniff ve Referrer-Policy: no-referrer vardır; Cache-Control yalnız SSE 200 için no-cache, diğerlerinde no-store olur.\n\nBilinmeyen yol 404/not_found ve `Yol bulunamadı.`, desteklenmeyen yöntem 405/invalid_input ve `Bu yol bu yöntemi desteklemiyor.`, çözümlenemeyen yol parametresi 400/invalid_input ve `Geçersiz yol parametresi.` döndürür; bu hatalarda retryable false olur. Bu genel yönlendirici davranışları işlem yanıt tablolarına eklenmemiştir. İstisnalar: `OPTIONS` her yolda (bilinmeyen yollar dahil) CORS ön kontrolü sayılır ve gövdesiz 200 döner, Origin izinliyse CORS başlıkları eklenir; `HEAD`, `GET` yollarında gövdesiz yanıtlanır.\n\nBelirteç açıkken `EventSource` başlık gönderemediği için akış `fetch` ile okunur. Kimlik doğrulama kapalıyken SSE için `new EventSource(base + '/v1/jobs/' + jobId + '/events')` ve onmessage içinde JSON.parse(event.data) kullanılabilir; terminal durumda istemci close() çağırmalıdır. fetch ile gövde artımlı okunmalı, UTF-8 ve boş satırla ayrılan olay sınırları korunmalıdır. Olaylar adsızdır (message); data bir ProgressEvent JSON'udur. İlk olay anlık durumdur, id bağlantı başına 1'den artar; geçmiş olayları yeniden oynatma yoktur. İş terminal olduğunda son olayın ardından sunucu akışı kapatır; Last-Event-ID bulunan yeniden bağlantı terminal iş için 204 döndürür. Yaklaşık 15 saniyelik boşluklarda `: canlı` yorumları gönderilir. Yavaş alıcıda kaçan ara olayların yerine güncel durum gönderilir.\n\nGeliştirme sunucusu `naso-api-dev` sahte hat ve sentetik geometri kullanır; depo kökünden `cargo run -p naso-api` ile başlatılır. `file_id: fake:no_face`, perceive aşamasında no_face / `Yüz bulunamadı.` hatasını tetikler. Örneklerde gerçek hasta verisi yoktur.\n\nTelefon yönetimi yalnız AppState::with_link yapılandırıldığında açılır; diğer durumda /v1/link/* yolları 404 döner. Eşleştirme ve cihaz yönetimi ManageDevices, yükleme listesi ViewJob, silme DeleteUpload ister; kurulum modunda kullanıcı oturumu gerekmez. Lisans denetiminden sonra yüklemeler bind_for_job ile bağlanır ve iş kuyruğa gönderilir; kuyruk reddederse bağlama geri alınır. İstemci bağlantısı kesilse de kabul ve geri alma tamamlanır. Depolar arasında ortak işlem yoktur; geri alma hatası API yanıtına yansır."
   },
   "servers": [
     {
@@ -12,6 +12,7 @@
     }
   ],
   "tags": [
+    {"name": "license", "description": "Yerel lisans durumu ve yönetimi."},
     {"name": "link", "description": "Telefon yönetimi (isteğe bağlı)."},
     {
       "name": "health",
@@ -24,6 +25,725 @@
   ],
   "security": [{"oturumBelirteci": []}, {}],
   "paths": {
+      "/v1/license": {
+        "get": {
+          "operationId": "getLicense",
+          "summary": "Lisans durumunu oku",
+          "tags": [
+            "license"
+          ],
+          "security": [
+            {
+              "oturumBelirteci": [],
+              "kullaniciOturumu": []
+            },
+            {
+              "kullaniciOturumu": []
+            },
+            {
+              "oturumBelirteci": []
+            },
+            {}
+          ],
+          "description": "Her zaman tanımlıdır. Tutamaç yoksa yalnız {\"state\":\"disabled\"} döner. Kurulumdan sonra ViewJob izni gerekir. Kullanıcı yönetimi kapalıyken veya kurulum modunda kullanıcı oturumu gerekmez. Kabuk belirteci ve Host/Origin kuralları ortaktır. Lisans kimliği, kurulum anahtarı ve belirteç dönmez. Zamanlar Unix saniyesidir.",
+          "responses": {
+            "200": {
+              "description": "Lisans durumu. Yalnız valid durumunda klinik alanları bulunur.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LicenseResponse"
+                  }
+                }
+              }
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "description": "forbidden: Yetki eksikliği veya Lisans reddedildi (iptal edilmiş ya da süresi dolmuş). Host/Origin reddi invalid_input döndürür.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "500": {
+              "description": "internal, retryable false: İç hata.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/v1/license/activate": {
+        "post": {
+          "operationId": "activateLicense",
+          "summary": "Lisansı etkinleştir",
+          "tags": [
+            "license"
+          ],
+          "security": [
+            {
+              "oturumBelirteci": [],
+              "kullaniciOturumu": []
+            },
+            {
+              "kullaniciOturumu": []
+            },
+            {
+              "oturumBelirteci": []
+            },
+            {}
+          ],
+          "description": "Yalnız AppState::with_license(LicenseHandle) ile tanımlıdır; aksi halde yol 404 döner. Kurulumdan sonra ManageLicense izni gerekir; yalnız admin yönetebilir. Kullanıcı yönetimi kapalıyken veya kurulum modunda kullanıcı oturumu gerekmez. Kabuk belirteci ve Host/Origin kuralları ortaktır. Lisans kimliği, kurulum anahtarı ve belirteç dönmez. Zamanlar Unix saniyesidir.",
+          "responses": {
+            "200": {
+              "description": "Lisans durumu. Yalnız valid durumunda klinik alanları bulunur.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LicenseResponse"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "description": "forbidden: Yetki eksikliği veya Lisans reddedildi (iptal edilmiş ya da süresi dolmuş). Host/Origin reddi invalid_input döndürür.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "not_found: Lisans anahtarı bulunamadı.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "conflict: Koltuk sınırı dolu. / Etkin lisans yok. / Lisans belirteci kabul edilmedi; bilgisayar saatini denetleyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "413": {
+              "$ref": "#/components/responses/PayloadTooLarge"
+            },
+            "415": {
+              "$ref": "#/components/responses/UnsupportedMediaType"
+            },
+            "429": {
+              "description": "internal, retryable true: Çok fazla lisans isteği; biraz sonra yeniden deneyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                },
+                "Retry-After": {
+                  "$ref": "#/components/headers/RetryAfter"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "500": {
+              "description": "internal, retryable false: İç hata.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "502": {
+              "description": "internal, retryable false: Lisans sunucusu isteği reddetti; bilgisayar saatini denetleyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "internal, retryable true: Lisans sunucusuna erişilemedi, biraz sonra yeniden deneyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                },
+                "Retry-After": {
+                  "$ref": "#/components/headers/RetryAfter"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseActivateRequest"
+                },
+                "example": {
+                  "license_key": "NF-01234-56789-ABCDE-FGHJK"
+                }
+              }
+            }
+          }
+        }
+      },
+      "/v1/license/refresh": {
+        "post": {
+          "operationId": "refreshLicense",
+          "summary": "Lisansı yenile",
+          "tags": [
+            "license"
+          ],
+          "security": [
+            {
+              "oturumBelirteci": [],
+              "kullaniciOturumu": []
+            },
+            {
+              "kullaniciOturumu": []
+            },
+            {
+              "oturumBelirteci": []
+            },
+            {}
+          ],
+          "description": "Yalnız AppState::with_license(LicenseHandle) ile tanımlıdır; aksi halde yol 404 döner. Kurulumdan sonra ManageLicense izni gerekir; yalnız admin yönetebilir. Kullanıcı yönetimi kapalıyken veya kurulum modunda kullanıcı oturumu gerekmez. Kabuk belirteci ve Host/Origin kuralları ortaktır. Lisans kimliği, kurulum anahtarı ve belirteç dönmez. Zamanlar Unix saniyesidir.",
+          "responses": {
+            "200": {
+              "description": "Lisans durumu. Yalnız valid durumunda klinik alanları bulunur.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LicenseResponse"
+                  }
+                }
+              }
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "description": "forbidden: Yetki eksikliği veya Lisans reddedildi (iptal edilmiş ya da süresi dolmuş). Host/Origin reddi invalid_input döndürür.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "not_found: Lisans anahtarı bulunamadı.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "conflict: Koltuk sınırı dolu. / Etkin lisans yok. / Lisans belirteci kabul edilmedi; bilgisayar saatini denetleyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "429": {
+              "description": "internal, retryable true: Çok fazla lisans isteği; biraz sonra yeniden deneyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                },
+                "Retry-After": {
+                  "$ref": "#/components/headers/RetryAfter"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "500": {
+              "description": "internal, retryable false: İç hata.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "502": {
+              "description": "internal, retryable false: Lisans sunucusu isteği reddetti; bilgisayar saatini denetleyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "internal, retryable true: Lisans sunucusuna erişilemedi, biraz sonra yeniden deneyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                },
+                "Retry-After": {
+                  "$ref": "#/components/headers/RetryAfter"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/v1/license/deactivate": {
+        "post": {
+          "operationId": "deactivateLicense",
+          "summary": "Lisans koltuğunu bırak",
+          "tags": [
+            "license"
+          ],
+          "security": [
+            {
+              "oturumBelirteci": [],
+              "kullaniciOturumu": []
+            },
+            {
+              "kullaniciOturumu": []
+            },
+            {
+              "oturumBelirteci": []
+            },
+            {}
+          ],
+          "description": "Yalnız AppState::with_license(LicenseHandle) ile tanımlıdır; aksi halde yol 404 döner. Kurulumdan sonra ManageLicense izni gerekir; yalnız admin yönetebilir. Kullanıcı yönetimi kapalıyken veya kurulum modunda kullanıcı oturumu gerekmez. Kabuk belirteci ve Host/Origin kuralları ortaktır. Lisans kimliği, kurulum anahtarı ve belirteç dönmez. Zamanlar Unix saniyesidir.",
+          "responses": {
+            "200": {
+              "description": "Lisans durumu. Yalnız valid durumunda klinik alanları bulunur.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LicenseResponse"
+                  }
+                }
+              }
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "description": "forbidden: Yetki eksikliği veya Lisans reddedildi (iptal edilmiş ya da süresi dolmuş). Host/Origin reddi invalid_input döndürür.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "not_found: Lisans anahtarı bulunamadı.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "conflict: Koltuk sınırı dolu. / Etkin lisans yok. / Lisans belirteci kabul edilmedi; bilgisayar saatini denetleyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "429": {
+              "description": "internal, retryable true: Çok fazla lisans isteği; biraz sonra yeniden deneyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                },
+                "Retry-After": {
+                  "$ref": "#/components/headers/RetryAfter"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "500": {
+              "description": "internal, retryable false: İç hata.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "502": {
+              "description": "internal, retryable false: Lisans sunucusu isteği reddetti; bilgisayar saatini denetleyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "internal, retryable true: Lisans sunucusuna erişilemedi, biraz sonra yeniden deneyin.",
+              "headers": {
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Referrer-Policy": {
+                  "$ref": "#/components/headers/NoReferrer"
+                },
+                "Cache-Control": {
+                  "$ref": "#/components/headers/NoStore"
+                },
+                "Retry-After": {
+                  "$ref": "#/components/headers/RetryAfter"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
     "/v1/link/pairings": {
       "post": {
         "operationId": "startLinkPairing",
@@ -1559,16 +2279,32 @@
     "/v1/jobs": {
       "post": {
         "operationId": "createJob",
-        "security": [{"oturumBelirteci": [], "kullaniciOturumu": []}, {"kullaniciOturumu": []}, {"oturumBelirteci": []}, {}],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          },
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
         "summary": "Yeni işi kuyruğa alır",
-        "description": "Gövde en çok 1048576 bayt (1 MiB) olmalıdır. Content-Type application/json olmalıdır. Sürüm 1, en az bir medya ve boş olmayan her file_id doğrulanır. Kabul yanıtının state alanı queued olur; Location göreli durum yoludur.",
-        "tags": ["jobs"],
+        "description": "Gövde en çok 1048576 bayt (1 MiB) olmalıdır. Content-Type application/json olmalıdır. Sürüm 1, en az bir medya ve boş olmayan her file_id doğrulanır. Kabul yanıtının state alanı queued olur; Location göreli durum yoludur. Lisans yöneticisi varsa kuyruk kabulü ve yükleme bağlamadan önce denetlenir. Disabled veya Valid devam eder; diğer durumlar 403 forbidden ve Lisans geçerli değil. döndürür; yönetici hatası 500 internal döndürür. Mevcut işlere erişim, GLB, iptal ve silme lisansa bağlanmaz.",
+        "tags": [
+          "jobs"
+        ],
         "requestBody": {
           "required": true,
           "description": "Dosya deposundaki sentetik medya kimlikleriyle iş isteği.",
           "content": {
             "application/json": {
-              "schema": {"$ref": "#/components/schemas/JobRequest"}
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
             }
           }
         },
@@ -1576,14 +2312,24 @@
           "202": {
             "description": "İş queued durumunda kabul edildi.",
             "headers": {
-              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
-              "Referrer-Policy": {"$ref": "#/components/headers/NoReferrer"},
-              "Cache-Control": {"$ref": "#/components/headers/NoStore"},
-              "Location": {"$ref": "#/components/headers/JobLocation"}
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Location": {
+                "$ref": "#/components/headers/JobLocation"
+              }
             },
             "content": {
               "application/json": {
-                "schema": {"$ref": "#/components/schemas/JobStatusResponse"},
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatusResponse"
+                },
                 "example": {
                   "schema_version": 1,
                   "job_id": "sentetik-is-1",
@@ -1596,12 +2342,71 @@
               }
             }
           },
-          "400": {"$ref": "#/components/responses/BadRequest"},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
-          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
-          "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Rol için forbidden veya geçersiz lisans için forbidden: Lisans geçerli değil. Host/Origin reddi invalid_input döndürür.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                },
+                "example": {
+                  "code": "forbidden",
+                  "message": "Lisans geçerli değil.",
+                  "stage": null,
+                  "file_id": null,
+                  "view": null,
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "500": {
+            "description": "internal, retryable false: İç hata.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1816,6 +2621,92 @@
       }
     },
     "schemas": {
+      "LicenseResponse": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "disabled",
+                  "missing",
+                  "expired",
+                  "offline_too_long",
+                  "clock_rolled_back",
+                  "wrong_install",
+                  "invalid"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "clinic_name",
+              "seats",
+              "expires_at",
+              "offline_until"
+            ],
+            "properties": {
+              "state": {
+                "const": "valid"
+              },
+              "clinic_name": {
+                "type": "string"
+              },
+              "seats": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295
+              },
+              "expires_at": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offline_until": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ],
+        "examples": [
+          {
+            "state": "missing"
+          },
+          {
+            "state": "valid",
+            "clinic_name": "Sentetik Klinik",
+            "seats": 2,
+            "expires_at": 4000000000,
+            "offline_until": 3000000000
+          }
+        ]
+      },
+      "LicenseActivateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "license_key"
+        ],
+        "properties": {
+          "license_key": {
+            "type": "string",
+            "writeOnly": true,
+            "minLength": 26,
+            "maxLength": 26,
+            "pattern": "^[Nn][Ff](-[0-9A-TV-Za-tv-z]{5}){4}$",
+            "description": "NF-XXXXX-XXXXX-XXXXX-XXXXX; Crockford hanesi, büyük/küçük harf ve O/I/L eşdeğerleri kabul edilir. Anahtar günlüklenmez ve metni sıfırlanan bellekte ayrıştırılır."
+          }
+        }
+      },
       "PairingResponse": {
         "type": "object",
         "required": [

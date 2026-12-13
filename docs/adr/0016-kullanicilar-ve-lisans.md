@@ -85,6 +85,25 @@ korunuyor (ADR 0006).
   devre dışı bırakma; anahtar üretme ve iptal komut satırından. İmza anahtarı
   dosyadan okunur; TLS önündeki ters vekildedir. Hasta verisi almaz.
 
+### Masaüstü lisans bağlantısı
+
+- Derlemede `NASO_LICENSE_SERVER_URL` ve `NASO_LICENSE_PUBLIC_KEY` birlikte
+  verilir. İkisi boşsa denetim kapalıdır ve lisans deposu açılmaz; tek ayar
+  veya geçersiz URL/açık anahtar açılış hatasıdır.
+- Taşıyıcı hyper HTTP/1 ve tokio-rustls kullanır; rustls sağlayıcısı açıkça
+  ring seçilir. Kökler `rustls-native-certs` ile işletim sisteminden alınır;
+  `webpki-roots` eklenmez. HTTPS zorunludur; yalnız 127.0.0.1, [::1] ve
+  localhost için HTTP kabul edilir. Kullanıcı bilgisi, sorgu ve parça
+  reddedilir; yönlendirme izlenmez. Toplam süre 10 saniye, yanıt sınırı
+  128 KiB'dir; JSON gövdeleri günlüklenmez.
+- İlk yenileme açılıştan 60 saniye sonra, devamı 12 saatte birdir.
+  Disabled/Missing durumları yenilenmez. Hatalar yalnız sabit uyarı metniyle
+  bildirilir. Host kapanırken yenileme görevi iptal edilir ve beklenir.
+- Bozuk veya çözülemeyen lisans kaydı silinmez; uygulama açılır, durum Invalid
+  olur ve lisans değiştiren işlemler InvalidRecord hatası verir.
+- Lisans yalnız yeni iş oluşturmayı engeller. Kliniğin mevcut kayıtlarına ve
+  verisine erişim açık kalır.
+
 ## Sonuçlar
 
 - Arayüz kurulum, giriş ve kullanıcı yönetimi ekranları gelene kadar (SAD-12)
