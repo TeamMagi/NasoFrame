@@ -57,6 +57,8 @@ Güvenilen Ed25519 açık anahtarını **derleme öncesi** `NASO_MODEL_PUBLIC_KE
 
 Windows kurulum işi MSI'ı ayrı bir Windows koşucusuna indirir ve varsayılan dizine sessizce kurar. Kurulan uygulamayı, ONNX Runtime dosyalarını ve açılışı denetler. Açılış sınaması, pencere olay döngüsünü ve loopback API'nin yetkisiz isteğe verdiği `401` yanıtını doğrular. [Windows Installer seçenekleri](https://learn.microsoft.com/en-us/windows/win32/msi/standard-installer-command-line-options)
 
+macOS kurulum işi DMG'yi ayrı bir ARM64 koşucusuna indirir, salt okunur bağlar ve `NasoFrame.app` paketini geçici bir `Applications` dizinine kopyalar. Disk imajı çıkarıldıktan sonra paket içindeki ONNX Runtime dosyalarını, uygulama açılışını ve loopback API'nin `401` yanıtını denetler.
+
 macOS imzalama ve noter onayı için tüm sırları birlikte tanımlayın: `APPLE_CERTIFICATE` (base64 P12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (uygulamaya özel parola), `APPLE_TEAM_ID`. Tauri yalnız bu sırlar tamken ilgili ortam değişkenleriyle çalıştırılır. Henüz Apple hesabı olmadığı için imzalı paket denenmedi: ONNX Runtime dylib'i uygulama kaynakları arasında gittiğinden noter onayı ve hardened runtime altında yüklenmesi ayrıca doğrulanmalı (gerekirse dylib `bundle.macOS.frameworks` yoluna taşınıp imzalanır).
 
 Windows için `WINDOWS_CERTIFICATE` (base64 PFX) ve `WINDOWS_CERTIFICATE_PASSWORD` gerekir. CI sertifikayı geçici olarak kullanıcının sertifika deposuna aktarır, thumbprint'i ek Tauri yapılandırmasıyla iletir ve işlem sonunda sertifika ile geçici dosyaları kaldırır. Sırlar eksikse ilgili platform imzasız paket üretir ve CI günlüğüne uyarı yazar. Artifact yüklenmesi sürüm yayımlamaz.

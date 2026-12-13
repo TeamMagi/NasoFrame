@@ -159,3 +159,27 @@ jobs:
           $installers = @(Get-ChildItem -LiteralPath $download -Recurse -File -Filter '*.msi')
           if ($installers.Count -ne 1) { throw "Bir MSI bekleniyordu. Bulunan paket sayısı $($installers.Count)." }
           ./desktop/scripts/test-windows-msi.ps1 -Installer $installers[0].FullName
+
+  macos-install:
+    name: macOS DMG kurulum doğrulaması
+    needs: bundle
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: NasoFrame-macOS-${{ runner.arch }}
+          path: ${{ runner.temp }}/nasoframe-dmg
+      - name: Temiz macOS koşucusunda DMG kur ve uygulamayı aç
+        shell: bash
+        run: |
+          installers=()
+          while IFS= read -r -d '' installer; do
+            installers+=("$installer")
+          done < <(find "$RUNNER_TEMP/nasoframe-dmg" -type f -name '*.dmg' -print0)
+          if (( ${#installers[@]} != 1 )); then
+            echo "Bir DMG bekleniyordu. Bulunan paket sayısı ${#installers[@]}." >&2
+            exit 1
+          fi
+          bash ./desktop/scripts/test-macos-dmg.sh "${installers[0]}"
