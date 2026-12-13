@@ -66,6 +66,7 @@ jobs:
 
   inference:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -95,7 +96,11 @@ jobs:
           ORT_LIBRARY: ${{ matrix.library }}
         run: |
           curl --fail --location --retry 3 -o "$ORT_ARCHIVE" "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/$ORT_ARCHIVE"
-          echo "$ORT_SHA256  $ORT_ARCHIVE" | shasum -a 256 -c
+          if command -v sha256sum >/dev/null; then
+            printf '%s  %s\n' "$ORT_SHA256" "$ORT_ARCHIVE" | sha256sum -c
+          else
+            printf '%s  %s\n' "$ORT_SHA256" "$ORT_ARCHIVE" | shasum -a 256 -c
+          fi
           mkdir -p ort-runtime
           if [[ "$ORT_ARCHIVE" == *.zip ]]; then
             unzip -q "$ORT_ARCHIVE" -d ort-runtime
