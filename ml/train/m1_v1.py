@@ -48,6 +48,33 @@ def _save_checkpoint(checkpoint: dict, out: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _capture_rng_state(train_generator: torch.Generator, val_generator: torch.Generator) -> dict:
+    """Keep RNG state compatible with torch.load(weights_only=True)."""
+    numpy_state = np.random.get_state()
+    return {
+        "torch": torch.get_rng_state(),
+        "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+        "numpy": (numpy_state[0], numpy_state[1].tolist(), *numpy_state[2:]),
+        "python": random.getstate(),
+        "train_generator": train_generator.get_state(),
+        "val_generator": val_generator.get_state(),
+    }
+
+
+def _restore_rng_state(state: dict, train_generator: torch.Generator,
+                       val_generator: torch.Generator) -> None:
+    """Restore after model initialization and before creating loader iterators."""
+    torch.set_rng_state(state["torch"])
+    if state["cuda"] and torch.cuda.is_available():
+        for index, cuda_state in enumerate(state["cuda"][:torch.cuda.device_count()]):
+            torch.cuda.set_rng_state(cuda_state, index)
+    numpy_state = state["numpy"]
+    np.random.set_state((numpy_state[0], np.asarray(numpy_state[1], dtype=np.uint32), *numpy_state[2:]))
+    random.setstate(state["python"])
+    train_generator.set_state(state["train_generator"])
+    val_generator.set_state(state["val_generator"])
+
+
 @torch.no_grad()
 def evaluate_m1_v1(
     model: M1UNet,
@@ -87,6 +114,7 @@ def train_m1_v1(
     base=32,
     num_workers=0,
     tracking_uri=None,
+    resume=False,
 ) -> dict:
     """En iyi doğrulama checkpoint'ini, metrikleri ve epoch geçmişini döndür."""
     started = time.perf_counter()
@@ -103,6 +131,32 @@ def train_m1_v1(
         raise RuntimeError("CUDA istendi ancak CUDA kullanılamıyor; CPU için --device cpu kullanın")
     use_amp = target.type == "cuda"
     out = Path(out)
+    state_path = Path(f"{out}.state.pt")
+
+    manifest, samples = load_synth_snapshot(Path(snapshot))
+    version = manifest.get("version")
+    if not isinstance(version, str) or not version:
+        raise ValueError("Snapshot manifest.version boş olmayan bir metin olmalı")
+    training_args = {
+        "snapshot": str(Path(snapshot).resolve()), "out": str(out.resolve()),
+        "epochs": epochs, "batch_size": batch_size, "size": size, "lr": lr,
+        "seed": seed, "base": base, "dataset_version": version,
+        "tracking_uri": tracking_uri, "device": str(target), "num_workers": num_workers,
+    }
+    saved_state = None
+    if resume and state_path.exists():
+        saved_state = torch.load(state_path, map_location="cpu", weights_only=True)
+        for name, value in training_args.items():
+            if name not in {"device", "num_workers"} and saved_state["args"].get(name) != value:
+                raise ValueError(
+                    f"Devam etme argümanı uyuşmuyor: {name} "
+                    f"(kayıtlı={saved_state['args'].get(name)!r}, istenen={value!r})"
+                )
+        if saved_state["epoch"] >= epochs:
+            print(f"Eğitim zaten tamamlandı ({saved_state['epoch']}/{epochs} epoch).", flush=True)
+            return {"metrics": saved_state["best_metrics"], "checkpoint": str(out),
+                    "epoch": saved_state["best_epoch"], "history": saved_state["history"],
+                    "duration_seconds": time.perf_counter() - started}
 
     random.seed(seed)
     np.random.seed(seed)
@@ -111,11 +165,6 @@ def train_m1_v1(
         torch.cuda.manual_seed_all(seed)
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
-
-    manifest, samples = load_synth_snapshot(Path(snapshot))
-    version = manifest.get("version")
-    if not isinstance(version, str) or not version:
-        raise ValueError("Snapshot manifest.version boş olmayan bir metin olmalı")
     model_meta: dict = {}
     raw_model = manifest.get("model")
     if isinstance(raw_model, dict):
@@ -133,14 +182,16 @@ def train_m1_v1(
     val_data = SynthM1Dataset([s for s in samples if s.split == "validation"], size, False, seed)
     if not len(train_data) or not len(val_data):
         raise ValueError("Snapshot boş olmayan train ve validation kümeleri içermeli")
+    train_generator = torch.Generator().manual_seed(seed)
+    val_generator = torch.Generator().manual_seed(seed)
     train_loader = DataLoader(
         train_data, batch_size=batch_size, shuffle=True, num_workers=num_workers,
-        generator=torch.Generator().manual_seed(seed), worker_init_fn=_seed_worker,
+        generator=train_generator, worker_init_fn=_seed_worker,
         pin_memory=use_amp,
     )
     val_loader = DataLoader(
         val_data, batch_size=batch_size, shuffle=False, num_workers=num_workers,
-        generator=torch.Generator().manual_seed(seed), worker_init_fn=_seed_worker,
+        generator=val_generator, worker_init_fn=_seed_worker,
         pin_memory=use_amp,
     )
     model = M1UNet(base=base).to(target)
@@ -148,8 +199,18 @@ def train_m1_v1(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
     scaler = torch.amp.GradScaler("cuda") if use_amp else None
     best_metrics, best_epoch, history = None, 0, []
+    completed_epoch = 0
+    if saved_state is not None:
+        model.load_state_dict(saved_state["model_state_dict"])
+        optimizer.load_state_dict(saved_state["optimizer_state_dict"])
+        scheduler.load_state_dict(saved_state["scheduler_state_dict"])
+        if scaler is not None and saved_state["scaler_state_dict"] is not None:
+            scaler.load_state_dict(saved_state["scaler_state_dict"])
+        best_metrics, best_epoch = saved_state["best_metrics"], saved_state["best_epoch"]
+        history, completed_epoch = saved_state["history"], saved_state["epoch"]
+        _restore_rng_state(saved_state["rng_state"], train_generator, val_generator)
 
-    for epoch in range(1, epochs + 1):
+    for epoch in range(completed_epoch + 1, epochs + 1):
         train_data.set_epoch(epoch - 1)
         val_data.set_epoch(epoch - 1)
         model.train()
@@ -192,6 +253,16 @@ def train_m1_v1(
             }, out)
             best_metrics, best_epoch = metrics, epoch
         scheduler.step()
+        _save_checkpoint({
+            "epoch": epoch,
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "scheduler_state_dict": scheduler.state_dict(),
+            "scaler_state_dict": scaler.state_dict() if scaler is not None else None,
+            "best_metrics": best_metrics, "best_epoch": best_epoch,
+            "args": training_args, "history": history,
+            "rng_state": _capture_rng_state(train_generator, val_generator),
+        }, state_path)
         print(f"Epoch {epoch}/{epochs}: eğitim kaybı={train_loss:.6f}, "
               f"doğrulama kaybı={metrics['loss']:.6f}, "
               f"ortalama normal açısı={metrics['normal_angle_mean_deg']:.4f}°", flush=True)
@@ -224,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", type=int, default=32)
     parser.add_argument("--num-workers", type=int, default=0)
     parser.add_argument("--tracking-uri", default=None)
+    parser.add_argument("--resume", action="store_true", help="<out>.state.pt varsa son tamamlanan epoch'tan devam et")
     args = parser.parse_args(argv)
     try:
         result = train_m1_v1(**vars(args))

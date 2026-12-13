@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import math
+import random
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -146,6 +147,140 @@ class M1V1TrainTests(unittest.TestCase):
         self.assertGreater(summary["duration_seconds"], 0)
         self.assertIn("normal_angle_mean_deg", summary["metrics"])
         self.assertIsNone(torch.load(out, weights_only=True)["nose_region_id"])
+
+    def test_epoch_resume_matches_uninterrupted_training_exactly(self):
+        options = {"epochs": 2, "batch_size": 4, "size": 32, "base": 2,
+                   "seed": 17, "device": "cpu", "tracking_uri": "http://127.0.0.1:5000"}
+        full_out, resumed_out = self.root / "full.pt", self.root / "resumed.pt"
+        draws = []
+
+        def evaluate_with_random_draws(*args, **kwargs):
+            # Exercise all global RNG streams, even though this model has no dropout.
+            draws.append((random.random(), float(np.random.random()), float(torch.rand(()))))
+            return evaluate_m1_v1(*args, **kwargs)
+
+        with redirect_stdout(io.StringIO()), \
+                patch("ml.train.m1_v1.evaluate_m1_v1", side_effect=evaluate_with_random_draws), \
+                patch("ml.train.m1_v1.log_model_run", return_value="full-run") as log:
+            full = train_m1_v1(self.snapshot, full_out, **options)
+            log.assert_called_once()
+        full_draws = draws[:]
+        draws.clear()
+
+        def interrupt_after_first_epoch(checkpoint, path):
+            _save_checkpoint(checkpoint, path)
+            if path == Path(f"{resumed_out}.state.pt") and checkpoint["epoch"] == 1:
+                raise OSError("Test interruption after epoch 1")
+
+        with redirect_stdout(io.StringIO()), \
+                patch("ml.train.m1_v1.evaluate_m1_v1", side_effect=evaluate_with_random_draws), \
+                patch("ml.train.m1_v1._save_checkpoint", side_effect=interrupt_after_first_epoch), \
+                patch("ml.train.m1_v1.log_model_run") as log:
+            with self.assertRaisesRegex(OSError, "Test interruption"):
+                train_m1_v1(self.snapshot, resumed_out, **options)
+            log.assert_not_called()
+        partial = torch.load(f"{resumed_out}.state.pt", weights_only=True)
+        self.assertEqual(partial["epoch"], 1)
+        self.assertEqual(partial["args"]["epochs"], 2)
+        self.assertEqual(partial["args"]["dataset_version"], self.manifest["version"])
+        self.assertEqual(partial["args"]["device"], "cpu")
+        self.assertEqual(partial["args"]["num_workers"], 0)
+        self.assertEqual(partial["scheduler_state_dict"]["last_epoch"], 1)
+        self.assertIsNone(partial["scaler_state_dict"])
+
+        argv = ["--snapshot", str(self.snapshot), "--out", str(resumed_out), "--resume",
+                "--num-workers", "1"]
+        for name, value in options.items():
+            argv.extend([f"--{name.replace('_', '-')}", str(value)])
+        output = io.StringIO()
+        with redirect_stdout(output), \
+                patch("ml.train.m1_v1.evaluate_m1_v1", side_effect=evaluate_with_random_draws), \
+                patch("ml.train.m1_v1.log_model_run", return_value="resumed-run") as log:
+            self.assertEqual(main(argv), 0)
+            log.assert_called_once()
+            self.assertEqual(log.call_args.kwargs["metrics"], full["metrics"])
+        self.assertEqual(draws, full_draws)
+        self.assertNotIn("Epoch 1/2:", output.getvalue())
+        self.assertIn("Epoch 2/2:", output.getvalue())
+        summary = json.loads(output.getvalue().splitlines()[-1])
+        self.assertEqual(summary["metrics"], full["metrics"])
+        self.assertEqual(summary["epoch"], full["epoch"])
+
+        def assert_identical(actual, expected):
+            if isinstance(expected, torch.Tensor):
+                self.assertTrue(torch.equal(actual, expected))
+            elif isinstance(expected, dict):
+                self.assertEqual(actual.keys(), expected.keys())
+                for key in expected:
+                    assert_identical(actual[key], expected[key])
+            elif isinstance(expected, (list, tuple)):
+                self.assertEqual(len(actual), len(expected))
+                for item, reference in zip(actual, expected):
+                    assert_identical(item, reference)
+            else:
+                self.assertEqual(actual, expected)
+
+        full_best = torch.load(full_out, weights_only=True)
+        resumed_best = torch.load(resumed_out, weights_only=True)
+        assert_identical(resumed_best, full_best)
+        full_state = torch.load(f"{full_out}.state.pt", weights_only=True)
+        resumed_state = torch.load(f"{resumed_out}.state.pt", weights_only=True)
+        self.assertEqual(resumed_state["args"]["num_workers"], 1)
+        for key in ("epoch", "history", "model_state_dict", "optimizer_state_dict",
+                    "scheduler_state_dict", "rng_state", "best_metrics", "best_epoch"):
+            assert_identical(resumed_state[key], full_state[key])
+
+    def test_resume_rejects_mismatched_arguments_and_dataset_version(self):
+        out = self.root / "mismatch.pt"
+        options = {"epochs": 1, "batch_size": 4, "size": 32, "base": 2, "seed": 17,
+                   "lr": 1e-3, "device": "cpu"}
+        with redirect_stdout(io.StringIO()):
+            train_m1_v1(self.snapshot, out, **options)
+        for name, value in {"epochs": 2, "batch_size": 2, "size": 64, "base": 4,
+                            "seed": 18, "lr": 2e-3, "tracking_uri": "different"}.items():
+            with self.subTest(argument=name), \
+                    patch("ml.train.m1_v1.M1UNet") as model, \
+                    self.assertRaisesRegex(ValueError, f"Devam etme argümanı uyuşmuyor: {name}"):
+                train_m1_v1(self.snapshot, out, resume=True, **{**options, name: value})
+            model.assert_not_called()
+        manifest = {**self.manifest, "version": "different-dataset-version"}
+        (self.snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Devam etme argümanı uyuşmuyor: dataset_version"):
+            train_m1_v1(self.snapshot, out, resume=True, **options)
+
+    def test_resume_missing_state_starts_fresh_completed_state_is_noop_and_restart_overwrites(self):
+        out = self.root / "restart.pt"
+        state_path = Path(f"{out}.state.pt")
+        options = {"epochs": 1, "batch_size": 4, "size": 32, "base": 2, "device": "cpu"}
+        self.assertFalse(state_path.exists())
+        with redirect_stdout(io.StringIO()):
+            first = train_m1_v1(self.snapshot, out, resume=True, **options)
+        previous = (out.read_bytes(), state_path.read_bytes())
+        timestamps = (out.stat().st_mtime_ns, state_path.stat().st_mtime_ns)
+        output = io.StringIO()
+        with redirect_stdout(output), patch("ml.train.m1_v1.M1UNet") as model, \
+                patch("ml.train.m1_v1.DataLoader") as loader, \
+                patch("ml.train.m1_v1._save_checkpoint") as save, \
+                patch("ml.train.m1_v1.log_model_run") as log:
+            self.assertEqual(main([
+                "--snapshot", str(self.snapshot), "--out", str(out), "--resume",
+                "--epochs", "1", "--batch-size", "4", "--size", "32", "--base", "2",
+                "--device", "cpu:0", "--num-workers", "2",
+            ]), 0)
+            model.assert_not_called()
+            loader.assert_not_called()
+            save.assert_not_called()
+            log.assert_not_called()
+        self.assertIn("Eğitim zaten tamamlandı", output.getvalue())
+        self.assertEqual(json.loads(output.getvalue().splitlines()[-1])["metrics"], first["metrics"])
+        self.assertEqual((out.read_bytes(), state_path.read_bytes()), previous)
+        self.assertEqual((out.stat().st_mtime_ns, state_path.stat().st_mtime_ns), timestamps)
+        with redirect_stdout(io.StringIO()):
+            restarted = train_m1_v1(self.snapshot, out, **{**options, "seed": 123})
+        state = torch.load(state_path, weights_only=True)
+        self.assertEqual(state["args"]["seed"], 123)
+        self.assertEqual(state["history"], restarted["history"])
+        self.assertEqual(len(state["history"]), 1)
 
     def test_unavailable_cuda_fails_before_loading_snapshot(self):
         with patch("ml.train.m1_v1.torch.cuda.is_available", return_value=False), \
