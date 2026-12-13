@@ -150,22 +150,26 @@ async fn create_job(
     ApiJson(request): ApiJson<JobRequest>,
 ) -> Result<Response, ApiError> {
     // Dosya deposu kimlikleri 32 onaltılık karakterdir; diğer kaynaklar (ör. fake:)
-    // telefon yüklemesi olamaz. mark_bound yalnız tamamlanmış yüklemeleri değiştirir.
+    // telefon yüklemesi olamaz.
     let files: Vec<_> = request
         .media
         .iter()
         .map(|media| media.file_id.clone())
         .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .collect();
-    // İstemci bağlantısı kesilse de kabul ile bağlama arasındaki işlem tamamlanır.
+    // İstemci bağlantısı kesilse de bağlama, kabul ve gerekirse geri alma tamamlanır.
     let status = tokio::spawn(async move {
-        let status = queue_call(state.queue, move |queue| queue.submit(request)).await?;
-        if let Some(link) = state.link {
-            for file in files {
-                link.mark_bound(&file).await?;
-            }
+        let binding = match &state.link {
+            Some(link) => Some(link.bind_for_job(&files).await?),
+            None => None,
+        };
+        let result = queue_call(state.queue, move |queue| queue.submit(request)).await;
+        if result.is_err()
+            && let (Some(link), Some(binding)) = (&state.link, binding)
+        {
+            link.unmark_bound(binding).await?;
         }
-        Ok::<_, ApiError>(status)
+        result
     })
     .await
     .map_err(|_| QueueError::Storage)??;

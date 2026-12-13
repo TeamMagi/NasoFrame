@@ -26,6 +26,9 @@ pub enum LinkError {
     /// Kayıt bulunamadı.
     #[error("Kayıt bulunamadı.")]
     NotFound,
+    /// Yüklemenin durumu bu işleme izin vermiyor.
+    #[error("Yükleme durumu işlemle çelişiyor.")]
+    Conflict,
 }
 
 /// Telefona dönen HTTP durumu ve sabit, gizli değer içermeyen mesaj.

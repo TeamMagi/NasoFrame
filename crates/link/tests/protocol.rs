@@ -756,13 +756,13 @@ async fn interrupted_upload_resumes_after_restart_and_keeps_exact_bytes() {
     assert!(!service.mark_bound(&"a".repeat(32)).await.unwrap());
     assert!(service.uploads().await.unwrap()[0].bound);
     assert_eq!(member.status(&id).await.text("state"), "complete");
-    service.delete_upload(&id).await.unwrap();
-    assert_eq!(member.status(&id).await.status, 404);
+    assert!(service.delete_upload(&id).await.is_err());
+    assert_eq!(member.status(&id).await.status, 200);
     service.shutdown().await;
     drop(service);
 
     let files = FileStore::open_with_key(directory.path(), &KEY).unwrap();
-    // İşe bağlanan dosya yükleme kaydı silinse de işin mülkiyetinde kalır.
+    // İşe bağlanan yükleme ve dosyası masaüstü silme isteğinden sonra korunur.
     assert_eq!(files.read(&file).unwrap(), data.as_slice());
 }
 
@@ -1068,5 +1068,166 @@ async fn a_timed_out_chunk_never_advances_the_offset() {
     assert_eq!(read_reply(&mut stream).await.unwrap().status, 408);
     assert_eq!(member.status(id).await.body["offset"], 0);
     assert_eq!(member.patch(id, 0, PNG).await.text("state"), "complete");
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn failed_records_are_bounded_and_oldest_is_evicted() {
+    let (directory, clock, service) = start().await;
+    let member = join(&service).await;
+    let mut first = String::new();
+    for index in 0..33 {
+        let created = member.upload(&format!("failed-{index}"), b"invalid").await;
+        assert_eq!(created.status, 200);
+        let id = created.text("upload_id");
+        if index == 0 {
+            first = id.to_owned();
+        }
+        assert_eq!(
+            member.patch(id, 0, b"invalid").await.text("state"),
+            "failed"
+        );
+        clock.advance(1);
+    }
+    assert_eq!(member.status(&first).await.status, 404);
+    service.shutdown().await;
+    drop(service);
+    let store = LinkStore::open_with_key(directory.path(), &KEY).unwrap();
+    assert_eq!(store.uploads().unwrap().len(), 32);
+}
+
+#[tokio::test]
+async fn device_record_limit_rejects_when_no_failed_record_can_be_evicted() {
+    let (_directory, _clock, service) = start().await;
+    let member = join(&service).await;
+    for index in 0..32 {
+        let created = member.upload(&format!("complete-{index}"), PNG).await;
+        assert_eq!(created.status, 200);
+        assert_eq!(
+            member
+                .patch(created.text("upload_id"), 0, PNG)
+                .await
+                .text("state"),
+            "complete"
+        );
+    }
+    assert_eq!(member.upload("device-full", PNG).await.status, 429);
+    assert_eq!(service.uploads().await.unwrap().len(), 32);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn global_record_limit_never_evicts_another_devices_failed_upload() {
+    let (directory, clock, service) = start().await;
+    let mut member = join(&service).await;
+    let created = member.upload("seed", b"invalid").await;
+    assert_eq!(
+        member
+            .patch(created.text("upload_id"), 0, b"invalid")
+            .await
+            .text("state"),
+        "failed"
+    );
+    service.shutdown().await;
+    drop(service);
+    {
+        let store = LinkStore::open_with_key(directory.path(), &KEY).unwrap();
+        let seed = store.upload(created.text("upload_id")).unwrap().unwrap();
+        let device = store.device(&member.id).unwrap().unwrap();
+        for index in 0..8 {
+            let mut owner = device.clone();
+            owner.id = format!("{:032x}", 1000 + index);
+            owner.token_hash = [index as u8; 32];
+            store.insert_device(&owner).unwrap();
+        }
+        for index in 0..255 {
+            let mut record = seed.clone();
+            record.id = format!("{:032x}", index + 1);
+            record.device_id = format!("{:032x}", 1000 + index / 32);
+            store.insert_upload(&record).unwrap();
+        }
+    }
+    let service = open(directory.path(), config(&clock)).await;
+    member.phone.address = service.local_addr().await.unwrap();
+    assert_eq!(member.upload("evicts-own", PNG).await.status, 200);
+    assert_eq!(member.status(created.text("upload_id")).await.status, 404);
+    assert_eq!(member.upload("full", PNG).await.status, 429);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn reopening_removes_pending_chunk_and_assembly_files() {
+    for final_chunk in [false, true] {
+        let (directory, clock, service) = start().await;
+        let member = join(&service).await;
+        let created = member.upload("interrupted-write", PNG).await;
+        let id = created.text("upload_id");
+        service.shutdown().await;
+        drop(service);
+        let pending;
+        {
+            let store = LinkStore::open_with_key(directory.path(), &KEY).unwrap();
+            let files = FileStore::open_with_key(directory.path(), &KEY).unwrap();
+            pending = files.allocate_id().unwrap();
+            let mut record = store.upload(id).unwrap().unwrap();
+            record.pending_file_ids.push(pending.clone());
+            if final_chunk {
+                record.offset = record.size;
+            }
+            store.update_upload(&record).unwrap();
+            // put bitti, kayıt henüz tamamlanmadı: süreç kesintisinin kalıcı durumu.
+            files.put_with_id(&pending, PNG).unwrap();
+        }
+        let service = open(directory.path(), config(&clock)).await;
+        service.shutdown().await;
+        drop(service);
+        let files = FileStore::open_with_key(directory.path(), &KEY).unwrap();
+        assert!(matches!(
+            files.size(&pending),
+            Err(naso_store::StoreError::NotFound)
+        ));
+        assert!(!directory.path().join("blobs").join(&pending).exists());
+        let store = LinkStore::open_with_key(directory.path(), &KEY).unwrap();
+        let record = store.upload(id).unwrap().unwrap();
+        assert!(record.pending_file_ids.is_empty());
+        assert_eq!(record.offset, if final_chunk { record.size } else { 0 });
+        assert_eq!(
+            record.state,
+            if final_chunk {
+                naso_store::UploadState::Failed
+            } else {
+                naso_store::UploadState::Active
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn video_major_brand_must_be_allowlisted() {
+    let (_directory, _clock, service) = start().await;
+    let member = join(&service).await;
+    for brand in [
+        "isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "qt  ", "M4V ", "3gp4",
+        "3gp5", "heic", "heix", "mif1", "msf1", "avif", "avis", "zzzz",
+    ] {
+        let mut data = b"\0\0\0\x18ftyp".to_vec();
+        data.extend_from_slice(brand.as_bytes());
+        let created = member
+            .create(&upload_request(
+                brand,
+                "video",
+                data.len() as u64,
+                &Sha256::digest(&data),
+            ))
+            .await;
+        assert_eq!(created.status, 200);
+        let reply = member.patch(created.text("upload_id"), 0, &data).await;
+        let rejected = ["heic", "heix", "mif1", "msf1", "avif", "avis", "zzzz"].contains(&brand);
+        assert_eq!(
+            reply.text("state"),
+            if rejected { "failed" } else { "complete" },
+            "{brand}"
+        );
+    }
     service.shutdown().await;
 }

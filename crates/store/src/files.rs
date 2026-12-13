@@ -155,17 +155,33 @@ impl FileStore {
         Ok(())
     }
 
-    /// Girdiyi bellekte biriktirmeden şifreler ve kalıcı dosya kimliğini döndürür.
-    pub fn put(&self, mut reader: impl Read) -> Result<String, StoreError> {
+    /// Yazmadan önce yükleme kaydında saklanabilecek rastgele dosya kimliği ayırır.
+    pub fn allocate_id(&self) -> Result<String, StoreError> {
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|_| StoreError::RandomKey)?;
-        let id: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    /// Girdiyi yeni bir kimlikle şifreleyip kalıcı yazar.
+    pub fn put(&self, reader: impl Read) -> Result<String, StoreError> {
+        let id = self.allocate_id()?;
+        self.put_with_id(&id, reader)?;
+        Ok(id)
+    }
+
+    /// Önceden ayrılmış kimlikle yazar; çağıran kimliği yazmadan önce kalıcı kaydetmelidir.
+    /// Kimlik yalnız bir yazma için kullanılmalıdır; mevcut dosya değiştirilmez.
+    pub fn put_with_id(&self, id: &str, mut reader: impl Read) -> Result<(), StoreError> {
+        require_id(id)?;
+        if self.blobs.join(id).try_exists()? {
+            return Err(StoreError::InvalidRecord);
+        }
         let mut key = Zeroizing::new([0; 32]);
         getrandom::fill(&mut key[..]).map_err(|_| StoreError::RandomKey)?;
         let cipher = XChaCha20Poly1305::new((&*key).into());
         let aad = format!("nasoframe/files/v1/blob/{id}");
         let partial = self.blobs.join(format!("{id}.partial"));
-        let final_path = self.blobs.join(&id);
+        let final_path = self.blobs.join(id);
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -237,7 +253,7 @@ impl FileStore {
             }
             return Err(error);
         }
-        Ok(id)
+        Ok(())
     }
 
     /// Kimliğin doğrulanmış düz metnini parça parça okuyan okuyucu açar.
@@ -306,16 +322,19 @@ impl FileStore {
     pub fn delete(&self, id: &str) -> Result<bool, StoreError> {
         require_id(id)?;
         let conn = self.lock()?;
-        if conn.execute("DELETE FROM files WHERE file_id = ?1", [id])? == 0 {
-            return Ok(false);
-        }
+        let existed = conn.execute("DELETE FROM files WHERE file_id = ?1", [id])? != 0;
         crate::checkpoint(&conn);
         match fs::remove_file(self.blobs.join(id)) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        Ok(true)
+        match fs::remove_file(self.blobs.join(format!("{id}.partial"))) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(existed)
     }
 }
 

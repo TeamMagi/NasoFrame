@@ -27,11 +27,13 @@ pub(crate) const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 const VIDEO_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const TOTAL_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 const ACTIVE_PER_DEVICE: usize = 16;
+const RECORDS_PER_DEVICE: usize = 32;
+const RECORDS_TOTAL: usize = 256;
 /// Çok küçük parçalarla dosya deposunun doldurulmasını önler (2 GiB, 4 MiB parçayla 512).
 const MAX_CHUNKS: usize = 4096;
 const PARTIAL_SECONDS: u64 = 24 * 60 * 60;
 const COMPLETE_SECONDS: u64 = 30 * 24 * 60 * 60;
-const SIGNATURE_BYTES: usize = 8;
+const SIGNATURE_BYTES: usize = 12;
 
 /// Masaüstünün gördüğü tamamlanmış yükleme.
 #[derive(Clone, Serialize)]
@@ -157,7 +159,10 @@ fn due(upload: &LinkUpload, device_exists: bool, now: u64) -> Due {
     };
     if expired {
         Due::Delete
-    } else if upload.state != UploadState::Active && !upload.chunk_file_ids.is_empty() {
+    } else if !upload.pending_file_ids.is_empty()
+        || (upload.state == UploadState::Active && upload.offset == upload.size)
+        || (upload.state != UploadState::Active && !upload.chunk_file_ids.is_empty())
+    {
         Due::Chunks
     } else {
         Due::Nothing
@@ -170,7 +175,26 @@ fn has_signature(kind: MediaKind, head: &[u8]) -> bool {
             head.starts_with(b"\xFF\xD8\xFF") || head.starts_with(b"\x89PNG\r\n\x1A\n")
         }
         // MP4 ve MOV: ISO temel medya dosyasının ilk kutusu `ftyp`.
-        MediaKind::Video => head.get(4..8) == Some(b"ftyp".as_slice()),
+        MediaKind::Video => {
+            head.get(4..8) == Some(b"ftyp".as_slice())
+                && matches!(
+                    head.get(8..12),
+                    Some(
+                        b"isom"
+                            | b"iso2"
+                            | b"iso4"
+                            | b"iso5"
+                            | b"iso6"
+                            | b"mp41"
+                            | b"mp42"
+                            | b"avc1"
+                            | b"qt  "
+                            | b"M4V "
+                            | b"3gp4"
+                            | b"3gp5"
+                    )
+                )
+        }
     }
 }
 
@@ -305,6 +329,41 @@ impl Shared {
                 "Yükleme alanı dolu; bilgisayarda bekleyen yüklemeleri işleyin ya da silin.",
             ));
         }
+        // Aynı core kilidinde sayım, Failed tahliyesi ve ekleme atomiktir.
+        loop {
+            let records = core.store.uploads()?;
+            if records.len() < RECORDS_TOTAL
+                && records.iter().filter(|u| u.device_id == device_id).count() < RECORDS_PER_DEVICE
+            {
+                break;
+            }
+            let oldest = records
+                .iter()
+                .filter(|u| u.device_id == device_id && u.state == UploadState::Failed)
+                .min_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+            let Some(oldest) = oldest else {
+                return Err(UploadError::refused(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Saklanan yükleme kaydı sınırı dolu.",
+                ));
+            };
+            // core eldeyken beklenmez; kilit sırasını ters çevirmemek için yalnız try_lock.
+            let Some(_lock) = self.locks.try_lock(&oldest.id) else {
+                return Err(UploadError::refused(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Yükleme temizliği sürüyor; yeniden deneyin.",
+                ));
+            };
+            for id in oldest
+                .chunk_file_ids
+                .iter()
+                .chain(&oldest.pending_file_ids)
+                .chain(oldest.file_id.iter())
+            {
+                self.files.delete(id)?;
+            }
+            core.store.delete_upload(&oldest.id)?;
+        }
         let now = self.config.clock.now();
         let upload = LinkUpload {
             id: random_hex::<16>()?,
@@ -316,6 +375,7 @@ impl Shared {
             sha256: new.sha256,
             offset: 0,
             chunk_file_ids: Vec::new(),
+            pending_file_ids: Vec::new(),
             state: UploadState::Active,
             file_id: None,
             created_at: now,
@@ -367,25 +427,26 @@ impl Shared {
                 "Parça sayısı sınırı aşıldı; daha büyük parçalarla yeniden başlayın.",
             ));
         }
-        // `put` diske eşitlemeden dönmez; konum ancak bundan sonra ilerler.
-        let chunk_id = {
+        // Kimlik diske yazımdan ÖNCE kalıcıdır; süreç kapanırsa sweep bunu siler.
+        self.drop_pending(&mut upload)?;
+        let chunk_id = self.files.allocate_id()?;
+        upload.pending_file_ids.push(chunk_id.clone());
+        self.commit(device_id, &upload)?;
+        {
             let core = self.core.blocking_lock();
             authorize(&core, device_id)?;
-            self.files.put(chunk)?
-        };
-        upload.chunk_file_ids.push(chunk_id.clone());
+            self.files.put_with_id(&chunk_id, chunk)?;
+        }
+        upload.chunk_file_ids.push(chunk_id);
+        upload.pending_file_ids.clear();
         upload.offset += chunk.len() as u64;
         upload.updated_at = self.config.clock.now();
-        let stored = if upload.offset < upload.size {
-            self.commit(device_id, &upload).map(|()| upload)
+        self.commit(device_id, &upload)?;
+        if upload.offset < upload.size {
+            Ok(upload)
         } else {
             self.finish(device_id, upload)
-        };
-        if stored.is_err() {
-            // Kayda geçmeyen parça tutulmaz; konum eski yerinde kalır.
-            let _ = self.files.delete(&chunk_id);
         }
-        stored
     }
 
     fn commit(&self, device_id: &str, upload: &LinkUpload) -> Result<(), UploadError> {
@@ -400,13 +461,17 @@ impl Shared {
         // İptal ve son dosyanın yazılması aynı kilit altında sıralanır.
         let core = self.core.blocking_lock();
         authorize(&core, device_id)?;
+        let file_id = self.files.allocate_id()?;
+        upload.pending_file_ids.push(file_id.clone());
+        core.store.update_upload(&upload)?;
         let (written, rejected) = {
             let mut assembly = Assembly::new(&self.files, &upload);
-            let written = self.files.put(&mut assembly);
+            let written = self.files.put_with_id(&file_id, &mut assembly);
             (written, assembly.rejected)
         };
         match written {
-            Ok(file_id) => {
+            Ok(()) => {
+                upload.pending_file_ids.clear();
                 upload.state = UploadState::Complete;
                 upload.file_id = Some(file_id.clone());
                 // Kayıt kalıcı yazılamazsa yeni dosya da tutulmaz.
@@ -417,6 +482,7 @@ impl Shared {
             }
             Err(_) if rejected => {
                 upload.state = UploadState::Failed;
+                // put_with_id hata halinde dosyayı siler; kimlik yine kurtarmada izlenir.
                 core.store.update_upload(&upload)?;
             }
             Err(error) => return Err(error.into()),
@@ -424,6 +490,16 @@ impl Shared {
         drop(core);
         self.drop_chunks(&mut upload);
         Ok(upload)
+    }
+
+    /// Yarım kalan yazmaları siler; silinemeyen kimlik kalıcı kayıtta kalır.
+    fn drop_pending(&self, upload: &mut LinkUpload) -> Result<(), LinkError> {
+        for id in &upload.pending_file_ids {
+            self.files.delete(id)?;
+        }
+        upload.pending_file_ids.clear();
+        self.core.blocking_lock().store.update_upload(upload)?;
+        Ok(())
     }
 
     /// Gereksiz parçaları siler; silinemeyen kayıtta kalır ve temizlik yeniden dener.
@@ -440,7 +516,7 @@ impl Shared {
     /// Çağıran yüklemenin kilidini tutar.
     fn discard(&self, upload: &LinkUpload) -> Result<(), LinkError> {
         // Yarıda kalırsa kayıt durur ve silme yeniden denenir.
-        for id in &upload.chunk_file_ids {
+        for id in upload.chunk_file_ids.iter().chain(&upload.pending_file_ids) {
             self.files.delete(id)?;
         }
         if upload.state != UploadState::Bound
@@ -506,7 +582,41 @@ impl Shared {
     /// Masaüstünün sildiği yükleme. Çağıran yüklemenin kilidini tutar.
     pub(crate) fn remove_upload(&self, id: &str) -> Result<(), LinkError> {
         let upload = self.core.blocking_lock().store.upload(id)?;
-        self.discard(&upload.ok_or(LinkError::NotFound)?)
+        let upload = upload.ok_or(LinkError::NotFound)?;
+        if upload.state == UploadState::Bound {
+            return Err(LinkError::Conflict);
+        }
+        self.discard(&upload)
+    }
+
+    /// İş kabul edilirken kilit tutulur; yalnız bu kabulün yaptığı geçiş geri alınır.
+    pub(crate) fn bind_for_job(&self, id: &str, file_id: &str) -> Result<bool, LinkError> {
+        let core = self.core.blocking_lock();
+        let mut upload = core.store.upload(id)?.ok_or(LinkError::NotFound)?;
+        if upload.file_id.as_deref() != Some(file_id) {
+            return Err(LinkError::Conflict);
+        }
+        self.files.size(file_id)?;
+        match upload.state {
+            UploadState::Complete => {
+                upload.state = UploadState::Bound;
+                core.store.update_upload(&upload)?;
+                Ok(true)
+            }
+            UploadState::Bound => Ok(false),
+            _ => Err(LinkError::Conflict),
+        }
+    }
+
+    /// Çağıran yükleme kilidini iş kabulü boyunca tutar.
+    pub(crate) fn unbind_upload(&self, id: &str) -> Result<(), LinkError> {
+        let core = self.core.blocking_lock();
+        let mut upload = core.store.upload(id)?.ok_or(LinkError::NotFound)?;
+        if upload.state == UploadState::Bound {
+            upload.state = UploadState::Complete;
+            core.store.update_upload(&upload)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn upload_of_file(&self, file_id: &str) -> Result<Option<String>, LinkError> {
@@ -584,6 +694,12 @@ impl Shared {
             let exists = core.store.device(&upload.device_id)?.is_some();
             (upload, exists)
         };
+        self.drop_pending(&mut upload)?;
+        if upload.state == UploadState::Active && upload.offset == upload.size {
+            // Son parça kalıcı, birleştirme kesilmiş: yeniden oluşturma gerekir.
+            upload.state = UploadState::Failed;
+            self.core.blocking_lock().store.update_upload(&upload)?;
+        }
         match due(&upload, device_exists, self.config.clock.now()) {
             Due::Delete => self.discard(&upload),
             Due::Chunks => {
@@ -649,6 +765,7 @@ mod tests {
             sha256: [0; 32],
             offset: 0,
             chunk_file_ids: vec!["3".repeat(32); chunks],
+            pending_file_ids: Vec::new(),
             state,
             file_id: None,
             created_at: 1000,
@@ -685,12 +802,13 @@ mod tests {
     fn signatures_must_match_the_media_kind() {
         let jpeg = b"\xFF\xD8\xFF\xE0\0\0\0\0";
         let png = b"\x89PNG\r\n\x1A\n";
-        let mp4 = b"\0\0\0\x18ftyp";
+        let mp4 = b"\0\0\0\x18ftypisom";
         for head in [&jpeg[..], png] {
             assert!(has_signature(MediaKind::Photo, head));
             assert!(!has_signature(MediaKind::Video, head));
         }
         assert!(has_signature(MediaKind::Video, mp4));
+        assert!(!has_signature(MediaKind::Video, &mp4[..8]));
         assert!(!has_signature(MediaKind::Photo, mp4));
         for kind in [MediaKind::Photo, MediaKind::Video] {
             assert!(!has_signature(kind, b""));

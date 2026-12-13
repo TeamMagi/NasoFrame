@@ -11,7 +11,7 @@ use std::{
 
 use naso_store::{DeviceState, FileStore, LinkStore};
 use tokio::{
-    sync::{Mutex, Semaphore, oneshot, watch},
+    sync::{Mutex, OwnedMutexGuard, Semaphore, oneshot, watch},
     task::JoinHandle,
 };
 use zeroize::Zeroizing;
@@ -144,6 +144,13 @@ pub struct LinkService {
     stop: watch::Sender<bool>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
     shutdown: Mutex<()>,
+}
+
+/// İş kabul edilene ya da reddedilene kadar yükleme kilitlerini tutar.
+/// Kabulde değer bırakılır; ret durumunda `unmark_bound` ile geri alınır.
+pub struct UploadBinding {
+    changed: Vec<String>,
+    _locks: Vec<OwnedMutexGuard<()>>,
 }
 
 impl LinkService {
@@ -287,7 +294,7 @@ impl LinkService {
         self.shared.blocking(Shared::completed_uploads).await
     }
 
-    /// Yüklemeyi siler; işe bağlanmış dosyanın kendisi korunur.
+    /// Yüklemeyi siler; işe bağlanmış yükleme için `Conflict` döner.
     pub async fn delete_upload(&self, id: &str) -> Result<(), LinkError> {
         check_id(id)?;
         let lock = self.shared.locks.lock(id).await;
@@ -318,6 +325,73 @@ impl LinkService {
             .blocking(move |shared| {
                 let _lock = lock;
                 shared.bind_upload(&id, &file)
+            })
+            .await
+    }
+
+    /// İş kuyruğuna yazılmadan önce dosyaları bağlar ve yükleme kilitlerini tutar.
+    pub async fn bind_for_job(&self, file_ids: &[String]) -> Result<UploadBinding, LinkError> {
+        let files = file_ids.to_vec();
+        let mut uploads = self
+            .shared
+            .blocking(move |shared| {
+                let mut uploads = Vec::new();
+                for file in files {
+                    check_id(&file)?;
+                    if let Some(id) = shared.upload_of_file(&file)? {
+                        uploads.push((id, file));
+                    } else {
+                        // Kayıt silindiyse dosya da silinmiştir; artık normal dosya sayılamaz.
+                        shared.files.size(&file)?;
+                    }
+                }
+                Ok::<_, LinkError>(uploads)
+            })
+            .await?;
+        uploads.sort();
+        uploads.dedup();
+        let mut locks = Vec::new();
+        for (id, _) in &uploads {
+            locks.push(self.shared.locks.lock(id).await);
+        }
+        self.shared
+            .blocking(move |shared| {
+                let mut binding = UploadBinding {
+                    changed: Vec::new(),
+                    _locks: locks,
+                };
+                for (id, file) in uploads {
+                    match shared.bind_for_job(&id, &file) {
+                        Ok(true) => binding.changed.push(id),
+                        Ok(false) => {}
+                        Err(error) => {
+                            for id in &binding.changed {
+                                shared.unbind_upload(id)?;
+                            }
+                            return Err(error);
+                        }
+                    }
+                }
+                Ok(binding)
+            })
+            .await
+    }
+
+    /// Kuyruk reddinde yalnız bu kabul girişiminin yeni bağladığı yüklemeleri geri alır.
+    pub async fn unmark_bound(&self, binding: UploadBinding) -> Result<(), LinkError> {
+        self.shared
+            .blocking(move |shared| {
+                let mut failure = None;
+                for id in &binding.changed {
+                    if let Err(error) = shared.unbind_upload(id) {
+                        failure = Some(error);
+                    }
+                }
+                drop(binding);
+                match failure {
+                    Some(error) => Err(error),
+                    None => Ok(()),
+                }
             })
             .await
     }
@@ -519,6 +593,7 @@ mod tests {
             sha256: [1; 32],
             offset: 4,
             chunk_file_ids: chunks,
+            pending_file_ids: vec![],
             state,
             file_id: None,
             created_at: SystemClock.now(),

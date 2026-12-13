@@ -136,6 +136,12 @@ impl From<naso_link::LinkError> for ApiError {
     fn from(error: naso_link::LinkError) -> Self {
         use naso_link::LinkError;
         match error {
+            LinkError::Conflict => Self::new(
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "İşe bağlı yükleme silinemez ya da yükleme artık kullanılamıyor.",
+                false,
+            ),
             LinkError::NotFound => Self::new(
                 StatusCode::NOT_FOUND,
                 ErrorCode::NotFound,
@@ -243,6 +249,7 @@ mod tests {
     fn link_errors_use_safe_statuses_without_underlying_details() {
         use naso_link::LinkError;
         for (error, status, retryable) in [
+            (LinkError::Conflict, StatusCode::CONFLICT, false),
             (LinkError::NotFound, StatusCode::NOT_FOUND, false),
             (LinkError::Closed, StatusCode::SERVICE_UNAVAILABLE, true),
             (

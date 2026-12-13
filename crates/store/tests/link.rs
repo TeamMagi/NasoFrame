@@ -43,6 +43,7 @@ fn upload(id: &str) -> LinkUpload {
         sha256: [92; 32],
         offset: 50,
         chunk_file_ids: vec!["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into()],
+        pending_file_ids: Vec::new(),
         state: UploadState::Active,
         file_id: None,
         created_at: 100,

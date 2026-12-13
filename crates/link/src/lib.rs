@@ -22,5 +22,5 @@ pub use naso_store::{DevicePlatform, DeviceState};
 pub use pairing::PairingTicket;
 pub use routes::ActiveDevice;
 pub use server::is_local_peer;
-pub use service::{Clock, LinkConfig, LinkService, SystemClock};
+pub use service::{Clock, LinkConfig, LinkService, SystemClock, UploadBinding};
 pub use uploads::UploadInfo;

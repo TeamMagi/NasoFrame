@@ -11,9 +11,9 @@ use axum::Router;
 use common::*;
 use naso_api::{AppState, SESSION_HEADER, SessionToken, router};
 use naso_auth::Role;
-use naso_contracts::MediaKind;
+use naso_contracts::{CaptureValidation, JobId, JobRequest, JobStatusResponse, MediaKind};
 use naso_link::{Clock, LinkConfig, LinkService};
-use naso_queue::MemoryJobQueue;
+use naso_queue::{JobQueue, MemoryJobQueue, QueueError, Subscription};
 use naso_store::{
     DevicePlatform, DeviceState, FileStore, LinkDevice, LinkStore, LinkUpload, UploadState,
 };
@@ -68,6 +68,7 @@ impl Api {
                 sha256: [0; 32],
                 offset: 14,
                 chunk_file_ids: vec![],
+                pending_file_ids: vec![],
                 state: UploadState::Complete,
                 file_id: Some(file_id.clone()),
                 created_at: 1000,
@@ -273,8 +274,9 @@ async fn accepted_job_binds_upload_and_rejected_job_does_not() {
         api.send("DELETE", &format!("/v1/link/uploads/{UPLOAD}"), Value::Null)
             .await
             .status,
-        204
+        409
     );
+    assert!(api.link.uploads().await.unwrap()[0].bound);
     assert!(api.files.read(&api.file_id).is_ok());
     // Telefon dışı dosya kimlikleriyle mevcut iş akışı da çalışır.
     assert_eq!(
@@ -287,6 +289,103 @@ async fn accepted_job_binds_upload_and_rejected_job_does_not() {
         .status,
         202
     );
+    api.link.shutdown().await;
+}
+
+struct PausedQueue {
+    inner: MemoryJobQueue,
+    started: tokio::sync::Notify,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl JobQueue for PausedQueue {
+    fn submit(&self, request: JobRequest) -> Result<JobStatusResponse, QueueError> {
+        self.started.notify_one();
+        self.release.lock().unwrap().recv().unwrap();
+        self.inner.submit(request)
+    }
+    fn status(&self, id: &JobId) -> Result<JobStatusResponse, QueueError> {
+        self.inner.status(id)
+    }
+    fn subscribe(&self, id: &JobId) -> Result<Subscription, QueueError> {
+        self.inner.subscribe(id)
+    }
+    fn result_glb(&self, id: &JobId) -> Result<Arc<[u8]>, QueueError> {
+        self.inner.result_glb(id)
+    }
+    fn request_cancel(&self, id: &JobId) -> Result<JobStatusResponse, QueueError> {
+        self.inner.request_cancel(id)
+    }
+    fn validation(&self, id: &JobId) -> Result<CaptureValidation, QueueError> {
+        self.inner.validation(id)
+    }
+}
+
+#[tokio::test]
+async fn binding_precedes_queue_submit_and_blocks_deletion_until_acceptance() {
+    let mut api = Api::new().await;
+    let (release, receive) = std::sync::mpsc::channel();
+    let queue = Arc::new(PausedQueue {
+        inner: MemoryJobQueue::new(),
+        started: tokio::sync::Notify::new(),
+        release: std::sync::Mutex::new(receive),
+    });
+    api.app = router(AppState::new(queue.clone()).with_link(api.link.clone()));
+    let mut body = serde_json::to_value(job_request()).unwrap();
+    body["media"][0]["file_id"] = json!(api.file_id);
+    let app = api.app.clone();
+    let submit = tokio::spawn(async move {
+        raw(call(
+            &app,
+            "POST",
+            "/v1/jobs",
+            &[],
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .await)
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), queue.started.notified())
+        .await
+        .unwrap();
+    // Kuyruk henüz kabul etmeden bağlıdır; 30 günlük temizlik dosyayı korur.
+    api.clock
+        .0
+        .store(1000 + 31 * 24 * 60 * 60, Ordering::SeqCst);
+    assert!(api.link.uploads().await.unwrap()[0].bound);
+    let delete = api.link.delete_upload(UPLOAD);
+    tokio::pin!(delete);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(25), &mut delete)
+            .await
+            .is_err()
+    );
+    assert!(api.files.read(&api.file_id).is_ok());
+    release.send(()).unwrap();
+    assert_eq!(submit.await.unwrap().status, 202);
+    assert!(matches!(delete.await, Err(naso_link::LinkError::Conflict)));
+    api.link.shutdown().await;
+}
+
+#[tokio::test]
+async fn rejected_reuse_does_not_unbind_a_previously_accepted_upload() {
+    let api = Api::new().await;
+    let mut body = serde_json::to_value(job_request()).unwrap();
+    body["media"][0]["file_id"] = json!(api.file_id);
+    assert_eq!(api.send("POST", "/v1/jobs", body.clone()).await.status, 202);
+    body["schema_version"] = json!(999);
+    assert_eq!(api.send("POST", "/v1/jobs", body).await.status, 400);
+    assert!(api.link.uploads().await.unwrap()[0].bound);
+    api.link.shutdown().await;
+}
+
+#[tokio::test]
+async fn deleted_upload_cannot_be_submitted_as_an_untracked_file() {
+    let api = Api::new().await;
+    let mut body = serde_json::to_value(job_request()).unwrap();
+    body["media"][0]["file_id"] = json!(api.file_id);
+    api.link.delete_upload(UPLOAD).await.unwrap();
+    assert_ne!(api.send("POST", "/v1/jobs", body).await.status, 202);
     api.link.shutdown().await;
 }
 

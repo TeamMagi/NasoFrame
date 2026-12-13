@@ -111,6 +111,9 @@ pub struct LinkUpload {
     pub offset: u64,
     /// Sırayla birleştirilecek şifreli parça dosyalarının kimlikleri.
     pub chunk_file_ids: Vec<String>,
+    /// Dosya yazımından önce kalıcı kaydedilen, henüz sahiplenilmemiş kimlikler.
+    #[serde(default)]
+    pub pending_file_ids: Vec<String>,
     /// Yükleme durumu.
     pub state: UploadState,
     /// Tamamlanan dosyanın dosya deposundaki isteğe bağlı kimliği.
@@ -478,7 +481,7 @@ impl Record for LinkUpload {
         if self.offset > self.size {
             return Err(StoreError::InvalidRecord);
         }
-        for id in &self.chunk_file_ids {
+        for id in self.chunk_file_ids.iter().chain(&self.pending_file_ids) {
             validate_id(id)?;
         }
         if let Some(id) = &self.file_id {
@@ -542,6 +545,7 @@ mod tests {
             sha256: [2; 32],
             offset: 2,
             chunk_file_ids: vec![],
+            pending_file_ids: Vec::new(),
             state: UploadState::Active,
             file_id: None,
             created_at: 1,
@@ -582,12 +586,17 @@ mod tests {
             sha256: [3; 32],
             offset: 5,
             chunk_file_ids: vec![],
+            pending_file_ids: Vec::new(),
             state: UploadState::Complete,
             file_id: Some(ID.into()),
             created_at: 1,
             updated_at: 2,
         };
         store.insert_upload(&record).unwrap();
+        let mut legacy = serde_json::to_value(&record).unwrap();
+        legacy.as_object_mut().unwrap().remove("pending_file_ids");
+        let decoded: LinkUpload = serde_json::from_value(legacy).unwrap();
+        assert!(decoded.pending_file_ids.is_empty());
         assert_eq!(store.reserved_bytes().unwrap(), 5);
         record.state = UploadState::Bound;
         store.update_upload(&record).unwrap();

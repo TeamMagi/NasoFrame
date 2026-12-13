@@ -125,3 +125,9 @@ girmez: geri yükleme iptal edilmiş cihazı diriltemez; cihazlar yeniden eşle�
 - tus protokolünün tamamı: ihtiyaçtan büyük; konum + parça kısmı alındı.
 - Yüklemeyi loopback API'ye eklemek: arayüz API'sinin yalnız localhost kuralını
   bozar.
+
+### Güvenlik düzeltmeleri
+
+`Failed` ve `Bound` dahil saklanan kayıtlar cihaz başına 32, toplam 256 ile sınırlıdır; dolunca yalnız isteği yapan cihazın en eski `Failed` kaydı silinir, yoksa kota hatası döner.
+Yükleme kuyruğa kabulden önce kilit altında işe bağlanır; reddedilirse bağ geri alınır. `Bound` yükleme masaüstünden silinemez (409) ve süre temizliğine girmez.
+Dosya kimlikleri yazımdan önce kalıcı kaydedilir, yarım kalan yazmalar açılışta/temizlikte silinir; video yalnız izin verilen MP4/MOV major brand değerleriyle kabul edilir.

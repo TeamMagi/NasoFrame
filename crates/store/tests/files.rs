@@ -13,6 +13,26 @@ const KEY: [u8; 32] = [71; 32];
 const CHUNK: usize = 64 * 1024;
 const TAG: usize = 16;
 
+#[test]
+fn allocated_id_can_be_written_once_and_missing_index_cleanup_is_retryable() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = FileStore::open_with_key(directory.path(), &KEY).unwrap();
+    let id = store.allocate_id().unwrap();
+    assert!(matches!(store.size(&id), Err(StoreError::NotFound)));
+    store.put_with_id(&id, &b"synthetic"[..]).unwrap();
+    assert!(store.put_with_id(&id, &b"replacement"[..]).is_err());
+    assert_eq!(store.read(&id).unwrap(), b"synthetic");
+    assert!(store.delete(&id).unwrap());
+    // Simulate files left after index deletion, before filesystem removal.
+    let blob = directory.path().join("blobs").join(&id);
+    let partial = directory.path().join("blobs").join(format!("{id}.partial"));
+    fs::write(&blob, b"encrypted synthetic").unwrap();
+    fs::write(&partial, b"partial synthetic").unwrap();
+    assert!(!store.delete(&id).unwrap());
+    assert!(!blob.exists());
+    assert!(!partial.exists());
+}
+
 fn synthetic(size: usize) -> Vec<u8> {
     (0..size).map(|index| (index % 251) as u8).collect()
 }

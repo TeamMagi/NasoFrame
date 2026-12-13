@@ -47,6 +47,7 @@ async fn host_job_creation_persists_upload_binding() {
                 sha256: [0; 32],
                 offset: 14,
                 chunk_file_ids: vec![],
+                pending_file_ids: Vec::new(),
                 state: UploadState::Complete,
                 file_id: Some(file_id.clone()),
                 created_at: now,
