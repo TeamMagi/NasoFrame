@@ -1,6 +1,6 @@
 # Görkem — ML, veri ve değerlendirme: ilerleme durumu
 
-Son güncelleme: 2026-12-12 (Faz 2C kapanışı). Kaynak görev listesi: [URUN_PLANI.md §11.3](../URUN_PLANI.md).
+Son güncelleme: 2026-12-13 (100k sentetik veri ve M1 ölçümü). Kaynak görev listesi: [URUN_PLANI.md §11.3](../URUN_PLANI.md).
 
 ## Devir notu (buradan oku)
 
@@ -9,16 +9,19 @@ Son güncelleme: 2026-12-12 (Faz 2C kapanışı). Kaynak görev listesi: [URUN_P
 sözleşme `manifest.json`'u (`schema_version: 1`) ve model kartıyla üretildi.
 `pytest ml -q`: **395 geçti, 3 atlandı**; `ruff check ml` temiz.
 
-**Sıradaki iş:** M1 kalitesini fit seviyesine çıkarmak (GOR-10), veri setini
-100–300 bine ölçeklemek (GOR-5) ve M6'yı gerçek çekimde doğrulamak. Ayrıntı
-"Açık işler" bölümünde.
+**Sıradaki iş:** GOR-10 kapsamında M1 kapasitesini `base=48/64` ile 100k sette
+denemek, 100k modelini yeni sürüm olarak ONNX paketi yapmak ve M6'yı gerçek
+çekimde doğrulamak. Ayrıntı "Açık işler" bölümünde.
 
 Ham çıktılar bu makinede, Git dışında:
 
 | Ne | Yol |
 |---|---|
 | Ortak sentetik snapshot (4.000 kare; 3.200 eğitim / 800 doğrulama) | `data/synth-flame-v2/37901f809298c4ec4f99cf33e7c79f395b70fe832f2437bdb2433c2c369197ab` |
+| Doğrulanmış pilot snapshot (25.000 kare, 20.000 eğitim / 5.000 doğrulama, 250’şer karelik 100 parça) | `data/synth-flame-v2/6ec4f5fe2c9f528ff1313a3a12d07f75a4dbd840278fb0a176e4cb8fd44e2384` |
+| Doğrulanmış 100k snapshot (100.000 kare; 80.000 eğitim / 20.000 doğrulama) | `data/synth-flame-v2/c20bffece1356712b81e2e0da71691f3c2d86e2c77a0642a2bf77809faf819d1` |
 | M1 v1 checkpoint | `data/m1/m1_v1_flame.pt` (`arch: m1_unet_v1`, `size: 256`, en iyi epoch 20) |
+| M1 100k checkpoint | `data/m1/m1_v1_flame_100k.pt` (`base=32`, 256 px, 20 epoch) |
 | M1 v1 paketi | `models/m1/0.1.0-flame/` (8 dosya; `m1.onnx`, `m1_fp16.onnx`, `manifest.json`, `metrics.json`, `MODEL_CARD.md`, …) |
 | M6 checkpoint | `data/m6/m6_v2_flame.pt` (`arch: m6_net_v2`, `size: 128`, en iyi epoch 20) |
 | M6 paketi | `models/m6/0.2.0-flame/` (8 dosya; `m6.onnx`, `m6_fp16.onnx`, `manifest.json`, `metrics.json`, `MODEL_CARD.md`, …) |
@@ -54,12 +57,12 @@ data/gor3/venv/Scripts/python.exe -m ml.export.m6 --checkpoint data/m6/m6_v2_fla
 | GOR-2 | Gönüllü veri programı | Kısmi (5/10–15) | `docs/gonullu`, `ml/volunteers` | Aydınlatma/rıza metinleri repo içinde Taslak v1 (genel yaygınlaştırma için resmî veri sorumlusu/hukuk onayı bekleniyor); tarama hizmeti akışı ve envanter aracı hazır (fd4659d). İlk turda imzalı pilot rızalarıyla 5 gönüllüden 34 telefon fotoğrafı alındı, kalite/açı ön incelemesi yapıldı (10 Ara 2026). Kalan 5–10 kişi, video ve referans tarama paketleri sonraki çekim turunda eklenecek |
 | GOR-3 | ML altyapısı | ✅ | `ml/infra` | Yerel MLflow oturumu, rızalı içerik özetli veri sürümleme ve CUDA deneme koşusu (8e17b33) |
 | GOR-4 | Sentetik hat v1 | ✅ | `ml/synth` | FLAME 2023 Open yükleyici, şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası ve otomatik etiketler (cf6f8b1, 017e05b, b7c1197) |
-| GOR-5 | Sentetik hat v2 | Kısmi | `ml/synth` | Saç/gözlük/şapka, çoklu ışık/flaş/gölge, artırma, M2 segmentasyonu, shard'lı ve devam ettirilebilir üretim (eb0dec0 + Faz 2C düzeltmeleri). Sürümlü set 4.000 kare; 100–300 bin hedefi için ölçeklendirme sürüyor |
+| GOR-5 | Sentetik hat v2 | ✅ | `ml/synth` | Saç/gözlük/şapka, çoklu ışık/flaş/gölge, artırma, M2 segmentasyonu, shard'lı ve devam ettirilebilir üretim (eb0dec0 + Faz 2C düzeltmeleri). 100.000 karelik v2 snapshot üretildi ve doğrulandı (80.000 eğitim / 20.000 doğrulama). M1 100k doğrulamasında normal 9,30°, UV 8,77 px; 25k→100k artışında azalan getiri görüldü. Şimdilik 100k yeterli; 300k gerekirse yeni görev açılır. |
 | GOR-6 | M1 v1 | ✅ | `ml/train`, `ml/export` | Gerçek FLAME geometrisiyle eğitilen `0.1.0-flame` paketi; metrikler ve bilinen sınırlar aşağıda. Rust `ort` entegrasyon testi SAM-7'de bekliyor |
 | GOR-7 | M6 açı/kalite doğrulayıcı | ✅ | `ml/train`, `ml/export` | `0.2.0-flame` paketi; poz doğruluğu 0,2563 → 0,6050. Kalite sınıflarında acceptable/blurry ayrımı hâlâ zayıf |
 | GOR-8 | Referans set değerlendirme hattı | ✅ | `ml/eval` | Pipeline CLI çıktısından rapor ve gece koşusu (3de6e54) |
 
-Plan işaretleri 2026-12-12'de gerçek sonuçlara göre güncellendi; kısmi işler
+Plan işaretleri 2026-12-13'te gerçek sonuçlara göre güncellendi; kısmi işler
 planda ⬜ kalır.
 
 ## M1 v1 — gerçek FLAME koşusu
@@ -89,6 +92,26 @@ model yalnız sentetik görüntülerle eğitildi ve gerçek fotoğrafta doğrula
 Sonraki adım GOR-10: gerçek taramalarla (NICP) ince ayar. FP16 normal hatası
 5e-2 toleransının içinde; tolerans değeri şu an `metrics.json`'a yazılmıyor,
 sonraki dışa aktarmada `parity` / `fp16_parity` bloğuna `atol` olarak eklenmeli.
+
+### Veri ölçeklendirme ölçümü (4k / 25k / 100k)
+
+Üç model de aynı 100k doğrulama setinde (20.000 kare) ölçüldü. Sızıntı yok:
+25k eğitim ∩ 100k doğrulama boş; 25k doğrulama, 100k doğrulamanın alt kümesi.
+
+| Model | Eğitim karesi | Normal ort. | Normal medyan | UV (px) | UV (mm, tahmini) | Maske IoU | Kayıp |
+|---|---|---|---|---|---|---|---|
+| 4k | 4.000 | 14,33° | 11,50° | 18,99 | 10,39 | 0,898 | 0,246 |
+| 25k | 25.000 | 10,56° | 8,40° | 10,83 | 5,92 | 0,942 | 0,135 |
+| 100k | 80.000 | 9,30° | 7,35° | 8,77 | 4,80 | 0,948 | 0,112 |
+
+Veri hacminin getirisi azalıyor. 25k→100k artışında normal hatası %12, UV
+hatası %19, kayıp %17 düştü; 4k→25k'da normal %26, UV %43 düşmüştü. Eğitim ve
+doğrulama kaybı birbirine yakın (0,106 / 0,112), yani aşırı öğrenme yok. Sıradaki
+kaldıraç model kapasitesi (GOR-10).
+
+Eğitim artık epoch düzeyinde devam ettirilebilir (`--resume`, durum
+`<out>.state.pt`). 100k koşusu `--num-workers 4` ile epoch başına ~12,5 dk sürdü.
+Paketlenmiş M1 hâlâ 0.1.0-flame; 100k modeli henüz paketlenmedi.
 
 ## M6 — mimari düzeltme ve gerçek FLAME koşusu
 
@@ -150,10 +173,9 @@ kullanılmamalı; eşik/etiket dengesi ve gerçek çekim doğrulaması gerekli.
 - **M1:** normal 14,11°, UV 18,99 px (10,39 mm) — fit için zayıf. GOR-10'da
   gerçek taramalarla ince ayar; ayrıca daha büyük/çeşitli sentetik set ve
   gerçek fotoğraf değerlendirmesi. FP16 toleransını `metrics.json`'a yaz.
+  100k sette `base=48/64` dene; 100k modeli yeni sürüm olarak paketle.
 - **M6:** kalite sınıfı dengesi (acceptable/blurry), bazal ve sağ/sol 3-4
   karışıklıkları; gerçek çekimde ve eşik kalibrasyonuyla doğrula.
-- **GOR-5:** 100–300 bin karelik üretimi `--resume-dir` ile ölçeklendir; yeni
-  sürümlü setle M1/M6'yı yeniden eğit.
 - **GOR-2/GOR-11:** 5 gönüllüden 10–15'e çık; video ve referans tarama
   paketlerini, envanter/rıza bağlarını tamamla.
 - **GOR-6:** SAM-7 geldiğinde Rust `ort` ile gerçek model paketi entegrasyon

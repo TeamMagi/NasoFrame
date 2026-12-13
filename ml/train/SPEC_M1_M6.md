@@ -56,6 +56,18 @@ Mevcut `ml/train/m1.py` ve `ml/export/m1.py` (NASOM1V1 provası) değiştirilmez
 - ONNX: giriş `rgb [B,3,256,256]` float32 `[0,1]`; çıkışlar `normal [B,3,256,256]`, `uv [B,2,256,256]`, `confidence [B,1,256,256]`.
   `--fp16` → `m1_fp16.onnx`; GPU hedefi tek görüntü < 50 ms (tek iş parçacıklı CPU ~156 ms ölçüldü).
 
+M1 v1 her epoch sonunda, en iyi checkpoint güncellemesi ve scheduler adımından sonra `<out>.state.pt`
+(ör. `m1.pt.state.pt`) dosyasını geçici dosya + `os.replace` ile atomik olarak yazar. Bu dosya tamamlanan epoch'u,
+model/AdamW/scheduler/GradScaler durumlarını, en iyi metrikleri ve epoch'u, epoch metrik geçmişini, eğitim
+argümanlarını ve Python/NumPy/torch CPU-CUDA ile her iki DataLoader generator'ının RNG durumlarını içerir;
+en iyi checkpoint biçimi değişmez. `--resume` dosya varsa son tamamlanan epoch'un ardından devam eder;
+`epochs` dahil eğitim argümanları, snapshot/çıktı yolları, `tracking_uri` ve veri sürümü eşleşmelidir
+(uyuşmazlık Türkçe hatadır); `device` ve `num_workers` değişebilir. Aynı aygıt ve hesaplama koşullarında
+kesintisiz koşuyla aynı sonuç hedeflenir. Dosya yoksa sıfırdan başlar; `--resume` olmadan mevcut durumun
+üzerine sıfırdan yazılır. Başarı sonunda durum dosyası korunur; tamamlanmış kayıtta `--resume`
+“zaten tamamlandı” mesajıyla eğitim veya MLflow kaydı yapmadan 0 döner. Normal koşu ve devam koşusunda
+epoch logları ile eğitim sonundaki MLflow davranışı korunur.
+
 ## 3. GOR-7 — M6 (`ml/train/m6.py`, `ml/export/m6.py`)
 
 - Açı (`POSE_CLASSES`, 6): `yaw_deg`, `pitch_deg` kamera konumundan (`eye_world - target_world`, yüz +Z'ye bakar):

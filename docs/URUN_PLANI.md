@@ -304,7 +304,7 @@ Bu alandaki hazır ağırlıkların neredeyse tamamı ticari kullanıma kapalı 
 - **Işık:** CC0 HDRI'lar + rastgele nokta/alan ışıkları; telefon flaşı benzetimi.
 - **Kamera:** gerçek telefon kameralarına benzer odak uzaklıkları, lens bozulması, gürültü, JPEG sıkıştırması, bulanıklık, beyaz dengesi kayması.
 - **Etiketler (otomatik ve kusursuz):** piksel başına normal, UV yazışması, derinlik, segmentasyon, landmark'lar, kamera, şekil parametreleri.
-- **Render:** Blender Cycles (çevrimdışı, bulut GPU'da toplu) ya da kendi renderer'ımız. Hedef: ilk sürüm için 100–300 bin görüntü.
+- **Render:** Blender Cycles (çevrimdışı, bulut GPU'da toplu) ya da kendi renderer'ımız. İlk sürüm için geçici plan hedefi 100–300 bin görüntü. Sonraki üretim hacmi model ölçümlerine göre belirlenecek.
 
 **b) Rızalı gerçek veri (alan farkını kapatmak için)**
 - Gönüllü çekim programı: telefon fotoğraf + video + mümkünse referans tarama.
@@ -525,7 +525,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 | ⬜ | GOR-2 | Gönüllü veri programı: rıza formu, envanter, tarama cihazı/hizmeti, ilk 10–15 kişi | Rızalı ilk veri (5 kişi; 10–15 hedefinin altında, video/tarama sonraki tura) | 2–8 | — |
 | ✅ | GOR-3 | ML altyapısı: lokal MLflow, veri sürümleme, lokal GPU eğitimi | Çalışan lokal altyapı | 3–4 | — |
 | ✅ | GOR-4 | Python FLAME 2023 Open yükleyici + sentetik hat v1 (şekil/ifade/poz, prosedürel doku, HDRI, telefon kamerası, render, otomatik etiketler) | İlk sentetik veri seti | 4–8 | **SER-2** |
-| ⬜ | GOR-5 | Sentetik hat v2: saç/gözlük/aksesuar, ışık çeşitliliği, artırma; 100–300 bin görüntü | Sürümlü veri seti (4.000 kare üretildi; 100–300 bin hedefi için ölçeklendirme sürüyor) | 9–12 | GOR-4 |
+| ✅ | GOR-5 | Sentetik hat v2: saç/gözlük/aksesuar, ışık çeşitliliği, artırma ve kademeli ölçeklendirme | Sürümlü veri seti (100.000 kare: 80.000 eğitim / 20.000 doğrulama, doğrulandı). M1 100k ölçümü: normal 9,30°, UV 8,77 px. Hacim artışının getirisi azaldı; daha büyük hacim gerekirse yeni görev açılır. | 9–12 | GOR-4 |
 | ✅ | GOR-6 | M1 v1 (yoğun öncül), sentetik veriyle: eğitim + ONNX export + parite testi + model kartı | Model paketi (0.1.0-flame; normal 14,11°, UV 18,99 px; Rust entegrasyonu SAM-7'de) | 9–14 | GOR-4, GOR-3, **SAM-7** (yalnız Rust entegrasyon testi) |
 | ✅ | GOR-7 | M6: açı/kalite doğrulayıcı (küçük model) | Model paketi (0.2.0-flame; poz 0,605, kalite 0,515) | 10–12 | GOR-5 |
 | ✅ | GOR-8 | Referans set değerlendirme hattı: pipeline CLI çıktısından rapor, gece koşusu | Otomatik rapor | 12–14 | GOR-1, GOR-2, **E2** |
