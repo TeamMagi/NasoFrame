@@ -6,8 +6,9 @@ use std::{fmt, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use naso_api::{AppState, SecurityPolicy, SessionToken};
 use naso_auth::{AuthError, AuthService};
+use naso_link::{LinkConfig, LinkService};
 use naso_queue::{GpuSemaphore, SqliteJobQueue};
-use naso_store::{FileStore, JobStore, StoreError, UserStore};
+use naso_store::{FileStore, JobStore, LinkStore, StoreError, UserStore};
 use naso_worker::{Worker, WorkerConfig, WorkerHandle};
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -63,6 +64,9 @@ pub enum HostError {
     /// Kullanıcı yönetimi servisi hazırlanamadı.
     #[error("Kullanıcı yönetimi başlatılamadı.")]
     Auth,
+    /// Telefon bağlantısı servisi hazırlanamadı.
+    #[error("Telefon bağlantısı başlatılamadı.")]
+    Link,
 }
 
 impl From<StoreError> for HostError {
@@ -90,6 +94,7 @@ pub struct Host {
     base_url: String,
     token: String,
     files: Arc<FileStore>,
+    link: Arc<LinkService>,
     stop: Option<oneshot::Sender<()>>,
     server: Option<JoinHandle<std::io::Result<()>>>,
     worker: Option<WorkerHandle>,
@@ -107,18 +112,28 @@ impl Host {
     /// Tokio içinde depoları, gerçek işleme hattını ve kimlik denetimli API'yi açar.
     /// Algılama modeli yoksa API açılır, işler açık bir model hatasıyla sonlanır.
     pub async fn start(config: HostConfig) -> Result<Self, HostError> {
+        Self::start_with_link_config(config, LinkConfig::default()).await
+    }
+
+    /// Telefon ağı ayarlarını enjekte ederek başlatır; testlerde mDNS kapatılıp port sıfır seçilir.
+    pub async fn start_with_link_config(
+        config: HostConfig,
+        link_config: LinkConfig,
+    ) -> Result<Self, HostError> {
         // Bütün depolar aynı dizindedir: yedek ve imha (naso-store) bunu varsayar.
         let dir = &config.data_dir;
-        let (jobs, files, users) = match &config.store_key {
+        let (jobs, files, users, link_store) = match &config.store_key {
             StoreKey::Keychain => (
                 JobStore::open(dir)?,
                 FileStore::open(dir)?,
                 UserStore::open(dir)?,
+                LinkStore::open(dir)?,
             ),
             StoreKey::Fixed(key) => (
                 JobStore::open_with_key(dir, key)?,
                 FileStore::open_with_key(dir, key)?,
                 UserStore::open_with_key(dir, key)?,
+                LinkStore::open_with_key(dir, key)?,
             ),
         };
         let files = Arc::new(files);
@@ -132,11 +147,18 @@ impl Host {
             .await
             .map_err(|_| HostError::Listener)?;
         let address = listener.local_addr().map_err(|_| HostError::Listener)?;
+        // Sonraki adımlar hatasız kurulur; açık servis başlangıç hatasında yetim kalmaz.
+        let link = Arc::new(
+            LinkService::open(link_store, Arc::clone(&files), link_config)
+                .await
+                .map_err(|_| HostError::Link)?,
+        );
         let queue = Arc::new(SqliteJobQueue::new(jobs));
         let state = AppState::new(queue.clone())
             .with_token(session_token)
             .with_security(SecurityPolicy::local_default())
-            .with_auth(auth);
+            .with_auth(auth)
+            .with_link(Arc::clone(&link));
         let worker = Worker::spawn(
             queue,
             pipeline,
@@ -151,6 +173,7 @@ impl Host {
             base_url: format!("http://{address}"),
             token,
             files,
+            link,
             stop: Some(stop),
             server: Some(server),
             worker: Some(worker),
@@ -193,6 +216,7 @@ impl Host {
                 }
             }
         }
+        self.link.shutdown().await;
     }
 }
 

@@ -132,6 +132,29 @@ impl From<AuthError> for ApiError {
     }
 }
 
+impl From<naso_link::LinkError> for ApiError {
+    fn from(error: naso_link::LinkError) -> Self {
+        use naso_link::LinkError;
+        match error {
+            LinkError::NotFound => Self::new(
+                StatusCode::NOT_FOUND,
+                ErrorCode::NotFound,
+                "Telefon kaydı bulunamadı.",
+                false,
+            ),
+            LinkError::Closed | LinkError::Io(_) | LinkError::Store(_) => {
+                Self::unavailable("Telefon servisine erişilemedi, biraz sonra yeniden deneyin.")
+            }
+            LinkError::Crypto | LinkError::InvalidConfig => Self::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "İç hata.",
+                false,
+            ),
+        }
+    }
+}
+
 impl From<QueueError> for ApiError {
     fn from(error: QueueError) -> Self {
         match error {
@@ -215,6 +238,37 @@ mod tests {
     use naso_store::StoreError;
 
     use super::*;
+
+    #[test]
+    fn link_errors_use_safe_statuses_without_underlying_details() {
+        use naso_link::LinkError;
+        for (error, status, retryable) in [
+            (LinkError::NotFound, StatusCode::NOT_FOUND, false),
+            (LinkError::Closed, StatusCode::SERVICE_UNAVAILABLE, true),
+            (
+                LinkError::Io(std::io::Error::other("gizli-yol")),
+                StatusCode::SERVICE_UNAVAILABLE,
+                true,
+            ),
+            (
+                LinkError::Store(StoreError::Authentication),
+                StatusCode::SERVICE_UNAVAILABLE,
+                true,
+            ),
+            (LinkError::Crypto, StatusCode::INTERNAL_SERVER_ERROR, false),
+            (
+                LinkError::InvalidConfig,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                false,
+            ),
+        ] {
+            let error = ApiError::from(error);
+            assert_eq!(error.status, status);
+            assert_eq!(error.info.retryable, retryable);
+            assert!(!error.info.message.contains("gizli-yol"));
+            assert_eq!(error.retry_after, retryable.then_some(5));
+        }
+    }
 
     #[test]
     fn auth_store_failures_are_internal_and_reveal_nothing() {

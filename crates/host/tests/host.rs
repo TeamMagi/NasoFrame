@@ -11,6 +11,18 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+async fn start(directory: &Path) -> Result<Host, HostError> {
+    Host::start_with_link_config(
+        config(directory),
+        naso_link::LinkConfig {
+            bind_addr: ([127, 0, 0, 1], 0).into(),
+            mdns: false,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
 fn config(directory: &Path) -> HostConfig {
     HostConfig {
         data_dir: directory.to_path_buf(),
@@ -93,9 +105,7 @@ async fn request(
 #[tokio::test]
 async fn health_requires_session_token() {
     let directory = tempfile::tempdir().expect("Geçici dizin oluşturulmalı.");
-    let host = Host::start(config(directory.path()))
-        .await
-        .expect("Ana süreç başlamalı.");
+    let host = start(directory.path()).await.expect("Ana süreç başlamalı.");
     assert!(host.base_url().starts_with("http://127.0.0.1:"));
     assert_eq!(host.token().len(), 64);
     assert!(
@@ -117,9 +127,7 @@ async fn health_requires_session_token() {
 #[tokio::test]
 async fn synthetic_photo_fails_at_perceive_when_model_is_missing() {
     let directory = tempfile::tempdir().expect("Geçici dizin oluşturulmalı.");
-    let host = Host::start(config(directory.path()))
-        .await
-        .expect("Ana süreç başlamalı.");
+    let host = start(directory.path()).await.expect("Ana süreç başlamalı.");
     let image = RgbImage::from_fn(32, 32, |x, y| Rgb([x as u8, y as u8, 128]));
     let mut png = Cursor::new(Vec::new());
     DynamicImage::ImageRgb8(image)
@@ -181,16 +189,14 @@ fn files_under(directory: &Path, matches: &dyn Fn(&str) -> bool) -> Vec<std::pat
 #[tokio::test]
 async fn destroy_on_the_data_directory_removes_everything_the_host_wrote() {
     let directory = tempfile::tempdir().expect("Geçici dizin oluşturulmalı.");
-    let host = Host::start(config(directory.path()))
-        .await
-        .expect("Ana süreç başlamalı.");
+    let host = start(directory.path()).await.expect("Ana süreç başlamalı.");
     let file_id = host
         .files()
         .put(Cursor::new(b"sentetik hasta verisi"))
         .expect("Sentetik veri depoya yazılmalı.");
     host.shutdown().await;
     let data = |name: &str| name.ends_with(".sqlite3") || name == file_id;
-    assert_eq!(files_under(directory.path(), &data).len(), 4);
+    assert_eq!(files_under(directory.path(), &data).len(), 5);
     naso_store::destroy_with(directory.path(), |_| Ok(())).expect("İmha tamamlanmalı.");
     assert_eq!(
         files_under(directory.path(), &data),
@@ -201,7 +207,7 @@ async fn destroy_on_the_data_directory_removes_everything_the_host_wrote() {
 #[tokio::test]
 async fn store_lock_is_released_after_shutdown() {
     let directory = tempfile::tempdir().expect("Geçici dizin oluşturulmalı.");
-    let host = Host::start(config(directory.path()))
+    let host = start(directory.path())
         .await
         .expect("İlk ana süreç başlamalı.");
     let original_token = host.token().to_owned();
@@ -209,13 +215,13 @@ async fn store_lock_is_released_after_shutdown() {
         .files()
         .put(Cursor::new(b"sentetik kalici veri"))
         .expect("Sentetik veri depoya yazılmalı.");
-    let error = Host::start(config(directory.path()))
+    let error = start(directory.path())
         .await
         .expect_err("İkinci ana süreç aynı depoyu açamamalı.");
     assert!(matches!(error, HostError::AlreadyRunning));
     assert_eq!(error.to_string(), "Uygulama zaten açık olabilir.");
     host.shutdown().await;
-    let reopened = Host::start(config(directory.path()))
+    let reopened = start(directory.path())
         .await
         .expect("Kapanıştan sonra aynı depo yeniden açılmalı.");
     assert_ne!(original_token, reopened.token());
@@ -232,5 +238,39 @@ async fn store_lock_is_released_after_shutdown() {
             .status,
         200
     );
+    reopened.shutdown().await;
+}
+
+/// Ana süreç telefon servisini kurar ve kapanışta kalıcı depo kilidini bırakır.
+#[tokio::test]
+async fn link_management_is_wired_and_requires_shell_token() {
+    let directory = tempfile::tempdir().unwrap();
+    let host = start(directory.path()).await.unwrap();
+    for (method, path) in [
+        ("POST", "/v1/link/pairings"),
+        ("GET", "/v1/link/devices"),
+        ("GET", "/v1/link/uploads"),
+        ("POST", "/v1/link/devices/missing/approve"),
+        ("DELETE", "/v1/link/devices/missing"),
+        ("DELETE", "/v1/link/uploads/missing"),
+    ] {
+        assert_eq!(request(&host, method, path, None, "").await.status, 401);
+    }
+    let pair = request(&host, "POST", "/v1/link/pairings", Some(host.token()), "").await;
+    assert_eq!(pair.status, 200);
+    assert!(pair.body.contains("nasoframe://"));
+    assert!(
+        pair.headers
+            .to_ascii_lowercase()
+            .contains("cache-control: no-store")
+    );
+    let devices = request(&host, "GET", "/v1/link/devices", Some(host.token()), "").await;
+    assert_eq!(devices.status, 200);
+    assert_eq!(devices.body, "[]");
+    host.shutdown().await;
+    let store = naso_store::LinkStore::open_with_key(directory.path(), &[37; 32]).unwrap();
+    assert!(store.server_identity().unwrap().is_some());
+    drop(store);
+    let reopened = start(directory.path()).await.unwrap();
     reopened.shutdown().await;
 }

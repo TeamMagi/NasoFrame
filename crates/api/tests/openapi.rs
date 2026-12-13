@@ -21,6 +21,11 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 const SCHEMAS: &[&str] = &[
+    "PairingResponse",
+    "DeviceInfo",
+    "UploadInfo",
+    "DevicePlatform",
+    "DeviceState",
     "UserInfo",
     "UserRole",
     "AuthStatus",
@@ -93,7 +98,12 @@ fn document_top_level_structure() {
         .collect();
     assert_eq!(
         paths,
-        TABLE.iter().chain(ACCOUNT_TABLE).map(|row| row.0).collect()
+        TABLE
+            .iter()
+            .chain(ACCOUNT_TABLE)
+            .chain(LINK_TABLE)
+            .map(|row| row.0)
+            .collect()
     );
     let mut ids = BTreeSet::new();
     let actual: BTreeSet<_> = operations(&doc)
@@ -116,6 +126,7 @@ fn document_top_level_structure() {
         TABLE
             .iter()
             .chain(ACCOUNT_TABLE)
+            .chain(LINK_TABLE)
             .map(|row| (row.0, row.1, row.2))
             .collect()
     );
@@ -176,7 +187,7 @@ fn every_schema_compiles() {
 #[test]
 fn documented_status_codes_match_table() {
     let doc = openapi();
-    for (_, _, id, statuses) in TABLE.iter().chain(ACCOUNT_TABLE) {
+    for (_, _, id, statuses) in TABLE.iter().chain(ACCOUNT_TABLE).chain(LINK_TABLE) {
         let actual: BTreeSet<u16> = operation(&doc, id)["responses"]
             .as_object()
             .unwrap()

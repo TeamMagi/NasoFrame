@@ -3,7 +3,7 @@
   "info": {
     "title": "NasoFrame Yerel API",
     "version": "1",
-    "description": "Yerel API varsayılan olarak yalnız loopback üzerinde `127.0.0.1:48080` adresinde dinler; `NASO_API_ADDR` ile yalnız başka bir sayısal loopback adresi seçilebilir. Host sunucusu yalnız `localhost`, `127.0.0.1` veya `[::1]` olabilir; isteğe bağlı port 1–65535 aralığında ve başında sıfır olmadan yazılır. Eksik/geçersiz/çoklu Host veya izin dışı/geçersiz/çoklu Origin 403 üretir.\n\nİzinli Origin listesi: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, `http://127.0.0.1:4173`, `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`. Eşleşme ASCII büyük/küçük harf duyarsız tam eşleşmedir. `NASO_API_ORIGINS` virgülle ayrılmış ek kaynakları kabul eder. Origin başlığı olmayan yerel istemciler Host denetimiyle erişebilir. Host/Origin denetiminde reddedilen istekte `access-control-*` başlıkları bulunmaz; izinli Origin ile alınan 401 yanıtı CORS başlıklarını taşır. CORS kimlik bilgisi veya joker kullanmaz; GET/POST/OPTIONS yöntemlerini (kullanıcı yönetimi açıksa PATCH/DELETE de), Authorization/Content-Type/Last-Event-ID istek başlıklarını (kullanıcı yönetimi açıksa X-NasoFrame-Session da) kabul eder, Location/Retry-After yanıt başlıklarını tarayıcıya açar; ön kontrol önbelleği 600 saniyedir. Oturum belirteci yapılandırılmışsa ön kontrol dışındaki bütün istekler `Authorization: Bearer <belirteç>` ister; eksik veya geçersiz kimlik bilgisi 401 döndürür. Geliştirme sunucusunda `NASO_API_TOKEN` ile açılır, ayarlanmamışsa kapalıdır. OpenAPI güvenlik alternatifleri yapılandırma ve kurulum durumunu tek başına ifade edemez; iş uçlarında boş veya yalnız Bearer alternatifi yalnız kullanıcı yönetimi kapalıyken ya da kurulum modunda geçerlidir. Kullanıcı yönetimi yapılandırıldığında /v1/auth ve /v1/users uçları açılır. Hiç kullanıcı yokken iş uçları kullanıcı oturumu istemez; ilk admin oluşturulduktan sonra oturum ve yetki gerekir. Sağlık ucu kullanıcı oturumu istemez. Kabuk belirteci yapılandırılmışsa ayrıca her istekte gereklidir.\n\nGeometri metre, burun ölçümleri mm/derece birimindedir; +Y yukarı, +Z ileri, +X kişinin soludur. Yol sürümü `/v1`, gövde sözleşme sürümü `schema_version: 1`'dir. Hatalar application/json türünde ErrorInfo taşır: code, message, stage, file_id, view, retryable. Null alınabilen alanlar da JSON çıktısında bulunur. Her yanıtta X-Content-Type-Options: nosniff ve Referrer-Policy: no-referrer vardır; Cache-Control yalnız SSE 200 için no-cache, diğerlerinde no-store olur.\n\nBilinmeyen yol 404/not_found ve `Yol bulunamadı.`, desteklenmeyen yöntem 405/invalid_input ve `Bu yol bu yöntemi desteklemiyor.`, çözümlenemeyen yol parametresi 400/invalid_input ve `Geçersiz yol parametresi.` döndürür; bu hatalarda retryable false olur. Bu genel yönlendirici davranışları işlem yanıt tablolarına eklenmemiştir. İstisnalar: `OPTIONS` her yolda (bilinmeyen yollar dahil) CORS ön kontrolü sayılır ve gövdesiz 200 döner, Origin izinliyse CORS başlıkları eklenir; `HEAD`, `GET` yollarında gövdesiz yanıtlanır.\n\nBelirteç açıkken `EventSource` başlık gönderemediği için akış `fetch` ile okunur. Kimlik doğrulama kapalıyken SSE için `new EventSource(base + '/v1/jobs/' + jobId + '/events')` ve onmessage içinde JSON.parse(event.data) kullanılabilir; terminal durumda istemci close() çağırmalıdır. fetch ile gövde artımlı okunmalı, UTF-8 ve boş satırla ayrılan olay sınırları korunmalıdır. Olaylar adsızdır (message); data bir ProgressEvent JSON'udur. İlk olay anlık durumdur, id bağlantı başına 1'den artar; geçmiş olayları yeniden oynatma yoktur. İş terminal olduğunda son olayın ardından sunucu akışı kapatır; Last-Event-ID bulunan yeniden bağlantı terminal iş için 204 döndürür. Yaklaşık 15 saniyelik boşluklarda `: canlı` yorumları gönderilir. Yavaş alıcıda kaçan ara olayların yerine güncel durum gönderilir.\n\nGeliştirme sunucusu `naso-api-dev` sahte hat ve sentetik geometri kullanır; depo kökünden `cargo run -p naso-api` ile başlatılır. `file_id: fake:no_face`, perceive aşamasında no_face / `Yüz bulunamadı.` hatasını tetikler. Örneklerde gerçek hasta verisi yoktur."
+    "description": "Yerel API varsayılan olarak yalnız loopback üzerinde `127.0.0.1:48080` adresinde dinler; `NASO_API_ADDR` ile yalnız başka bir sayısal loopback adresi seçilebilir. Host sunucusu yalnız `localhost`, `127.0.0.1` veya `[::1]` olabilir; isteğe bağlı port 1–65535 aralığında ve başında sıfır olmadan yazılır. Eksik/geçersiz/çoklu Host veya izin dışı/geçersiz/çoklu Origin 403 üretir.\n\nİzinli Origin listesi: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, `http://127.0.0.1:4173`, `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`. Eşleşme ASCII büyük/küçük harf duyarsız tam eşleşmedir. `NASO_API_ORIGINS` virgülle ayrılmış ek kaynakları kabul eder. Origin başlığı olmayan yerel istemciler Host denetimiyle erişebilir. Host/Origin denetiminde reddedilen istekte `access-control-*` başlıkları bulunmaz; izinli Origin ile alınan 401 yanıtı CORS başlıklarını taşır. CORS kimlik bilgisi veya joker kullanmaz; GET/POST/OPTIONS yöntemlerini (kullanıcı yönetimi açıksa PATCH/DELETE de; telefon servisi açıksa DELETE de), Authorization/Content-Type/Last-Event-ID istek başlıklarını (kullanıcı yönetimi açıksa X-NasoFrame-Session da) kabul eder, Location/Retry-After yanıt başlıklarını tarayıcıya açar; ön kontrol önbelleği 600 saniyedir. Oturum belirteci yapılandırılmışsa ön kontrol dışındaki bütün istekler `Authorization: Bearer <belirteç>` ister; eksik veya geçersiz kimlik bilgisi 401 döndürür. Geliştirme sunucusunda `NASO_API_TOKEN` ile açılır, ayarlanmamışsa kapalıdır. OpenAPI güvenlik alternatifleri yapılandırma ve kurulum durumunu tek başına ifade edemez; iş uçlarında boş veya yalnız Bearer alternatifi yalnız kullanıcı yönetimi kapalıyken ya da kurulum modunda geçerlidir. Kullanıcı yönetimi yapılandırıldığında /v1/auth ve /v1/users uçları açılır. Hiç kullanıcı yokken iş uçları kullanıcı oturumu istemez; ilk admin oluşturulduktan sonra oturum ve yetki gerekir. Sağlık ucu kullanıcı oturumu istemez. Kabuk belirteci yapılandırılmışsa ayrıca her istekte gereklidir.\n\nGeometri metre, burun ölçümleri mm/derece birimindedir; +Y yukarı, +Z ileri, +X kişinin soludur. Yol sürümü `/v1`, gövde sözleşme sürümü `schema_version: 1`'dir. Hatalar application/json türünde ErrorInfo taşır: code, message, stage, file_id, view, retryable. Null alınabilen alanlar da JSON çıktısında bulunur. Her yanıtta X-Content-Type-Options: nosniff ve Referrer-Policy: no-referrer vardır; Cache-Control yalnız SSE 200 için no-cache, diğerlerinde no-store olur.\n\nBilinmeyen yol 404/not_found ve `Yol bulunamadı.`, desteklenmeyen yöntem 405/invalid_input ve `Bu yol bu yöntemi desteklemiyor.`, çözümlenemeyen yol parametresi 400/invalid_input ve `Geçersiz yol parametresi.` döndürür; bu hatalarda retryable false olur. Bu genel yönlendirici davranışları işlem yanıt tablolarına eklenmemiştir. İstisnalar: `OPTIONS` her yolda (bilinmeyen yollar dahil) CORS ön kontrolü sayılır ve gövdesiz 200 döner, Origin izinliyse CORS başlıkları eklenir; `HEAD`, `GET` yollarında gövdesiz yanıtlanır.\n\nBelirteç açıkken `EventSource` başlık gönderemediği için akış `fetch` ile okunur. Kimlik doğrulama kapalıyken SSE için `new EventSource(base + '/v1/jobs/' + jobId + '/events')` ve onmessage içinde JSON.parse(event.data) kullanılabilir; terminal durumda istemci close() çağırmalıdır. fetch ile gövde artımlı okunmalı, UTF-8 ve boş satırla ayrılan olay sınırları korunmalıdır. Olaylar adsızdır (message); data bir ProgressEvent JSON'udur. İlk olay anlık durumdur, id bağlantı başına 1'den artar; geçmiş olayları yeniden oynatma yoktur. İş terminal olduğunda son olayın ardından sunucu akışı kapatır; Last-Event-ID bulunan yeniden bağlantı terminal iş için 204 döndürür. Yaklaşık 15 saniyelik boşluklarda `: canlı` yorumları gönderilir. Yavaş alıcıda kaçan ara olayların yerine güncel durum gönderilir.\n\nGeliştirme sunucusu `naso-api-dev` sahte hat ve sentetik geometri kullanır; depo kökünden `cargo run -p naso-api` ile başlatılır. `file_id: fake:no_face`, perceive aşamasında no_face / `Yüz bulunamadı.` hatasını tetikler. Örneklerde gerçek hasta verisi yoktur.\n\nTelefon yönetimi yalnız AppState::with_link yapılandırıldığında açılır; diğer durumda /v1/link/* yolları 404 döner. Eşleştirme ve cihaz yönetimi ManageDevices, yükleme listesi ViewJob, silme DeleteUpload ister; kurulum modunda kullanıcı oturumu gerekmez. Yüklemeler iş kuyruk tarafından kabul edildikten sonra bağlanır. Depolar arasında ortak işlem yoktur; kabulden sonraki bağlama hatasında iş kuyrukta kalır ve hata yanıtı döner."
   },
   "servers": [
     {
@@ -12,6 +12,7 @@
     }
   ],
   "tags": [
+    {"name": "link", "description": "Telefon yönetimi (isteğe bağlı)."},
     {
       "name": "health",
       "description": "Sunucu sağlığı ve sürümler."
@@ -23,6 +24,543 @@
   ],
   "security": [{"oturumBelirteci": []}, {}],
   "paths": {
+    "/v1/link/pairings": {
+      "post": {
+        "operationId": "startLinkPairing",
+        "summary": "Telefon eşleştirmesi başlat",
+        "tags": [
+          "link"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          },
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
+        "description": "Yalnız AppState::with_link ile açılır. Kurulum modunda kullanıcı oturumu gerekmez; sonrasında ManageDevices izni gerekir. Kabuk belirteci ve Host/Origin denetimleri ortaktır.",
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "description": "İç hata.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/link/devices": {
+      "get": {
+        "operationId": "listLinkDevices",
+        "summary": "Telefonları listele",
+        "tags": [
+          "link"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          },
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
+        "description": "Yalnız AppState::with_link ile açılır. Kurulum modunda kullanıcı oturumu gerekmez; sonrasında ManageDevices izni gerekir. Kabuk belirteci ve Host/Origin denetimleri ortaktır.",
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "description": "İç hata.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/link/devices/{id}/approve": {
+      "post": {
+        "operationId": "approveLinkDevice",
+        "summary": "Telefonu onayla",
+        "tags": [
+          "link"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          },
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
+        "description": "Yalnız AppState::with_link ile açılır. Kurulum modunda kullanıcı oturumu gerekmez; sonrasında ManageDevices izni gerekir. Kabuk belirteci ve Host/Origin denetimleri ortaktır.",
+        "responses": {
+          "204": {
+            "description": "Başarılı.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Telefon kaydı bulunamadı.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "İç hata.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Telefon kaydının kimliği; bilinmeyen veya biçimsiz kimlik 404 döner."
+          }
+        ]
+      }
+    },
+    "/v1/link/devices/{id}": {
+      "delete": {
+        "operationId": "revokeLinkDevice",
+        "summary": "Telefon yetkisini iptal et",
+        "tags": [
+          "link"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          },
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
+        "description": "Yalnız AppState::with_link ile açılır. Kurulum modunda kullanıcı oturumu gerekmez; sonrasında ManageDevices izni gerekir. Kabuk belirteci ve Host/Origin denetimleri ortaktır.",
+        "responses": {
+          "204": {
+            "description": "Başarılı.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Telefon kaydı bulunamadı.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "İç hata.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Telefon kaydının kimliği; bilinmeyen veya biçimsiz kimlik 404 döner."
+          }
+        ]
+      }
+    },
+    "/v1/link/uploads": {
+      "get": {
+        "operationId": "listLinkUploads",
+        "summary": "Tamamlanan yüklemeleri listele",
+        "tags": [
+          "link"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          },
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
+        "description": "Yalnız AppState::with_link ile açılır. Kurulum modunda kullanıcı oturumu gerekmez; sonrasında ViewJob izni gerekir. Kabuk belirteci ve Host/Origin denetimleri ortaktır.",
+        "responses": {
+          "200": {
+            "description": "Başarılı.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UploadInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "description": "İç hata.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/link/uploads/{id}": {
+      "delete": {
+        "operationId": "deleteLinkUpload",
+        "summary": "Yüklemeyi sil",
+        "tags": [
+          "link"
+        ],
+        "security": [
+          {
+            "oturumBelirteci": [],
+            "kullaniciOturumu": []
+          },
+          {
+            "kullaniciOturumu": []
+          },
+          {
+            "oturumBelirteci": []
+          },
+          {}
+        ],
+        "description": "Yalnız AppState::with_link ile açılır. Kurulum modunda kullanıcı oturumu gerekmez; sonrasında DeleteUpload izni gerekir. Kabuk belirteci ve Host/Origin denetimleri ortaktır.",
+        "responses": {
+          "204": {
+            "description": "Başarılı.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Telefon kaydı bulunamadı.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "İç hata.",
+            "headers": {
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Telefon kaydının kimliği; bilinmeyen veya biçimsiz kimlik 404 döner."
+          }
+        ]
+      }
+    },
     "/v1/auth/status": {
       "get": {
         "operationId": "getAuthStatus",
@@ -1278,6 +1816,147 @@
       }
     },
     "schemas": {
+      "PairingResponse": {
+        "type": "object",
+        "required": [
+          "uri",
+          "svg",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "uri": {
+            "type": "string",
+            "pattern": "^nasoframe://pair\\?d="
+          },
+          "svg": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DevicePlatform": {
+        "type": "string",
+        "enum": [
+          "ios",
+          "android"
+        ]
+      },
+      "DeviceState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "active"
+        ]
+      },
+      "DeviceInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "platform",
+          "state",
+          "created_at",
+          "last_seen_at",
+          "address"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/DevicePlatform"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeviceState"
+          },
+          "created_at": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_seen_at": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "UploadInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "file_id",
+          "kind",
+          "view",
+          "size",
+          "capture_id",
+          "device_name",
+          "completed_at",
+          "bound"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "capture_id": {
+            "type": "string"
+          },
+          "device_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completed_at": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bound": {
+            "type": "boolean"
+          }
+        }
+      },
       "UserInfo": {"type": "object", "properties": {"id": {"type": "string"}, "username": {"type": "string"}, "display_name": {"type": "string"}, "role": {"$ref": "#/components/schemas/UserRole"}, "totp_enabled": {"type": "boolean"}, "disabled": {"type": "boolean"}}, "required": ["id", "username", "display_name", "role", "totp_enabled", "disabled"]},
       "UserRole": {"type": "string", "enum": ["admin", "doctor", "assistant"]},
       "AuthStatus": {"type": "object", "properties": {"setup_required": {"type": "boolean"}, "user": {"anyOf": [{"$ref": "#/components/schemas/UserInfo"}, {"type": "null"}]}}, "required": ["setup_required", "user"]},

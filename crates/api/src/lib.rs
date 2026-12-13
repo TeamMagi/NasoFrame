@@ -12,6 +12,7 @@ mod auth;
 mod error;
 mod fake;
 mod fixture;
+mod link;
 mod routes;
 mod security;
 mod server;

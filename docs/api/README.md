@@ -1,5 +1,38 @@
 # Yerel API
 
+Telefon yönetimi `AppState::with_link(Arc<LinkService>)` ile açılır; servis
+verilmezse aşağıdaki yollar bulunmaz (404). Ana süreç servisi ortak medya
+deposu ve veri dizinindeki şifreli `LinkStore` ile kurar, kapanışta durdurur.
+`Host::start_with_link_config` testlerde `bind_addr: 127.0.0.1:0` ve
+`mdns: false` enjekte etmeye izin verir; `Host::start` üretim varsayılanlarını kullanır.
+
+| Yöntem ve yol | Kullanıcı yetkisi | Başarı yanıtı |
+|---|---|---|
+| `POST /v1/link/pairings` | `ManageDevices` | 200 `{uri, svg, expires_at}` |
+| `GET /v1/link/devices` | `ManageDevices` | 200 `DeviceInfo[]` |
+| `POST /v1/link/devices/{id}/approve` | `ManageDevices` | 204 |
+| `DELETE /v1/link/devices/{id}` | `ManageDevices` | 204 |
+| `GET /v1/link/uploads` | `ViewJob` | 200 `UploadInfo[]` |
+| `DELETE /v1/link/uploads/{id}` | `DeleteUpload` | 204 |
+
+Kurulum modunda kullanıcı oturumu istenmez. Kullanıcı oluşturulduktan sonra
+cihaz yönetimi yalnız adminindir; yüklemeleri bütün roller görür, admin ve
+hekim silebilir. Kabuk belirteci, Host/Origin ve CORS denetimleri diğer
+uçlarla ortaktır; bağlantı servisi açıkken CORS DELETE yöntemine izin verir.
+Eşleştirme yanıtı tek kullanımlık gizli kod içeren URI ve QR SVG taşır,
+`Cache-Control: no-store` ile döner. Süreler Unix saniyesidir. Cihaz ve yükleme
+yanıtlarında belirteç özeti, sertifika anahtarı ve parça kimlikleri bulunmaz.
+Bilinmeyen veya biçimsiz kayıt kimliği 404, kapalı servis/ağ/depo hatası
+503 (`Retry-After: 5`), kripto/yapılandırma hatası ayrıntısız 500 döner.
+
+`POST /v1/jobs`, kuyruk isteği kabul ettikten sonra medyadaki tamamlanmış
+telefon yüklemeleri için `mark_bound` çağırır. Reddedilen kuyruk isteği
+yüklemeyi bağlamaz; bağlanan yükleme 30 günlük temizliğe girmez ve yükleme
+kaydı silinse bile dosyası korunur. İstemci bağlantısı kesilse de kabul/bağlama
+görevi tamamlanır. İş ve telefon depoları arasında ortak işlem yoktur:
+kabulden sonraki bağlama hatasında iş kuyrukta kalır ve API hata döndürür;
+bu durumda aynı işi otomatik tekrar göndermek çift iş oluşturabilir.
+
 [openapi.json](openapi.json), yerel HTTP/SSE API'sinin elle yazılmış OpenAPI 3.1.0 sözleşmesidir. Alanlar Rust sözleşmelerinden ve serde çıktısından alınır; örnekler sentetiktir.
 
 Belgeyi Swagger Editor'a aktarabilir veya depo kökünde şu komutla görüntüleyebilirsiniz (araç kurulumu ve görüntüleme ağ gerektirebilir):

@@ -10,6 +10,7 @@ publish = false
 anyhow = "1"
 axum = "0.8"
 naso-auth = { path = "../auth" }
+naso-link = { path = "../link" }
 naso-contracts = { path = "../contracts" }
 naso-glb = { path = "../glb" }
 naso-mesh = { path = "../mesh" }

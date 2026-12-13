@@ -13,6 +13,7 @@ use naso_auth::{AuthService, Permission};
 use naso_contracts::{
     CaptureValidation, ErrorCode, JOB_SCHEMA_VERSION, JobId, JobRequest, JobStatusResponse,
 };
+use naso_link::LinkService;
 use naso_queue::{JobQueue, QueueError};
 use serde::Serialize;
 
@@ -21,6 +22,7 @@ use crate::{
     accounts,
     auth::{SessionToken, require_token},
     error::{ApiError, ApiJson},
+    link,
     security::{SecurityPolicy, access_log, cors_layer, guard},
     sse,
 };
@@ -37,9 +39,16 @@ pub struct AppState {
     security: Arc<SecurityPolicy>,
     token: Option<SessionToken>,
     accounts: Option<Accounts>,
+    pub(crate) link: Option<Arc<LinkService>>,
 }
 
 impl AppState {
+    /// Telefon yönetim uçlarını ve kabul edilen işlere yükleme bağlamayı açar.
+    pub fn with_link(mut self, service: Arc<LinkService>) -> Self {
+        self.link = Some(service);
+        self
+    }
+
     /// İş kuyruğunu varsayılan yerel güvenlik ilkesiyle, kimlik doğrulaması kapalı sarar.
     pub fn new(queue: Arc<dyn JobQueue>) -> Self {
         Self {
@@ -47,6 +56,7 @@ impl AppState {
             security: Arc::new(SecurityPolicy::local_default()),
             token: None,
             accounts: None,
+            link: None,
         }
     }
 
@@ -76,7 +86,7 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     let policy = Arc::clone(&state.security);
     let accounts = state.accounts.clone();
-    let cors = cors_layer(&policy, accounts.is_some());
+    let cors = cors_layer(&policy, accounts.is_some(), state.link.is_some());
     // Kullanıcı yönetimi yoksa iş uçları olduğu gibi kalır.
     let job = |route: MethodRouter<AppState>, permission: Permission| match &accounts {
         Some(accounts) => gate(route, accounts, Access::AfterSetup(permission)),
@@ -97,6 +107,9 @@ pub fn router(state: AppState) -> Router {
             "/v1/jobs/{job_id}/cancel",
             job(post(cancel_job), Permission::CancelJob),
         );
+    if state.link.is_some() {
+        app = app.merge(link::routes(accounts.as_ref()));
+    }
     if let Some(accounts) = &accounts {
         app = app.merge(accounts::routes(accounts));
     }
@@ -136,7 +149,26 @@ async fn create_job(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<JobRequest>,
 ) -> Result<Response, ApiError> {
-    let status = queue_call(state.queue, move |queue| queue.submit(request)).await?;
+    // Dosya deposu kimlikleri 32 onaltılık karakterdir; diğer kaynaklar (ör. fake:)
+    // telefon yüklemesi olamaz. mark_bound yalnız tamamlanmış yüklemeleri değiştirir.
+    let files: Vec<_> = request
+        .media
+        .iter()
+        .map(|media| media.file_id.clone())
+        .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .collect();
+    // İstemci bağlantısı kesilse de kabul ile bağlama arasındaki işlem tamamlanır.
+    let status = tokio::spawn(async move {
+        let status = queue_call(state.queue, move |queue| queue.submit(request)).await?;
+        if let Some(link) = state.link {
+            for file in files {
+                link.mark_bound(&file).await?;
+            }
+        }
+        Ok::<_, ApiError>(status)
+    })
+    .await
+    .map_err(|_| QueueError::Storage)??;
     let location =
         HeaderValue::from_str(&format!("/v1/jobs/{}", status.job_id.0)).map_err(|_| {
             ApiError::new(

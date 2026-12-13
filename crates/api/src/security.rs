@@ -218,7 +218,7 @@ pub(crate) async fn guard(
 
 /// Doğrulanmış ilkeyi kimlik bilgisi veya joker değer içermeyen CORS katmanına çevirir.
 /// `accounts` açıkken oturum başlığına ve kullanıcı uçlarının yöntemlerine de izin verilir.
-pub(crate) fn cors_layer(policy: &SecurityPolicy, accounts: bool) -> CorsLayer {
+pub(crate) fn cors_layer(policy: &SecurityPolicy, accounts: bool, link: bool) -> CorsLayer {
     // İlke yalnız ASCII kaynak biçimini saklar; dönüşemeyen değer güvenli biçimde dışlanır.
     let origins = policy
         .allowed_origins()
@@ -231,8 +231,11 @@ pub(crate) fn cors_layer(policy: &SecurityPolicy, accounts: bool) -> CorsLayer {
         header::HeaderName::from_static("last-event-id"),
     ];
     if accounts {
-        methods.extend([Method::PATCH, Method::DELETE]);
+        methods.push(Method::PATCH);
         headers.push(header::HeaderName::from_static(SESSION_HEADER));
+    }
+    if accounts || link {
+        methods.push(Method::DELETE);
     }
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
