@@ -148,6 +148,8 @@ pub fn verify_license(
 /// Ağsız kullanımın güncel durumu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LicenseState {
+    /// Sunucu açık anahtarı verilmemiştir; geliştirme ortamında denetim kapalıdır.
+    Disabled,
     /// İmza, kurulum, saat ve süreler geçerlidir.
     Valid(LicenseClaims),
     /// Lisans süresi dolmuştur.

@@ -2,6 +2,11 @@
 
 pub mod activation;
 pub mod license_token;
+pub mod manager;
+
+pub use manager::{
+    LicenseManager, LicenseStorage, LicenseTransport, ManagerError, TransportResponse,
+};
 
 pub use activation::{
     ActivateRequest, ActivationError, DeactivateRequest, InstallKey, LicenseKey, RefreshRequest,

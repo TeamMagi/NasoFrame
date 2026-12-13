@@ -6,6 +6,7 @@ mod error;
 mod files;
 mod jobs;
 mod keys;
+mod license;
 mod link;
 mod users;
 
@@ -15,6 +16,7 @@ pub use backup::{
 pub use error::StoreError;
 pub use files::{FileReader, FileStore};
 pub use jobs::{JobStore, StoredJobStatus};
+pub use license::LicenseStore;
 pub use link::{
     DevicePlatform, DeviceState, LinkDevice, LinkServerIdentity, LinkStore, LinkUpload, UploadState,
 };

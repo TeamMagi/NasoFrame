@@ -59,6 +59,28 @@ korunuyor (ADR 0006).
 - Lisans geçersizse **yalnız yeni iş oluşturulamaz**. Mevcut kayıtlar okunur,
   dışa aktarılır ve silinir: veri kliniğindir (KVKK).
 - Uygulamaya lisans açık anahtarı verilmemişse (geliştirme) denetim kapalıdır.
+- Uygulama `LicenseManager` ile yönetilir; bloklayan `LicenseTransport` yalnız
+  JSON POST taşır, `LicenseStorage` opak kayıt baytlarını saklar. `naso-license`
+  depolama veya HTTP uygulamasına bağımlı değildir. HTTP/API adaptörleri ayrı adımdır.
+  `naso-store::LicenseStore`, `LicenseStorage` trait'ini doğrudan uygular;
+  yerel crate bağımlılığı yalnız `naso-store` → `naso-license` yönündedir.
+  Denetim kapalıyken depo/ağ kullanılmaz; yanlış biçimli bir sunucu anahtarı ise
+  yapılandırma hatasıdır, denetimi kapatmaz.
+- Kurulum tohumu, belirteç ve zaman üst sınırı sürümlü tek kayıtta, veri dizininin
+  ortak anahtarıyla şifrelenen `license.bin` içinde tutulur. `license.lock` tek
+  yazıcı sağlar. İlk etkinleştirme isteğinden önce kurulum anahtarı kalıcılaşır;
+  lisans anahtarı saklanmaz. Lisans kaydı yedeğe alınmaz ve toplu imhada silinir.
+- Yenilemede 403 (iptal/süre bitimi) veya 404 (lisans/kurulum bulunamadı)
+  öğrenildiğinde yerel belirteç temizlenir. Kurulum anahtarı ve zaman üst sınırı
+  korunur. Bırakmada 204 ve 404 aynı yerel sonucu verir; 403 belirteci temizler
+  ve hata döndürür. Bağlantı, 429, 5xx veya doğrulama hataları mevcut belirteci
+  korur. Başarısız etkinleştirme başka bir mevcut lisansı silmez.
+- Yeni belirteç imza, kurulum, süre ve saat bakımından `evaluate` ile kabul
+  edilmeden saklanmaz; yenilemede lisans kimliği de aynı kalmalıdır. Süresi
+  dolmuş belirteç çevrimiçi yenilenebilir. Zaman veya belirteç temizliği yazımı
+  başarısızsa bilgi bellekte korunur; kalıcılık sağlanana kadar yöntemler depo
+  hatası verir. Süreç yeniden başlatılmadan önce yazılamayan değişikliğin disk
+  üzerinde garanti edilemeyeceği kabul edilir.
 - Sunucu küçük bir axum + SQLite servisidir: etkinleştirme, yenileme,
   devre dışı bırakma; anahtar üretme ve iptal komut satırından. İmza anahtarı
   dosyadan okunur; TLS önündeki ters vekildedir. Hasta verisi almaz.
@@ -72,7 +94,8 @@ korunuyor (ADR 0006).
 - Aynı bilgisayar hesabında çalışan kötü niyetli süreç sınırı aşılamaz
   (ADR 0006); kullanıcı oturumu fiziksel erişimdeki başka kişiye karşıdır.
 - İptal edilen lisans ya da bırakılan kurulum (`release`), elindeki belirtecin
-  çevrimdışı süresi dolana kadar (en çok 30 gün) çalışabilir.
+  çevrimdışı süresi dolana kadar (en çok 30 gün), sunucu reddi öğrenilmeden önce
+  çalışabilir. Uygulama kendi başarılı bırakma işlemi sonrasında belirteci tutmaz.
 - Parola özeti hesaplanırken kimlik denetimi aynı kilitte sıraya girer
   (onlarca ms). Kabuk belirteci olmayan istek bu noktaya ulaşmadığı için kabul
   edildi.

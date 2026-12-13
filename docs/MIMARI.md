@@ -6,7 +6,7 @@ alt katman üst katmanı bilmez. Crate'ler arası bağımlılık, gerçekten kul
 | Katman | Crate'ler | Bağımlı olabileceği katmanlar |
 |---|---|---|
 | 0 — Sözleşme | `contracts` | — |
-| 1 — Temel | `mesh`, `queue`, `store`, `license`, `auth` | 0. `queue` ve `auth`, kalıcılık için `store`'u da kullanır |
+| 1 — Temel | `mesh`, `queue`, `store`, `license`, `auth` | 0. `queue` ve `auth`, kalıcılık için `store`'u; `store`, lisans saklama arayüzü için `license`'ı kullanır |
 | 2 — Biçim / model | `glb`, `facemodel`, `render`, `nose` | 0–1 |
 | 3 — Algı / görüntü | `imaging`, `perceive` | 0–2 |
 | 4 — Rekonstrüksiyon | `fit` → `refine` | 0–3 |

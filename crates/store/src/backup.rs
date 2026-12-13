@@ -511,7 +511,7 @@ fn lock(path: &Path) -> Result<File, StoreError> {
     }
 }
 
-/// Anahtarları ve tanınan depo dosyalarını siler: iş, dosya, kullanıcı ve telefon
+/// Anahtarları ve tanınan depo dosyalarını siler: iş, dosya, kullanıcı, lisans ve telefon
 /// bağlantısı depoları. Eski yedekler kurtarma anahtarıyla hâlâ açılabilir; klinik
 /// bunları ayrıca imha etmelidir.
 pub fn destroy(directory: impl AsRef<Path>) -> Result<(), StoreError> {
@@ -531,6 +531,7 @@ pub fn destroy_with(
     let files = lock(&directory.join("files.lock"))?;
     let users = lock(&directory.join("users.lock"))?;
     let link = lock(&directory.join("link.lock"))?;
+    let license = lock(&directory.join("license.lock"))?;
     // Silme başlamadan yabancı dizine yönlendiren blob ya da anahtar bağlantısını reddet.
     let blobs = directory.join("blobs");
     let user_key = directory.join("users-key");
@@ -563,7 +564,12 @@ pub fn destroy_with(
             fs::remove_dir(&user_key)?;
         }
     }
-    for name in ["recovery.bin", "recovery.bin.partial"] {
+    for name in [
+        "recovery.bin",
+        "recovery.bin.partial",
+        "license.bin",
+        "license.bin.partial",
+    ] {
         remove_if_exists(&directory.join(name))?;
     }
     if blobs.try_exists()? {
@@ -586,10 +592,16 @@ pub fn destroy_with(
     sync_directory(&directory)?;
     // Kilit adları en son kaldırılır; bu noktadan sonra depo verisine dokunulmaz.
     // Tanıtıcılar açık kalır; eski kilit düğümünü açmış çağrılar imha bitene kadar engellenir.
-    for name in ["jobs.lock", "files.lock", "users.lock", "link.lock"] {
+    for name in [
+        "jobs.lock",
+        "files.lock",
+        "users.lock",
+        "link.lock",
+        "license.lock",
+    ] {
         remove_if_exists(&directory.join(name))?;
     }
-    drop((jobs, files, users, link));
+    drop((jobs, files, users, link, license));
     Ok(())
 }
 

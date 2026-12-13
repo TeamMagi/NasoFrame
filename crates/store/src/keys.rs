@@ -88,6 +88,9 @@ pub(super) fn load_key(
     directory: &Path,
     database_exists: bool,
 ) -> Result<Zeroizing<[u8; KEY_LEN]>, StoreError> {
+    // Lisans ilk/tek şifreli kayıt olabilir. Diğer depolar açılırken de kayıp
+    // anahtarın yerine yeni bir anahtar üretip lisansı erişilemez bırakmayalım.
+    let database_exists = database_exists || directory.join("license.bin").try_exists()?;
     #[cfg(target_os = "windows")]
     {
         let store = windows_native_keyring_store::Store::new()
@@ -186,6 +189,26 @@ mod tests {
                 let _ = entry.delete_credential();
             }
         }
+    }
+
+    #[test]
+    fn license_only_directory_with_missing_key_never_creates_another_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let _cleanup = Cleanup(directory.path().to_path_buf());
+        std::fs::write(
+            directory.path().join("license.bin"),
+            b"synthetic-ciphertext",
+        )
+        .unwrap();
+        // Çağıran depo henüz kendi veritabanını oluşturmamış olsa bile lisans
+        // kaydı anahtar kaybını görünür kılar; çağrı anahtar üretmez.
+        assert!(matches!(
+            load_key(directory.path(), false),
+            Err(StoreError::MissingKey)
+        ));
+        std::fs::remove_file(directory.path().join("license.bin")).unwrap();
+        // Kayıt gerçekten yoksa ilk açılış yine anahtar üretebilir.
+        assert!(load_key(directory.path(), false).is_ok());
     }
 
     #[test]
