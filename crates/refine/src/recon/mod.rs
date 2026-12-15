@@ -9,6 +9,7 @@ pub mod clean;
 pub mod input;
 pub mod mc;
 pub mod pipeline;
+pub mod pose;
 pub mod select;
 pub mod stereo;
 pub mod synth;
