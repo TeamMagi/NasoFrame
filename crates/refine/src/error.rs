@@ -148,4 +148,13 @@ pub enum RefineError {
         /// Komşusuz referans karenin sırası.
         reference: usize,
     },
+
+    /// Kare seçimi sonunda yeterli kare kalmadı.
+    #[error("kare seçimi: {selected} kare seçildi, en az {needed} gerekli")]
+    TooFewFrames {
+        /// Seçilen kare sayısı.
+        selected: usize,
+        /// Gereken en az sayı.
+        needed: usize,
+    },
 }
