@@ -1,7 +1,7 @@
 //! Video ablasyonu: `cargo run -p naso-refine --release [--features gpu] --example video_ablation`.
 //!
 //! Gerçekçi bozulmalı sentetik video (40 kare, 160x120) üzerinde dört kolu karşılaştırır
-//! ve Markdown tablo yazdırır. `--features gpu` ile GPU plane-sweep kullanılır.
+//! ve Markdown tablo yazdırır. `NOPOSE=1` poz iyileştirmeyi, `NOVIS=1` görünürlük karışımını kapatır. `--features gpu` ile GPU plane-sweep kullanılır.
 
 use naso_mesh::registration::NicpConfig;
 use naso_refine::recon::eval::{AblationConfig, run_ablation};
@@ -44,7 +44,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
         ..SyntheticVideoConfig::default()
     })?;
-    let cfg = AblationConfig {
+    let mut cfg = AblationConfig {
         video: VideoReconConfig {
             stereo: StereoConfig {
                 step_m: 0.001,
@@ -67,6 +67,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
         ..AblationConfig::default()
     };
+    if std::env::var("NOPOSE").is_ok() {
+        cfg.video.pose_refine.enabled = false;
+    }
+    if std::env::var("NOVIS").is_ok() {
+        cfg.video.visibility.enabled = false;
+    }
     let (est, name) = estimator();
     let rep = run_ablation(est.as_ref(), &video, &cfg)?;
     println!("Arka uç: {name}; {} kare giriş\n", video.frames.len());

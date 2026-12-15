@@ -11,6 +11,7 @@ pub mod input;
 pub mod mc;
 pub mod pipeline;
 pub mod pose;
+pub mod pose_refine;
 pub mod select;
 pub mod stereo;
 #[cfg(feature = "gpu")]
@@ -22,13 +23,18 @@ pub mod video;
 pub use clean::{crop_to_box, laplacian_smooth, largest_component};
 pub use eval::{
     AblationArm, AblationConfig, AblationReport, ArmReport, SurfaceError, bbox_ellipsoid,
-    nose_mask, run_ablation, surface_error,
+    nose_mask, perturb_cameras, run_ablation, surface_error,
 };
 pub use input::{rgb8_to_gray, rotate_camera, rotate_gray, rotate_intrinsics};
 pub use mc::extract_mesh;
 pub use pipeline::{
-    ReconConfig, ReconFrame, ReconResult, reconstruct_and_register, reconstruct_from_images,
-    reconstruct_from_images_with,
+    ReconConfig, ReconFrame, ReconResult, fuse_to_mesh, reconstruct_and_register,
+    reconstruct_from_images, reconstruct_from_images_with,
+};
+pub use pose_refine::{
+    PoseRefineConfig, PoseRefineMode, PoseRefineResult, RefinedRecon, VisibilityConfig,
+    blend_with_prior, observation_weights, reconstruct_from_images_refined,
+    refine_poses_photometric, refine_poses_to_fusion,
 };
 pub use stereo::{
     CpuPlaneSweep, DepthEstimator, DepthMap, StereoConfig, StereoFrame, consistency_filter,

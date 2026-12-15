@@ -9,8 +9,11 @@ use naso_mesh::TriMesh;
 use naso_mesh::registration::NicpLandmark;
 
 use crate::error::RefineError;
-use crate::recon::pipeline::{ReconConfig, ReconResult, reconstruct_from_images_with};
+use crate::recon::pipeline::{ReconConfig, ReconResult};
 use crate::recon::pose::{FrameFlag, FramePose};
+use crate::recon::pose_refine::{
+    PoseRefineConfig, VisibilityConfig, reconstruct_from_images_refined,
+};
 use crate::recon::select::{FrameCandidate, SelectConfig, Selection, select_frames};
 use crate::recon::stereo::{DepthEstimator, StereoConfig, StereoFrame};
 use crate::recon::synth::laplacian_variance;
@@ -36,6 +39,10 @@ pub struct VideoReconConfig {
     pub stereo: StereoConfig,
     /// Füzyon + NICP.
     pub recon: ReconConfig,
+    /// Füzyona göre kare pozu iyileştirme (varsayılan açık).
+    pub pose_refine: PoseRefineConfig,
+    /// Görünmeyen köşelerde NICP'yi öncüle doğru azaltan görünürlük karışımı (varsayılan açık).
+    pub visibility: VisibilityConfig,
 }
 
 /// Video hattı raporu.
@@ -50,12 +57,18 @@ pub struct VideoReconReport {
     pub selection: Selection,
     /// Rekonstrüksiyon sonucu.
     pub result: ReconResult,
+    /// Kullanılan (poz iyileştirmeli) kameralar, `used_frames` sırasıyla.
+    pub cameras: Vec<naso_render::Camera>,
+    /// Gerçekten uygulanan poz düzeltme turu sayısı.
+    pub pose_rounds_applied: usize,
+    /// Köşe gözlem ağırlığı (görünürlük kapalıysa boş).
+    pub observation_weight: Vec<f64>,
 }
 
 /// Video karelerinden yüz yüzeyi kurar ve şablonu kaydeder.
 ///
 /// Sıra: bayrağı `Ok` olmayan kareleri çıkar → keskinlik ([`laplacian_variance`]) →
-/// [`select_frames`] → [`reconstruct_from_images_with`].
+/// [`select_frames`] → [`reconstruct_from_images_refined`].
 ///
 /// # Hatalar
 /// - [`RefineError::NoViews`]: `Ok` bayraklı kare yok.
@@ -109,18 +122,24 @@ pub fn reconstruct_video(
             image: frames[i].image,
         })
         .collect();
-    let (result, _maps) = reconstruct_from_images_with(
+    let r = reconstruct_from_images_refined(
         estimator,
+        template_fit,
         template_fit,
         landmarks,
         &stereo_frames,
         &cfg.stereo,
         &cfg.recon,
+        &cfg.pose_refine,
+        &cfg.visibility,
     )?;
     Ok(VideoReconReport {
         used_frames: used,
         excluded_flagged: excluded,
         selection,
-        result,
+        result: r.result,
+        cameras: r.cameras,
+        pose_rounds_applied: r.pose_rounds_applied,
+        observation_weight: r.observation_weight,
     })
 }

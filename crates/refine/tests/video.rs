@@ -76,6 +76,7 @@ fn small_cfg() -> VideoReconConfig {
             },
             ..ReconConfig::default()
         },
+        ..VideoReconConfig::default()
     }
 }
 
@@ -300,4 +301,187 @@ fn ablation_video_beats_prior() {
         n.nose.rms_m < 1.5 * p.nose.rms_m && n.front.rms_m < 1.5 * p.front.rms_m,
         "öncülsüz video öncülden çok kötü"
     );
+}
+
+// ---------------------------------------------------------------- poz iyileştirme
+
+fn angle_deg(a: &naso_render::Camera, b: &naso_render::Camera) -> f64 {
+    let mut tr = 0.0;
+    for r in 0..3 {
+        for c in 0..3 {
+            tr += a.rotation[r][c] * b.rotation[r][c];
+        }
+    }
+    ((tr - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+fn center_dist_mm(a: &naso_render::Camera, b: &naso_render::Camera) -> f64 {
+    let (ca, cb) = (a.camera_center(), b.camera_center());
+    (0..3).map(|i| (ca[i] - cb[i]).powi(2)).sum::<f64>().sqrt() * 1e3
+}
+
+#[test]
+fn refine_poses_recovers_rigid_offset() {
+    use naso_refine::recon::{PoseRefineConfig, ReconFrame, refine_poses_to_fusion};
+    use naso_render::{CpuRenderer, RenderOptions, Renderer};
+    let v = video();
+    let opts = RenderOptions {
+        want_normals: false,
+        want_uv: false,
+        ..RenderOptions::default()
+    };
+    let cams: Vec<naso_render::Camera> = v.frames.iter().map(|f| f.camera.clone()).collect();
+    let depths: Vec<Vec<f32>> = cams
+        .iter()
+        .map(|c| CpuRenderer.render(&v.truth, c, &opts).unwrap().depth)
+        .collect();
+    // 5. karenin kamerasını katı biçimde boz: ~0.3° dönüş + ~2 mm kayma.
+    let k = 5;
+    let bad = {
+        let (s, c) = (0.3_f64.to_radians().sin(), 0.3_f64.to_radians().cos());
+        let dr = [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]];
+        let r = &cams[k].rotation;
+        let rn: [[f64; 3]; 3] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| (0..3).map(|m| dr[i][m] * r[m][j]).sum())
+        });
+        let mut t = cams[k].translation;
+        t[0] += 0.0015;
+        t[1] -= 0.001;
+        t[2] += 0.0012;
+        naso_render::Camera {
+            rotation: rn,
+            translation: t,
+            ..cams[k].clone()
+        }
+    };
+    assert!(angle_deg(&bad, &cams[k]) > 0.25);
+    let mut input = cams.clone();
+    input[k] = bad;
+    let frames: Vec<ReconFrame> = input
+        .iter()
+        .zip(&depths)
+        .map(|(c, d)| ReconFrame {
+            camera: c.clone(),
+            depth: d,
+            confidence: None,
+        })
+        .collect();
+    let cfg = PoseRefineConfig {
+        prior_strength: 0.0,
+        anchor_mean: false,
+        ..PoseRefineConfig::default()
+    };
+    println!(
+        "baslangic: aci {:.4}, merkez {:.3} mm",
+        angle_deg(&input[k], &cams[k]),
+        center_dist_mm(&input[k], &cams[k])
+    );
+    let res = refine_poses_to_fusion(&v.truth, &frames, &cfg).unwrap();
+    let ang = angle_deg(&res.cameras[k], &cams[k]);
+    let dist = center_dist_mm(&res.cameras[k], &cams[k]);
+    println!("geri kazanım: açı {ang:.4}°, merkez {dist:.3} mm");
+    assert!(ang < 0.03, "dönüş hatası {ang}");
+    assert!(dist < 0.3, "merkez hatası {dist} mm");
+    // Bozulmayan kareler yerinde kalır.
+    for i in (0..cams.len()).filter(|&i| i != k) {
+        assert!(angle_deg(&res.cameras[i], &cams[i]) < 0.03);
+        assert!(center_dist_mm(&res.cameras[i], &cams[i]) < 0.3);
+    }
+}
+
+/// Küçük (128x96, 12 kare, CPU) videoda ablasyon gürültüsü (0.075°/0.58 mm) iyileştirmesiz
+/// de zararsız kalır; kırılganlığı göstermek için eksen başına biraz büyük (derece, mm) gürültü.
+const NOISE: (f64, f64) = (0.12, 0.9);
+
+/// Küçük videoda poz gürültülü kameralarla (ablasyon varsayılanı: 0.075°/0.58 mm) ve gürültüsüz
+/// pozlarla yüz hatalarını `(tüm, ön, burun)` rms (m) olarak ölçer.
+fn run_arm(cfg: &VideoReconConfig, noise: Option<(f64, f64)>) -> ((f64, f64, f64), usize) {
+    let v = video();
+    let imgs = images();
+    let cams: Vec<naso_render::Camera> = v.frames.iter().map(|f| f.camera.clone()).collect();
+    let cams = match noise {
+        Some((deg, mm)) => naso_refine::recon::perturb_cameras(&cams, 11, deg, mm),
+        None => cams,
+    };
+    let poses: Vec<FramePose> = cams.iter().map(|c| pose(c, FrameFlag::Ok)).collect();
+    let inputs: Vec<VideoFrameInput> = imgs
+        .iter()
+        .zip(&poses)
+        .map(|(i, p)| VideoFrameInput { image: i, pose: p })
+        .collect();
+    let rep = reconstruct_video(&CpuPlaneSweep, &v.prior, &[], &inputs, cfg).unwrap();
+    let mask = nose_mask(&v.prior, 0.025);
+    let front: Vec<bool> = v.prior.positions.iter().map(|p| p[2] > 0.03).collect();
+    let r = &rep.result.registered;
+    (
+        (
+            surface_error(r, &v.truth, None).rms_m,
+            surface_error(r, &v.truth, Some(&front)).rms_m,
+            surface_error(r, &v.truth, Some(&mask)).rms_m,
+        ),
+        rep.pose_rounds_applied,
+    )
+}
+
+#[test]
+fn pose_refinement_rescues_noisy_poses() {
+    let t0 = Instant::now();
+    let v = video();
+    let mask = nose_mask(&v.prior, 0.025);
+    let front: Vec<bool> = v.prior.positions.iter().map(|p| p[2] > 0.03).collect();
+    let prior_front = surface_error(&v.prior.positions, &v.truth, Some(&front)).rms_m;
+    let prior_nose = surface_error(&v.prior.positions, &v.truth, Some(&mask)).rms_m;
+    let prior_all = surface_error(&v.prior.positions, &v.truth, None).rms_m;
+
+    let on = small_cfg();
+    let mut off = small_cfg();
+    off.pose_refine.enabled = false;
+    let (e_on, applied) = run_arm(&on, Some(NOISE));
+    let (e_off, _) = run_arm(&off, Some(NOISE));
+    let (e_clean, _) = run_arm(&on, None);
+    println!(
+        "önyüz/burun/tüm (mm): prior {:.3}/{:.3}; gürültülü+iyileştirme {:.3}/{:.3}/{:.3}; gürültülü, iyileştirmesiz {:.3}/{:.3}/{:.3}; temiz {:.3}/{:.3}/{:.3}; tur {applied}; {:.1?}",
+        prior_front * 1e3,
+        prior_nose * 1e3,
+        e_on.1 * 1e3,
+        e_on.2 * 1e3,
+        e_on.0 * 1e3,
+        e_off.1 * 1e3,
+        e_off.2 * 1e3,
+        e_off.0 * 1e3,
+        e_clean.1 * 1e3,
+        e_clean.2 * 1e3,
+        e_clean.0 * 1e3,
+        t0.elapsed()
+    );
+    assert!(applied >= 1);
+    assert!(e_on.1 < prior_front, "ön yüz öncülden iyi olmalı");
+    assert!(e_on.2 < prior_nose, "burun öncülden iyi olmalı");
+    // Kapalıyken füzyon parçalanır, görünürlük karışımı hattı öncüle indirger (sonuç = öncül);
+    // açıkken video öncülün belirgin altına iner (ölçüm: ön 0.99 vs 1.09, burun 0.58 vs 0.99 mm).
+    assert!(
+        e_on.1 < 0.95 * e_off.1,
+        "ön yüz: iyileştirme fark yaratmalı"
+    );
+    assert!(e_on.2 < 0.7 * e_off.2, "burun: iyileştirme fark yaratmalı");
+    assert!(e_on.0 < prior_all, "tüm yüz öncülden iyi olmalı");
+}
+
+#[test]
+fn visibility_blend_keeps_unseen_vertices_on_prior() {
+    let v = video();
+    let all_prior = surface_error(&v.prior.positions, &v.truth, None).rms_m;
+    let on = small_cfg();
+    let mut off = small_cfg();
+    off.visibility.enabled = false;
+    let (e_on, _) = run_arm(&on, None);
+    let (e_off, _) = run_arm(&off, None);
+    println!(
+        "tüm yüz rms (mm): prior {:.3}, karışımlı {:.3}, karışımsız {:.3}",
+        all_prior * 1e3,
+        e_on.0 * 1e3,
+        e_off.0 * 1e3
+    );
+    assert!(e_on.0 < all_prior, "karışımla tüm yüz öncülden iyi olmalı");
+    assert!(e_on.0 < e_off.0, "karışım tüm yüz hatasını azaltmalı");
 }

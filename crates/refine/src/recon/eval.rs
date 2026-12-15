@@ -296,6 +296,14 @@ fn perturb_camera(cam: &Camera, rng: &mut Lcg, rot_deg: f64, center_mm: f64) -> 
     }
 }
 
+/// Kameraları ablasyondaki poz gürültüsüyle (aynı tohum → aynı dizi) bozar; teşhis/test için.
+pub fn perturb_cameras(cams: &[Camera], seed: u64, rot_deg: f64, center_mm: f64) -> Vec<Camera> {
+    let mut rng = Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5851_F42D);
+    cams.iter()
+        .map(|c| perturb_camera(c, &mut rng, rot_deg, center_mm))
+        .collect()
+}
+
 fn ok_pose(camera: Camera) -> FramePose {
     FramePose {
         camera,
@@ -386,6 +394,8 @@ pub fn run_ablation(
     let mut np = cfg.video.clone();
     np.stereo.band_m = cfg.no_prior_band_m;
     np.stereo.step_m = cfg.no_prior_step_m;
+    // Elipsoid fotometrik hizalama için yeterince doğru bir geometri değildir (paket 6b).
+    np.pose_refine.enabled = false;
     let r =
         reconstruct_video_split_prior(estimator, &ell, template, &inputs(&images, &poses), &np)?;
     arms.push(report(AblationArm::VideoNoPrior, &r.0, r.1, t));
@@ -417,9 +427,9 @@ fn reconstruct_video_split_prior(
     frames: &[VideoFrameInput],
     cfg: &VideoReconConfig,
 ) -> Result<(Vec<[f64; 3]>, usize), RefineError> {
-    use crate::recon::pipeline::{ReconFrame, reconstruct_and_register};
+    use crate::recon::pose_refine::reconstruct_from_images_refined;
     use crate::recon::select::{FrameCandidate, select_frames};
-    use crate::recon::stereo::{StereoFrame, estimate_all};
+    use crate::recon::stereo::StereoFrame;
     use crate::recon::synth::laplacian_variance;
 
     let (lo, hi) = template
@@ -445,16 +455,16 @@ fn reconstruct_video_split_prior(
             image: frames[i].image,
         })
         .collect();
-    let maps = estimate_all(estimator, &sf, stereo_prior, &cfg.stereo)?;
-    let rf: Vec<ReconFrame> = sf
-        .iter()
-        .zip(&maps)
-        .map(|(f, m)| ReconFrame {
-            camera: f.camera.clone(),
-            depth: &m.depth,
-            confidence: Some(&m.confidence),
-        })
-        .collect();
-    let res = reconstruct_and_register(template, &[], &rf, &cfg.recon)?;
-    Ok((res.registered, sf.len()))
+    let res = reconstruct_from_images_refined(
+        estimator,
+        stereo_prior,
+        template,
+        &[],
+        &sf,
+        &cfg.stereo,
+        &cfg.recon,
+        &cfg.pose_refine,
+        &cfg.visibility,
+    )?;
+    Ok((res.result.registered, sf.len()))
 }

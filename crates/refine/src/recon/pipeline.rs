@@ -74,6 +74,24 @@ pub fn reconstruct_and_register(
     frames: &[ReconFrame],
     cfg: &ReconConfig,
 ) -> Result<ReconResult, RefineError> {
+    let fused = fuse_to_mesh(template_fit, frames, cfg)?;
+    let res = nicp(template_fit, &fused, landmarks, &cfg.nicp)?;
+    Ok(ReconResult {
+        fused,
+        registered: res.vertices,
+        nicp_rms_m: res.residual_rms,
+        nicp_inlier_ratio: res.inlier_ratio,
+    })
+}
+
+/// Füzyon aşaması: TSDF → marching cubes → en büyük bileşen → düzgünleştirme.
+///
+/// [`reconstruct_and_register`]'ın NICP öncesi kısmı; kutu `template_fit` sınır kutusudur.
+pub fn fuse_to_mesh(
+    template_fit: &TriMesh,
+    frames: &[ReconFrame],
+    cfg: &ReconConfig,
+) -> Result<TriMesh, RefineError> {
     if frames.is_empty() {
         return Err(RefineError::NoViews);
     }
@@ -118,14 +136,7 @@ pub fn reconstruct_and_register(
         return Err(RefineError::EmptyReconstruction);
     }
     let comp = largest_component(&raw);
-    let fused = laplacian_smooth(&comp, cfg.smooth_iters, 0.5);
-    let res = nicp(template_fit, &fused, landmarks, &cfg.nicp)?;
-    Ok(ReconResult {
-        fused,
-        registered: res.vertices,
-        nicp_rms_m: res.residual_rms,
-        nicp_inlier_ratio: res.inlier_ratio,
-    })
+    Ok(laplacian_smooth(&comp, cfg.smooth_iters, 0.5))
 }
 
 /// Görüntülerden başlayan boru hattı: plane-sweep stereo ([`CpuPlaneSweep`],
