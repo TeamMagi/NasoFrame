@@ -6,6 +6,7 @@
 //! köşeler atılır/yeniden numaralanır.
 
 pub mod clean;
+pub mod eval;
 pub mod input;
 pub mod mc;
 pub mod pipeline;
@@ -16,8 +17,13 @@ pub mod stereo;
 pub mod stereo_gpu;
 pub mod synth;
 pub mod tsdf;
+pub mod video;
 
 pub use clean::{crop_to_box, laplacian_smooth, largest_component};
+pub use eval::{
+    AblationArm, AblationConfig, AblationReport, ArmReport, SurfaceError, bbox_ellipsoid,
+    nose_mask, run_ablation, surface_error,
+};
 pub use input::{rgb8_to_gray, rotate_camera, rotate_gray, rotate_intrinsics};
 pub use mc::extract_mesh;
 pub use pipeline::{
@@ -31,3 +37,4 @@ pub use stereo::{
 #[cfg(feature = "gpu")]
 pub use stereo_gpu::GpuPlaneSweep;
 pub use tsdf::TsdfVolume;
+pub use video::{VideoFrameInput, VideoReconConfig, VideoReconReport, reconstruct_video};
