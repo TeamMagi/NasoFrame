@@ -125,7 +125,7 @@ pub fn select_neighbors(
     cand.into_iter().take(count).map(|(_, i)| i).collect()
 }
 
-fn pivot_of(mesh: &TriMesh) -> Result<[f64; 3], RefineError> {
+pub(crate) fn pivot_of(mesh: &TriMesh) -> Result<[f64; 3], RefineError> {
     let (lo, hi) = mesh
         .bounding_box()
         .ok_or(RefineError::InvalidConfig("öncül mesh boş"))?;
@@ -136,7 +136,7 @@ fn pivot_of(mesh: &TriMesh) -> Result<[f64; 3], RefineError> {
     ])
 }
 
-fn validate_config(cfg: &StereoConfig) -> Result<(), RefineError> {
+pub(crate) fn validate_config(cfg: &StereoConfig) -> Result<(), RefineError> {
     if !(cfg.band_m.is_finite() && cfg.band_m > 0.0) {
         return Err(RefineError::InvalidConfig("band_m pozitif olmalı"));
     }
@@ -168,7 +168,7 @@ fn validate_config(cfg: &StereoConfig) -> Result<(), RefineError> {
     Ok(())
 }
 
-fn validate_frames(frames: &[StereoFrame]) -> Result<(), RefineError> {
+pub(crate) fn validate_frames(frames: &[StereoFrame]) -> Result<(), RefineError> {
     if frames.is_empty() {
         return Err(RefineError::NoViews);
     }
@@ -188,13 +188,13 @@ fn validate_frames(frames: &[StereoFrame]) -> Result<(), RefineError> {
 
 /// Referans kameradan komşu kameraya katı dönüşüm: `X_n = R·X_r + t`.
 #[derive(Clone, Copy)]
-struct Rel {
-    r: [[f64; 3]; 3],
-    t: [f64; 3],
+pub(crate) struct Rel {
+    pub(crate) r: [[f64; 3]; 3],
+    pub(crate) t: [f64; 3],
 }
 
 impl Rel {
-    fn new(reference: &Camera, neighbor: &Camera) -> Self {
+    pub(crate) fn new(reference: &Camera, neighbor: &Camera) -> Self {
         let (rr, rn) = (&reference.rotation, &neighbor.rotation);
         let mut r = [[0.0; 3]; 3];
         for (i, row) in r.iter_mut().enumerate() {

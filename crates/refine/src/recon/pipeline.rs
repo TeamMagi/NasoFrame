@@ -7,7 +7,9 @@ use naso_render::Camera;
 use crate::error::RefineError;
 use crate::recon::clean::{laplacian_smooth, largest_component};
 use crate::recon::mc::extract_mesh;
-use crate::recon::stereo::{CpuPlaneSweep, DepthMap, StereoConfig, StereoFrame, estimate_all};
+use crate::recon::stereo::{
+    CpuPlaneSweep, DepthEstimator, DepthMap, StereoConfig, StereoFrame, estimate_all,
+};
 use crate::recon::tsdf::TsdfVolume;
 
 /// Bir kare: kamera (model çerçevesinde), derinlik ve isteğe bağlı güven.
@@ -138,7 +140,19 @@ pub fn reconstruct_from_images(
     stereo: &StereoConfig,
     cfg: &ReconConfig,
 ) -> Result<(ReconResult, Vec<DepthMap>), RefineError> {
-    let maps = estimate_all(&CpuPlaneSweep, frames, template_fit, stereo)?;
+    reconstruct_from_images_with(&CpuPlaneSweep, template_fit, landmarks, frames, stereo, cfg)
+}
+
+/// [`reconstruct_from_images`] ile aynı, derinlik tahmincisi (CPU/GPU) seçilebilir.
+pub fn reconstruct_from_images_with(
+    estimator: &dyn DepthEstimator,
+    template_fit: &TriMesh,
+    landmarks: &[NicpLandmark],
+    frames: &[StereoFrame],
+    stereo: &StereoConfig,
+    cfg: &ReconConfig,
+) -> Result<(ReconResult, Vec<DepthMap>), RefineError> {
+    let maps = estimate_all(estimator, frames, template_fit, stereo)?;
     let recon: Vec<ReconFrame> = frames
         .iter()
         .zip(&maps)

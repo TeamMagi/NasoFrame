@@ -149,6 +149,10 @@ pub enum RefineError {
         reference: usize,
     },
 
+    /// GPU arka ucu hatası (adapter/cihaz yok, tampon sınırı, okuma hatası).
+    #[error("gpu hatası: {0}")]
+    Gpu(String),
+
     /// Kare seçimi sonunda yeterli kare kalmadı.
     #[error("kare seçimi: {selected} kare seçildi, en az {needed} gerekli")]
     TooFewFrames {

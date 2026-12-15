@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+# wgpu (WGSL compute) plane-sweep stereo arka ucu: recon::stereo_gpu.
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
 [dependencies]
 nalgebra = "0.33"
 naso-facemodel = { path = "../facemodel" }
@@ -13,6 +18,9 @@ naso-fit = { path = "../fit" }
 naso-mesh = { path = "../mesh" }
 naso-render = { path = "../render" }
 thiserror = "2"
+wgpu = { version = "31", optional = true }
+pollster = { version = "1", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
 
 [dev-dependencies]
 naso-glb = { path = "../glb" }

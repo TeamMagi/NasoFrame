@@ -12,6 +12,8 @@ pub mod pipeline;
 pub mod pose;
 pub mod select;
 pub mod stereo;
+#[cfg(feature = "gpu")]
+pub mod stereo_gpu;
 pub mod synth;
 pub mod tsdf;
 
@@ -20,9 +22,12 @@ pub use input::{rgb8_to_gray, rotate_camera, rotate_gray, rotate_intrinsics};
 pub use mc::extract_mesh;
 pub use pipeline::{
     ReconConfig, ReconFrame, ReconResult, reconstruct_and_register, reconstruct_from_images,
+    reconstruct_from_images_with,
 };
 pub use stereo::{
     CpuPlaneSweep, DepthEstimator, DepthMap, StereoConfig, StereoFrame, consistency_filter,
     estimate_all, select_neighbors,
 };
+#[cfg(feature = "gpu")]
+pub use stereo_gpu::GpuPlaneSweep;
 pub use tsdf::TsdfVolume;

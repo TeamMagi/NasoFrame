@@ -3250,13 +3250,16 @@ dependencies = [
 name = "naso-refine"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "nalgebra",
  "naso-facemodel",
  "naso-fit",
  "naso-glb",
  "naso-mesh",
  "naso-render",
+ "pollster",
  "thiserror 2.0.21",
+ "wgpu",
 ]
 
 [[package]]
