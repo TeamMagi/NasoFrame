@@ -16,6 +16,7 @@ mod job;
 mod model;
 mod patient;
 mod perception;
+mod recon;
 mod stage;
 mod units;
 
@@ -27,5 +28,6 @@ pub use job::*;
 pub use model::*;
 pub use patient::*;
 pub use perception::*;
+pub use recon::*;
 pub use stage::*;
 pub use units::*;
