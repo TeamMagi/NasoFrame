@@ -10,6 +10,7 @@ pub mod input;
 pub mod mc;
 pub mod pipeline;
 pub mod stereo;
+pub mod synth;
 pub mod tsdf;
 
 pub use clean::{crop_to_box, laplacian_smooth, largest_component};
