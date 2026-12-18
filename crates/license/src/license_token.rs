@@ -242,7 +242,7 @@ fn encode_base64url(bytes: &[u8], target: &mut String) {
     }
 }
 
-fn decode_base64url(encoded: &str) -> Result<Vec<u8>, LicenseTokenError> {
+pub(crate) fn decode_base64url(encoded: &str) -> Result<Vec<u8>, LicenseTokenError> {
     if encoded.is_empty() || encoded.len() % 4 == 1 {
         return Err(LicenseTokenError::InvalidFormat);
     }

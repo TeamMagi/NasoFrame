@@ -4,6 +4,12 @@ pub mod activation;
 pub mod license_token;
 pub mod manager;
 mod model_crypto;
+mod model_keys;
+
+pub use model_keys::{
+    ModelKeyError, ModelKeyGrant, ModelKeyLease, ModelKeysPayload, ModelKeysRequest,
+    sign_model_keys, token_sha256, verify_model_keys,
+};
 
 pub use model_crypto::{
     EnvelopeHeader, ModelCryptoError, generate_content_key, generate_key_id, open_model,

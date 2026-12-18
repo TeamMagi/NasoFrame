@@ -168,7 +168,7 @@ impl InstallKey {
         ed25519_dalek::SigningKey::from_bytes(&self.0)
     }
 
-    fn sign(&self, message: &[u8]) -> String {
+    pub(crate) fn sign(&self, message: &[u8]) -> String {
         crate::encode_hex(&self.inner().sign(message).to_bytes())
     }
 }
@@ -358,7 +358,7 @@ impl DeactivateRequest {
 
 // DOMAIN ardından tür, u32 BE sürüm, bildirim sırasıyla metin alanları ve i64 BE
 // zaman gelir. Her alanın önünde bayt uzunluğunu taşıyan u64 BE öneki vardır.
-fn request_message(
+pub(crate) fn request_message(
     kind: &[u8],
     version: u32,
     fields: &[&[u8]],
@@ -384,12 +384,12 @@ fn request_message(
     result
 }
 
-fn append_field(message: &mut Vec<u8>, field: &[u8]) {
+pub(crate) fn append_field(message: &mut Vec<u8>, field: &[u8]) {
     message.extend_from_slice(&(field.len() as u64).to_be_bytes());
     message.extend_from_slice(field);
 }
 
-fn verify(
+pub(crate) fn verify(
     version: u32,
     public_key: &str,
     timestamp: i64,

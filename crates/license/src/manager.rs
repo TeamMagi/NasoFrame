@@ -1,11 +1,12 @@
 //! HTTP istemcisi ve şifreli depo uygulamasından bağımsız lisans yaşam döngüsü.
 
+use naso_contracts::PackageIdentity;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    ActivateRequest, DeactivateRequest, InstallKey, LicenseKey, LicenseState, RefreshRequest,
-    evaluate, verify_license,
+    ActivateRequest, DeactivateRequest, InstallKey, LicenseKey, LicenseState, ModelKeyLease,
+    ModelKeysRequest, RefreshRequest, TrustedKeys, evaluate, verify_license, verify_model_keys,
 };
 
 const MAX_RECORD_BYTES: usize = 128 * 1024;
@@ -80,6 +81,12 @@ pub enum ManagerError {
     /// Yenileme için doğrulanabilir bir yerel belirteç yoktur.
     #[error("Yenilenecek lisans bulunamadı")]
     Missing,
+    /// Model anahtarı yoktur veya kiralama süresi dolmuştur.
+    #[error("Model anahtarı kullanılamıyor")]
+    ModelKeyUnavailable,
+    /// Güncel lisans model anahtarı kullanımına izin vermiyor.
+    #[error("Model anahtarı yetkisi reddedildi")]
+    ModelKeyDenied,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -89,12 +96,52 @@ struct StoredState {
     install_secret: [u8; 32],
     token: Option<String>,
     high_water: i64,
+    #[serde(default)]
+    model_keys: Vec<StoredModelKey>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredModelKey {
+    identity: PackageIdentity,
+    key: [u8; 32],
+    not_after: i64,
+}
+
+impl Drop for StoredModelKey {
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
 }
 
 impl Drop for StoredState {
     fn drop(&mut self) {
         self.install_secret.zeroize();
         self.token.zeroize();
+    }
+}
+
+impl StoredState {
+    fn encode(&self) -> Result<Zeroizing<Vec<u8>>, ManagerError> {
+        // Sabit kapasiteli tampon, sırların yeniden ayırmada eski bellekte
+        // kalmasını önler; sınır aşımı yöneticinin durumunu değiştirmez.
+        struct RecordWriter(Zeroizing<Vec<u8>>);
+        impl std::io::Write for RecordWriter {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if bytes.len() > MAX_RECORD_BYTES - self.0.len() {
+                    return Err(std::io::Error::other("Lisans kaydı sınırı aşıldı"));
+                }
+                self.0.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut writer = RecordWriter(Zeroizing::new(Vec::with_capacity(MAX_RECORD_BYTES)));
+        serde_json::to_writer(&mut writer, self).map_err(|_| ManagerError::InvalidRecord)?;
+        Ok(writer.0)
     }
 }
 
@@ -110,9 +157,23 @@ impl Drop for TokenResponse {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelKeysResponse {
+    payload: String,
+    signature: String,
+}
+
+impl Drop for ModelKeysResponse {
+    fn drop(&mut self) {
+        self.payload.zeroize();
+    }
+}
+
 /// Tek yazıcılı lisans yöneticisi. Sırlar Debug/Display olarak dışarıya verilmez.
 ///
-/// Sunucu anahtarı yoksa bütün yöntemler `Disabled` döndürür ve depo/ağ kullanılmaz.
+/// Sunucu anahtarı yoksa lisans yöntemleri `Disabled`, model anahtarı yöntemleri
+/// `ModelKeyDenied` döndürür ve depo/ağ kullanılmaz.
 /// İlk etkinleştirmede kurulum anahtarı ağ isteğinden **önce** saklanır; bağlantı
 /// koparsa yeniden deneme aynı kurulumu kullanır. Lisans anahtarı saklanmaz.
 pub struct LicenseManager<S, T> {
@@ -145,9 +206,24 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
                     if bytes.len() > MAX_RECORD_BYTES {
                         return Err(ManagerError::InvalidRecord);
                     }
-                    let state: StoredState =
+                    let mut state: StoredState =
                         serde_json::from_slice(&bytes).map_err(|_| ManagerError::InvalidRecord)?;
-                    if state.schema_version != 1 {
+                    if !matches!(state.schema_version, 1 | 2) {
+                        return Err(ManagerError::InvalidRecord);
+                    }
+                    if state.schema_version == 1 {
+                        state.model_keys.clear();
+                    }
+                    if state.model_keys.len() > 16
+                        || state.model_keys.iter().enumerate().any(|(index, entry)| {
+                            entry.identity.validate().is_err()
+                                || entry.identity.cipher_sha256.is_none()
+                                || state.model_keys[..index].iter().any(|other| {
+                                    other.identity.name == entry.identity.name
+                                        && other.identity.version == entry.identity.version
+                                })
+                        })
+                    {
                         return Err(ManagerError::InvalidRecord);
                     }
                     Ok(state)
@@ -211,10 +287,11 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
         if self.stored.is_none() {
             let key = InstallKey::generate().map_err(|_| ManagerError::RandomUnavailable)?;
             self.persist(StoredState {
-                schema_version: 1,
+                schema_version: 2,
                 install_secret: *key.to_secret(),
                 token: None,
                 high_water: i64::MIN,
+                model_keys: Vec::new(),
             })?;
         }
         let stored = self.stored.as_ref().ok_or(ManagerError::InvalidRecord)?;
@@ -251,6 +328,12 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
         if self.server_public_key.is_none() {
             return Ok(LicenseState::Disabled);
         }
+        // Ağ ve lisans denetimi başarısız olsa bile yerel model yetkisi kaldırılır.
+        if let Some(stored) = &self.stored {
+            let mut next = stored.clone();
+            next.model_keys.clear();
+            self.persist(next)?;
+        }
         if self.status(now)? == LicenseState::Missing {
             return Ok(LicenseState::Missing);
         }
@@ -269,6 +352,118 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
             200..=299 => Err(ManagerError::InvalidResponse),
             code => Err(ManagerError::Http(code)),
         }
+    }
+
+    /// Model yetkisini yeni, kurulum imzalı istekle alır ve şifreli depoda saklar.
+    /// Ağ veya doğrulama hatası mevcut model yetkisinin süresini uzatmaz.
+    pub fn refresh_model_keys(
+        &mut self,
+        ids: &[PackageIdentity],
+        now: i64,
+    ) -> Result<(), ManagerError> {
+        let LicenseState::Valid(claims) = self.status(now)? else {
+            return Err(ManagerError::ModelKeyDenied);
+        };
+        let stored = self.stored.as_ref().ok_or(ManagerError::ModelKeyDenied)?;
+        let token = stored
+            .token
+            .as_deref()
+            .ok_or(ManagerError::ModelKeyDenied)?;
+        let key = InstallKey::from_secret(Zeroizing::new(stored.install_secret));
+        let request = ModelKeysRequest::new(token, &claims.license_id, ids.to_vec(), now, &key)
+            .map_err(|_| ManagerError::InvalidResponse)?;
+        let response = self.send("/v1/model-keys", &request)?;
+        if matches!(response.status, 403 | 404) {
+            self.clear_token()?;
+            return Err(ManagerError::Http(response.status));
+        }
+        if response.status != 200 {
+            return Err(ManagerError::Http(response.status));
+        }
+        if response.body.len() > MAX_RECORD_BYTES {
+            return Err(ManagerError::InvalidResponse);
+        }
+        let response: ModelKeysResponse =
+            serde_json::from_slice(&response.body).map_err(|_| ManagerError::InvalidResponse)?;
+        let bytes = Zeroizing::new(
+            crate::license_token::decode_base64url(&response.payload)
+                .map_err(|_| ManagerError::InvalidResponse)?,
+        );
+        let public = self
+            .server_public_key
+            .as_deref()
+            .ok_or(ManagerError::ModelKeyDenied)?;
+        let keys = TrustedKeys::from_hex(&[public]).map_err(|_| ManagerError::InvalidServerKey)?;
+        let payload = verify_model_keys(&bytes, &response.signature, &keys)
+            .map_err(|_| ManagerError::InvalidResponse)?;
+        if payload.license_id != request.license_id
+            || payload.install_public_key != request.install_public_key
+            || payload.request_nonce != request.request_nonce
+            || payload.token_sha256 != request.token_sha256
+            || payload.issued_at.abs_diff(request.timestamp) > FRESH_SECONDS
+            || payload.not_after <= now
+            || payload.not_after > claims.expires_at.min(claims.offline_until)
+            || payload.keys.len() != ids.len()
+            || payload.keys.iter().enumerate().any(|(index, grant)| {
+                !ids.contains(&grant.identity)
+                    || payload.keys[..index]
+                        .iter()
+                        .any(|other| other.identity == grant.identity)
+            })
+        {
+            return Err(ManagerError::InvalidResponse);
+        }
+        let mut next = self
+            .stored
+            .as_ref()
+            .ok_or(ManagerError::InvalidRecord)?
+            .clone();
+        for grant in &payload.keys {
+            let mut decoded = Zeroizing::new([0; 32]);
+            crate::decode_hex_into(grant.key.as_bytes(), decoded.as_mut())
+                .ok_or(ManagerError::InvalidResponse)?;
+            next.model_keys.retain(|entry| {
+                entry.identity.name != grant.identity.name
+                    || entry.identity.version != grant.identity.version
+            });
+            next.model_keys.push(StoredModelKey {
+                identity: grant.identity.clone(),
+                key: *decoded,
+                not_after: payload.not_after,
+            });
+        }
+        if next.model_keys.len() > 16 {
+            return Err(ManagerError::InvalidResponse);
+        }
+        // Birleşmiş kayıt da sınırı aşarsa eski yetki ve kayıt aynen korunur.
+        drop(next.encode().map_err(|_| ManagerError::InvalidResponse)?);
+        self.persist(next)
+    }
+
+    /// Güncel lisansı denetleyerek yerel model anahtarını kiralar; ağa çıkmaz.
+    pub fn model_key(
+        &mut self,
+        id: &PackageIdentity,
+        now: i64,
+    ) -> Result<ModelKeyLease, ManagerError> {
+        if !matches!(self.status(now)?, LicenseState::Valid(_)) {
+            return Err(ManagerError::ModelKeyDenied);
+        }
+        let entry = self
+            .stored
+            .as_ref()
+            .and_then(|stored| {
+                stored
+                    .model_keys
+                    .iter()
+                    .find(|entry| entry.identity == *id && now < entry.not_after)
+            })
+            .ok_or(ManagerError::ModelKeyUnavailable)?;
+        Ok(ModelKeyLease::new(
+            entry.identity.clone(),
+            Zeroizing::new(entry.key),
+            entry.not_after,
+        ))
     }
 
     fn identity(&self) -> Result<(InstallKey, String), ManagerError> {
@@ -356,12 +551,14 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
             let mut next = stored.clone();
             next.token.zeroize();
             next.token = None;
+            next.model_keys.clear();
             self.persist(next)?;
         }
         Ok(())
     }
 
-    fn persist(&mut self, next: StoredState) -> Result<(), ManagerError> {
+    fn persist(&mut self, mut next: StoredState) -> Result<(), ManagerError> {
+        next.schema_version = 2;
         self.stored = Some(next);
         self.persistence_pending = true;
         self.flush()
@@ -372,11 +569,7 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
             return Ok(());
         }
         let next = self.stored.as_ref().ok_or(ManagerError::InvalidRecord)?;
-        let bytes =
-            Zeroizing::new(serde_json::to_vec(next).map_err(|_| ManagerError::InvalidRecord)?);
-        if bytes.len() > MAX_RECORD_BYTES {
-            return Err(ManagerError::InvalidRecord);
-        }
+        let bytes = next.encode()?;
         self.storage
             .save(&bytes)
             .map_err(|_| ManagerError::Storage)?;

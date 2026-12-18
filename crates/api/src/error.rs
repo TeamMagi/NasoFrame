@@ -111,7 +111,9 @@ impl From<naso_license::ManagerError> for ApiError {
                 "Lisans anahtarı bulunamadı.",
                 false,
             ),
-            ManagerError::Http(403) => (
+            ManagerError::Http(403)
+            | ManagerError::ModelKeyDenied
+            | ManagerError::ModelKeyUnavailable => (
                 StatusCode::FORBIDDEN,
                 ErrorCode::Forbidden,
                 "Lisans reddedildi (iptal edilmiş ya da süresi dolmuş).",
