@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, io, net::SocketAddr, path::Path, time::SystemTi
 
 use naso_license_server::{AppState, Database, ModelVault, key_file, router};
 
-const USAGE: &str = "Kullanım:\n  naso-license-server keygen-kek --kek-file DOSYA\n  naso-license-server keygen --signing-key DOSYA\n  naso-license-server create --db DOSYA --clinic AD --seats SAYI --days GÜN\n  naso-license-server revoke --db DOSYA --id KİMLİK\n  naso-license-server list --db DOSYA\n  naso-license-server installs --db DOSYA LİSANS_KİMLİĞİ\n  naso-license-server release --db DOSYA LİSANS_KİMLİĞİ KURULUM_KİMLİĞİ\n  naso-license-server serve --db DOSYA --signing-key DOSYA [--listen 127.0.0.1:48081] [--model-kek-file DOSYA]";
+const USAGE: &str = "Kullanım:\n  naso-license-server keygen-kek --kek-file DOSYA\n  naso-license-server verify-kek --db DOSYA --kek-file DOSYA\n  naso-license-server rewrap-kek --db DOSYA --old-kek-file DOSYA --new-kek-file DOSYA\n  naso-license-server keygen --signing-key DOSYA\n  naso-license-server create --db DOSYA --clinic AD --seats SAYI --days GÜN\n  naso-license-server revoke --db DOSYA --id KİMLİK\n  naso-license-server list --db DOSYA\n  naso-license-server installs --db DOSYA LİSANS_KİMLİĞİ\n  naso-license-server release --db DOSYA LİSANS_KİMLİĞİ KURULUM_KİMLİĞİ\n  naso-license-server serve --db DOSYA --signing-key DOSYA [--listen 127.0.0.1:48081] [--model-kek-file DOSYA]";
 
 type CliResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -24,6 +24,8 @@ impl Arguments {
         // İkinci liste, sırayla beklenen konumsal argümanların adlarıdır.
         let (allowed, positional): (&[&str], &[&str]) = match command.as_str() {
             "keygen-kek" => (&["--kek-file"], &[]),
+            "verify-kek" => (&["--db", "--kek-file"], &[]),
+            "rewrap-kek" => (&["--db", "--old-kek-file", "--new-kek-file"], &[]),
             "keygen" => (&["--signing-key"], &[]),
             "create" => (&["--db", "--clinic", "--seats", "--days"], &[]),
             "revoke" => (&["--db", "--id"], &[]),
@@ -98,6 +100,34 @@ async fn run() -> CliResult<()> {
         "keygen" => {
             let public = key_file::generate(Path::new(args.required("--signing-key")?))?;
             println!("{public}");
+        }
+        "verify-kek" => {
+            let path = Path::new(args.required("--db")?);
+            if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+                return Err(invalid("Veritabanı dosyası bulunamadı.").into());
+            }
+            let vault =
+                ModelVault::new(key_file::read_kek(Path::new(args.required("--kek-file")?))?);
+            let db = Database::open(path)?;
+            let n = db.verify_model_vault(&vault)?;
+            println!("{n} model anahtarı bu KEK ile açılabiliyor.");
+        }
+        "rewrap-kek" => {
+            let path = Path::new(args.required("--db")?);
+            if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+                return Err(invalid("Veritabanı dosyası bulunamadı.").into());
+            }
+            let old = key_file::read_kek(Path::new(args.required("--old-kek-file")?))?;
+            let new = key_file::read_kek(Path::new(args.required("--new-kek-file")?))?;
+            if old.as_slice() == new.as_slice() {
+                return Err(invalid("Eski ve yeni KEK aynı olamaz.").into());
+            }
+            let db = Database::open(path)?;
+            let n = db.rewrap_model_vault(&ModelVault::new(old), &ModelVault::new(new))?;
+            println!(
+                "{n} model anahtarı yeni KEK ile yeniden sarıldı. \
+                 Sunucuyu yeni KEK dosyasıyla yeniden başlatın."
+            );
         }
         "create" => {
             let seats: u32 = args

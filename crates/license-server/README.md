@@ -6,18 +6,32 @@ TLS, sunucunun önündeki ters vekilde sonlandırılır. Varsayılan dinleme adr
 
 ```text
 naso-license-server keygen --signing-key .secrets/license-signing.key
+naso-license-server keygen-kek --kek-file .secrets/model-kek.key
 naso-license-server create --db .secrets/licenses.sqlite --clinic "Sentetik Klinik" --seats 2 --days 365
 naso-license-server list --db .secrets/licenses.sqlite
 naso-license-server revoke --db .secrets/licenses.sqlite --id LİSANS_KİMLİĞİ
 naso-license-server installs --db .secrets/licenses.sqlite LİSANS_KİMLİĞİ
 naso-license-server release --db .secrets/licenses.sqlite LİSANS_KİMLİĞİ KURULUM_KİMLİĞİ
 naso-license-server serve --db .secrets/licenses.sqlite --signing-key .secrets/license-signing.key
+naso-license-server serve --db .secrets/licenses.sqlite --signing-key .secrets/license-signing.key \
+  --model-kek-file .secrets/model-kek.key
+naso-license-server verify-kek --db .secrets/licenses.sqlite --kek-file .secrets/model-kek.key
+naso-license-server rewrap-kek --db .secrets/licenses.sqlite \
+  --old-kek-file .secrets/model-kek.key --new-kek-file .secrets/model-kek-yeni.key
 ```
 
 Üst dizin önceden oluşturulmalıdır. İmza anahtarı mevcut dosyanın üzerine yazılmaz.
 Unix'te dosya izinleri `0600` olur; Windows'ta boş dosyanın kalıtılan ACL izinleri
 kaldırılıp yalnız geçerli kullanıcı SID'sine tam erişim verildikten sonra sır yazılır.
 Dosyayı ve veritabanını özel bir hizmet hesabıyla, korunan bir dizinde tutun.
+
+`keygen-kek` model kasasının anahtarını (KEK) yeni dosyaya yazar ve hiçbir şey yazdırmaz.
+`serve` bu dosya verilmeden başlatılırsa `/v1/model-keys` kapalıdır (404). `verify-kek` kasadaki
+tüm sarılı model anahtarlarının verilen KEK ile açıldığını doğrular ve kayıt sayısını yazar;
+`rewrap-kek` hepsini tek işlemde eski KEK'ten yeni KEK'e taşır (herhangi biri açılamazsa
+hiçbiri değişmez). Her ikisi de **mevcut** bir veritabanı dosyası ister. `rewrap-kek` öncesinde
+sunucuyu durdurun ve veritabanını yedekleyin. Şifreli model paketlerini
+`naso-model-pack` üretir. Kılavuz: [model koruması işletimi](../../docs/operasyon/model-koruma-uretim.md).
 
 `keygen` yalnız sunucunun açık anahtarını yazdırır. `create` lisans kimliğini ve
 lisans sırrını bir kez yazdırır; sırrı sonradan geri almak mümkün değildir.
@@ -44,6 +58,7 @@ uygulanmalıdır.
 | `POST /v1/activate` | `ActivateRequest` | 200 `{"token": "..."}` |
 | `POST /v1/refresh` | `RefreshRequest` | 200 `{"token": "..."}` |
 | `POST /v1/deactivate` | `DeactivateRequest` | 204 |
+| `POST /v1/model-keys` | `ModelKeysRequest` (en çok 16 KiB) | 200 imzalı `ModelKeysResponse`; kasa açık değilse 404 |
 
 Hata gövdesi `ErrorInfo`'dur:
 
@@ -51,7 +66,8 @@ Hata gövdesi `ErrorInfo`'dur:
 - 401: imza, şema sürümü ya da ±10 dakikalık zaman penceresi.
 - 403: lisans iptal edilmiş ya da süresi dolmuş.
 - 404: bilinmeyen anahtar ya da kimlik; yenileme ve bırakmada etkin olmayan kurulum.
-- 409: koltuk dolu ya da aynı isteğin tekrarı.
+- 409: koltuk dolu.
+- 425: aynı imzalı isteğin tekrarı.
 - 429: kaynak başına dakikada 60 istek aşıldı.
 
 Aynı alanları ve zaman damgasını taşıyan istek ikinci kez kabul edilmez; yeniden

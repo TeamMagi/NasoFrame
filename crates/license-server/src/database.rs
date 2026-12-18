@@ -249,6 +249,82 @@ impl Database {
         Ok(())
     }
 
+    /// Tüm sarılı model anahtarlarını verilen kasayla doğrular; yalnız kayıt sayısını döndürür.
+    /// Boş kasada sıfır döner; hiçbir kayıt değiştirilmez veya açık anahtar döndürülmez.
+    pub fn verify_model_vault(&self, vault: &ModelVault) -> Result<usize, Error> {
+        let connection = self.connection.lock().map_err(|_| Error::Storage)?;
+        let mut query = connection.prepare(
+            "SELECT name, version, key_id, cipher_sha256, wrapped
+             FROM model_keys ORDER BY name, version",
+        )?;
+        let mut rows = query.query([])?;
+        let mut count = 0;
+        while let Some(row) = rows.next()? {
+            let id = PackageIdentity {
+                name: row.get(0)?,
+                version: row.get(1)?,
+                key_id: row.get(2)?,
+                cipher_sha256: Some(row.get(3)?),
+            };
+            let wrapped: Vec<u8> = row.get(4)?;
+            vault.unwrap(&id, &wrapped)?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    /// Tüm CEK'leri tek atomik işlemle yeni kasaya taşır ve kayıt sayısını döndürür.
+    /// Herhangi bir hata tüm değişiklikleri geri alır; kimlik ve oluşturma zamanı korunur.
+    pub fn rewrap_model_vault(&self, old: &ModelVault, new: &ModelVault) -> Result<usize, Error> {
+        let mut connection = self.connection.lock().map_err(|_| Error::Storage)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Sorgu ve satır ödünçleri güncelleme döngüsünden önce serbest bırakılır.
+        let rows = {
+            let mut query = transaction.prepare(
+                "SELECT name, version, key_id, cipher_sha256, wrapped
+                 FROM model_keys ORDER BY name, version",
+            )?;
+            let rows = query.query_map([], |row| {
+                Ok((
+                    PackageIdentity {
+                        name: row.get(0)?,
+                        version: row.get(1)?,
+                        key_id: row.get(2)?,
+                        cipher_sha256: Some(row.get(3)?),
+                    },
+                    row.get::<_, Vec<u8>>(4)?,
+                ))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for (id, wrapped) in &rows {
+            let cek = old.unwrap(id, wrapped)?;
+            let rewrapped = new.wrap(id, &cek)?;
+            let verified = new.unwrap(id, &rewrapped)?;
+            if verified.as_slice() != cek.as_slice() {
+                return Err(Error::Crypto);
+            }
+            let count = transaction.execute(
+                "UPDATE model_keys SET wrapped = ?1
+                 WHERE name = ?2 AND version = ?3 AND key_id = ?4
+                 AND cipher_sha256 = ?5 AND wrapped = ?6",
+                params![
+                    rewrapped,
+                    id.name,
+                    id.version,
+                    id.key_id,
+                    id.cipher_sha256,
+                    wrapped,
+                ],
+            )?;
+            if count != 1 {
+                return Err(Error::Storage);
+            }
+        }
+        transaction.commit()?;
+        Ok(rows.len())
+    }
+
     pub(crate) fn issue_model_keys(
         &self,
         vault: &ModelVault,
