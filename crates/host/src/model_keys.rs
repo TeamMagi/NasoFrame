@@ -6,8 +6,6 @@ use naso_license::{ManagerError, ModelKeyLease};
 use naso_perceive::{Error, ModelKeyAccess};
 
 /// Yalnız bloklayan worker/spawn_blocking iş parçacığından çağrılır.
-// Paket 4b pipeline bağlantısı bu adaptörü oluşturacak.
-#[allow(dead_code)]
 pub(crate) struct HostModelKeys {
     pub(crate) license: Option<LicenseHandle>,
     pub(crate) runtime: tokio::runtime::Handle,
@@ -22,8 +20,6 @@ impl ModelKeyAccess for HostModelKeys {
     }
 }
 
-// Paket 4b pipeline bağlantısı bu eşlemeyi kullanacak.
-#[allow(dead_code)]
 fn map_manager_error(error: ManagerError) -> Error {
     match error {
         ManagerError::ModelKeyDenied => Error::LicenseDenied,

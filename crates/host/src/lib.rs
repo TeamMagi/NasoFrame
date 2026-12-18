@@ -1,5 +1,6 @@
 //! Masaüstü kabuğunun şifreli depolarını, çalışanını ve yerel API'sini yönetir.
 
+mod lazy_perceive;
 mod license;
 mod model_keys;
 mod pipeline;
@@ -179,7 +180,12 @@ impl Host {
         let files = Arc::new(files);
         // Kullanıcı yokken API kurulum modundadır; oturum istenmez (ADR 0016).
         let auth = AuthService::new(users)?;
-        let pipeline = Arc::new(pipeline::build(&config, Arc::clone(&files))?);
+        let pipeline = Arc::new(pipeline::build(
+            &config,
+            Arc::clone(&files),
+            license.clone(),
+            tokio::runtime::Handle::current(),
+        )?);
         let token = new_token()?;
         let session_token = SessionToken::new(&token).map_err(|_| HostError::Token)?;
         let address = SocketAddr::from(([127, 0, 0, 1], 0));

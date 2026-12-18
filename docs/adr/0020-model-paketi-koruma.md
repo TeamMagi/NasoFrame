@@ -252,6 +252,35 @@ Adaptörün pipeline'a bağlanması, tembel aşama ve her çalıştırmada günc
 denetimi paket 4b'de; masaüstü güncellemeleri, CI ve EULA paket 4c'de sonraki
 işlerdir. Paket 4a bu davranışları uygulamaz.
 
+## Tembel host yüklemesi (paket 4b)
+
+Host açılışında model paketleri veya ORT okunmaz. Pipeline yalnız
+`LazyPerceiveStage` kurar. Bloklayan worker'daki ilk yetkili çalıştırma sırası
+lisans kapısı → mevcut oturum → yükle şeklindedir. ORT başlatma aynı kitaplık
+için idempotandır; başarısız yükleme önbelleğe alınmaz, sonraki çalıştırma
+yeniden dener. Etkinleştirmeden sonra uygulamayı yeniden başlatmak gerekmez.
+
+`session` mutex'i yalnız oturum klonlama/atama için tutulur; lisans veya
+anahtar ağı beklenirken tutulmaz. Ayrı `load_gate` yalnız yüklemeleri sıralar.
+Kapı beklemesinden ve yüklemeden sonra da lisans yeniden denetlenir.
+Her çalıştırmada güncel lisans kontrol edilir; süre dolması veya bırakma
+gözlendiğinde saklanan oturum boşaltılır. Devam eden native çağrı zorla
+kesilmez; başka çalıştırmanın tuttuğu `Arc` çağrı sonunda bırakılır.
+
+Etkin güncellemede `KeyUnavailable` veya `LicenseDenied` alınırsa gömülü
+model denenmez. Bozuk/uyumsuz güncellemede yalnız aynı lisans ve derleme
+politikasına tabi `load_protected` ile gömülü çift denenebilir; düz yükleyiciye
+geçiş yoktur. Hatalar sabit, sır içermeyen `ModelUnavailable` yanıtlarıdır.
+Üretimde `REQUIRE_ENCRYPTED_MODELS=true` iken `config.license=None` modelleri
+açamaz: şifresiz paket yasaktır, şifreli paketin anahtarı alınamaz. Debug
+politikasında izin verilen düz paketler anahtarsız kullanılabilir.
+
+Hasta okuma uçları lisans/model anahtarı gerektirmez. Çalışan oturum belleği,
+ORT kopyaları, swap ve dump sınırları nedeniyle bu **kesin koruma değildir**.
+Masaüstü `updates.rs`, CI, EULA ve update-server/store testleri paket 4c'de
+sonraki iştir. Host testlerinin çalıştırılabilmesi ayrıca doğrulanmalıdır;
+bırakma senaryosu süre dolumunu gerçek saatle bekleyen testin yerine geçmez.
+
 ## FLAME istisnası, köken ve EULA
 
 ADR 0003 uyarınca FLAME 2023 Open, şablon/topoloji ve doğrudan türevleri bu
@@ -273,7 +302,7 @@ yanıt bağlamını/tekrarı, süreleri, kayıt göçünü, ağ hatasında bıra
 yenilemenin süreyi uzatmamasını ve lease çözümünü kapsar. Test ve clippy'nin
 çalıştırılmış olması ayrıca doğrulanmalıdır; test kodunun varlığı tek başına kabul değildir.
 
-Yetkili üretim anahtar aktarımı, gerçek TLS dağıtımı ve host
-entegrasyonu henüz tamamlanmamıştır. Paket 4b–4c ve uçtan uca
+Yetkili üretim anahtar aktarımı ve gerçek TLS dağıtımı henüz
+tamamlanmamıştır. Paket 4c ve uçtan uca
 disk/önbellek kabulü bitmeden üretim koruması tamamlanmış sayılmaz. Verilmiş
 lease bellek kopyasıdır; sonraki host çağrıları güncel lisansı tekrar denetlemelidir.

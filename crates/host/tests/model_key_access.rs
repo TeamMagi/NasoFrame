@@ -7,13 +7,17 @@ use std::{
 
 use naso_contracts::PackageIdentity;
 use naso_host::{Host, HostConfig, LicenseConfig, StoreKey};
-use naso_license::{LicenseKey, ManagerError};
+use naso_license::{LicenseKey, ManagerError, generate_content_key};
 use naso_license_server::{
     AppState, Database, ModelVault, key_file,
     pack::{PackInput, PackOptions, pack_model},
     router,
 };
-use tokio::{net::TcpListener, task::JoinHandle};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    task::JoinHandle,
+};
 
 fn now() -> i64 {
     i64::try_from(
@@ -32,6 +36,8 @@ struct Fixture {
     key: LicenseKey,
     id: PackageIdentity,
     envelope: Vec<u8>,
+    known_id: PackageIdentity,
+    known_cek: Vec<u8>,
 }
 
 impl Fixture {
@@ -83,6 +89,17 @@ impl Fixture {
         };
         let envelope = std::fs::read(output.join("model.onnx")).unwrap();
         let vault = ModelVault::new(key_file::read_kek(&kek_path).unwrap());
+        let known_id = PackageIdentity {
+            name: "sentetik-anahtar".into(),
+            version: "1.0".into(),
+            key_id: "11".repeat(16),
+            cipher_sha256: Some("22".repeat(32)),
+        };
+        let cek = generate_content_key().unwrap();
+        database
+            .register_model(&vault, &known_id, &cek, now())
+            .unwrap();
+        let known_cek = cek.to_vec();
         let signing_key = key_file::read(&signing_path).unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let server_url = format!("http://{}", listener.local_addr().unwrap());
@@ -95,12 +112,16 @@ impl Fixture {
             .await
             .unwrap();
         });
+        // Bozuk paket ve eksik ORT başlangıçta okunmamalıdır.
+        let models_root = root.join("broken-models");
+        std::fs::create_dir(&models_root).unwrap();
+        std::fs::write(models_root.join("manifest.json"), b"bozuk sentetik paket").unwrap();
         let host = Host::start_with_link_config(
             HostConfig {
-                data_dir: directory.path().to_owned(),
+                data_dir: directory.path().join("host"),
                 store_key: StoreKey::Fixed([37; 32]),
                 ort_library: Some(directory.path().join("missing-ort")),
-                models_root: None,
+                models_root: Some(models_root),
                 trusted_model_keys: Vec::new(),
                 license: Some(LicenseConfig {
                     server_url,
@@ -122,6 +143,8 @@ impl Fixture {
             key,
             id,
             envelope,
+            known_id,
+            known_cek,
         }
     }
 
@@ -203,6 +226,138 @@ async fn deactivated_install_cannot_fetch() {
         handle.model_key(fixture.id.clone()).await,
         Err(ManagerError::ModelKeyDenied)
     ));
+    drop(handle);
+    fixture.close().await;
+}
+
+async fn request(
+    host: &Host,
+    method: &str,
+    path: &str,
+    session: Option<&str>,
+    body: serde_json::Value,
+) -> (u16, serde_json::Value) {
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        let address = host.base_url().strip_prefix("http://").unwrap();
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let body = if body.is_null() { String::new() } else { body.to_string() };
+        let session = session.map(|session| format!("{}: {session}\r\n", naso_api::SESSION_HEADER)).unwrap_or_default();
+        let request = format!("{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\n{session}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", host.token(), body.len());
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        let status = headers.lines().next().unwrap().split_whitespace().nth(1).unwrap().parse().unwrap();
+        (status, if body.is_empty() { serde_json::Value::Null } else { serde_json::from_str(body).unwrap() })
+    }).await.unwrap()
+}
+
+#[tokio::test]
+async fn patient_read_survives_license_expiry() {
+    let fixture = Fixture::new().await;
+    let handle = fixture.host.license_handle().unwrap();
+    handle
+        .activate(fixture.key.expose().as_str().parse().unwrap())
+        .await
+        .unwrap();
+    let credentials = serde_json::json!({"username":"yonetici", "password":"Sentetik-Parola-2026!", "display_name":"Sentetik Yönetici"});
+    assert_eq!(
+        request(&fixture.host, "POST", "/v1/auth/setup", None, credentials)
+            .await
+            .0,
+        201
+    );
+    let (status, login) = request(
+        &fixture.host,
+        "POST",
+        "/v1/auth/login",
+        None,
+        serde_json::json!({"username":"yonetici", "password":"Sentetik-Parola-2026!"}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let session = login["session"].as_str().unwrap();
+    let (status, patient) = request(
+        &fixture.host,
+        "POST",
+        "/v1/patients",
+        Some(session),
+        serde_json::json!({"full_name":"Sentetik Hasta", "file_number":"S-4B", "birth_year":1999}),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let path = format!("/v1/patients/{}", patient["id"].as_str().unwrap());
+    // Bırakılmış lisans, mevcut klinik verisini okumayı engellemez.
+    handle.deactivate().await.unwrap();
+    assert_eq!(
+        request(
+            &fixture.host,
+            "GET",
+            &path,
+            Some(session),
+            serde_json::Value::Null
+        )
+        .await
+        .0,
+        200
+    );
+    drop(handle);
+    fixture.close().await;
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut output = String::new();
+    for chunk in bytes.chunks(3) {
+        let word = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for shift in [18, 12, 6, 0].into_iter().take(chunk.len() + 1) {
+            output.push(char::from(ALPHABET[((word >> shift) & 63) as usize]));
+        }
+    }
+    output
+}
+
+fn assert_no_key(directory: &std::path::Path, patterns: &[&[u8]]) {
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            assert_no_key(&path, patterns);
+        } else {
+            let bytes = std::fs::read(path).unwrap();
+            for pattern in patterns {
+                assert!(
+                    !bytes
+                        .windows(pattern.len())
+                        .any(|window| window == *pattern),
+                    "Depo ham model anahtarı içeremez."
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn license_store_contains_no_raw_key() {
+    let fixture = Fixture::new().await;
+    let handle = fixture.host.license_handle().unwrap();
+    handle
+        .activate(fixture.key.expose().as_str().parse().unwrap())
+        .await
+        .unwrap();
+    let lease = handle.model_key(fixture.known_id.clone()).await.unwrap();
+    let hex: String = fixture
+        .known_cek
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let encoded = base64url(&fixture.known_cek);
+    assert_no_key(
+        &fixture.directory.path().join("host"),
+        &[&fixture.known_cek, hex.as_bytes(), encoded.as_bytes()],
+    );
+    drop(lease);
     drop(handle);
     fixture.close().await;
 }
