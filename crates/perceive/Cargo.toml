@@ -14,11 +14,15 @@ directml = ["ort/directml"]
 [dependencies]
 nalgebra = "0.33"
 naso-contracts = { path = "../contracts" }
+naso-imaging = { path = "../imaging" }
 naso-license = { path = "../license" }
 # Derleme sırasında ikili indirilmez: resmî ONNX Runtime 1.31.0 çalışma anında yüklenir.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "tracing", "load-dynamic", "api-31"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.11", default-features = false }
+tempfile = "3.27"
 thiserror = "2"
 
 # CoreML macOS'un sistem çatısıdır; yeniden dağıtılan bir kitaplık eklemez.
@@ -26,7 +30,6 @@ thiserror = "2"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"] }
 
 [dev-dependencies]
-tempfile = "3.27"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 [lints]

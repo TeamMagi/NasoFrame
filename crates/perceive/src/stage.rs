@@ -1,17 +1,19 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use naso_contracts::{
     Artifacts, ColorOrder, ErrorCode, IngestedPhoto, IngestedPhotos, ModelManifest, PerceivedFace,
-    PerceivedPhoto, PerceivedPhotos, Preprocess, Stage, StageContext, StageError, StageKind,
-    TensorLayout, TensorSpec, TensorType,
+    PerceivedPhoto, PerceivedPhotos, Preprocess, SelectedVideoFrames, Stage, StageContext,
+    StageError, StageKind, TensorLayout, TensorSpec, TensorType,
 };
+use naso_imaging::MediaSource;
 use naso_license::TrustedKeys;
 
 use crate::{
     Error, ModelPackage, ModelSession, Provider, Tensor, TensorData, ValidationConfig,
     detection::{decode, sigmoid, undo_letterbox, weighted_nms},
     geometry::{Roi, crop, project_landmarks},
-    validate_capture,
+    validation::validate_photos,
+    video,
 };
 
 trait Network: Send + Sync {
@@ -35,14 +37,17 @@ pub struct PerceiveStage {
     detector: Model,
     landmarker: Model,
     validation_config: ValidationConfig,
+    video_source: Option<Arc<dyn MediaSource>>,
 }
+
+pub(crate) const BUNDLED_MODEL_VERSION: &str = "1.0.0";
 
 fn shape(spec: &TensorSpec, expected: &[u32]) -> bool {
     spec.dtype == TensorType::F32
         && spec.shape == expected.iter().copied().map(Some).collect::<Vec<_>>()
 }
 
-fn validate(manifest: &ModelManifest, detector: bool) -> Result<(), Error> {
+pub(crate) fn validate_manifest(manifest: &ModelManifest, detector: bool) -> Result<(), Error> {
     let side = if detector { 128 } else { 256 };
     let pre = &manifest.preprocess;
     if manifest.inputs.len() != 1
@@ -110,12 +115,28 @@ impl PerceiveStage {
         keys: &TrustedKeys,
         provider: Provider,
     ) -> Result<Self, Error> {
-        let detector =
-            ModelPackage::load_version(models_root.as_ref(), "face_detector", "1.0.0", keys)?;
-        let landmarker =
-            ModelPackage::load_version(models_root.as_ref(), "face_landmarker", "1.0.0", keys)?;
-        validate(detector.manifest(), true)?;
-        validate(landmarker.manifest(), false)?;
+        let detector = ModelPackage::load_version(
+            models_root.as_ref(),
+            "face_detector",
+            BUNDLED_MODEL_VERSION,
+            keys,
+        )?;
+        let landmarker = ModelPackage::load_version(
+            models_root.as_ref(),
+            "face_landmarker",
+            BUNDLED_MODEL_VERSION,
+            keys,
+        )?;
+        Self::from_packages(&detector, &landmarker, provider)
+    }
+
+    pub(crate) fn from_packages(
+        detector: &ModelPackage,
+        landmarker: &ModelPackage,
+        provider: Provider,
+    ) -> Result<Self, Error> {
+        validate_manifest(detector.manifest(), true)?;
+        validate_manifest(landmarker.manifest(), false)?;
         let model = |package: &ModelPackage| -> Result<Model, Error> {
             Ok(Model {
                 network: Box::new(ModelSession::new(package, provider)?),
@@ -124,15 +145,22 @@ impl PerceiveStage {
             })
         };
         Ok(Self {
-            detector: model(&detector)?,
-            landmarker: model(&landmarker)?,
+            detector: model(detector)?,
+            landmarker: model(landmarker)?,
             validation_config: ValidationConfig::default(),
+            video_source: None,
         })
     }
 
     /// Çekim görünümü ve kalite doğrulaması için eşikleri ayarlar.
     pub fn with_validation_config(mut self, config: ValidationConfig) -> Self {
         self.validation_config = config;
+        self
+    }
+
+    /// Eksik görünümler için şifreli medya deposundan video kareleri seçer.
+    pub fn with_video_source(mut self, source: Arc<dyn MediaSource>) -> Self {
+        self.video_source = Some(source);
         self
     }
 
@@ -254,26 +282,64 @@ impl Stage for PerceiveStage {
             .require::<IngestedPhotos>()
             .map_err(|e| attach(e, None))?;
         let mut photos = Vec::with_capacity(input.photos.len());
+        let photo_share = if self.video_source.is_some() && !input.videos.is_empty() {
+            0.5
+        } else {
+            1.0
+        };
         for (index, photo) in input.photos.iter().enumerate() {
             ctx.cancel().check().map_err(|e| attach(e, Some(photo)))?;
-            ctx.report_progress(index as f32 / input.photos.len() as f32);
+            ctx.report_progress(photo_share * index as f32 / input.photos.len() as f32);
             ctx.cancel().check().map_err(|e| attach(e, Some(photo)))?;
             photos.push(self.perceive(photo, ctx)?);
         }
         ctx.cancel()
             .check()
             .map_err(|e| attach(e, input.photos.last()))?;
+        let (frames, video_detections) = match &self.video_source {
+            Some(source) if !input.videos.is_empty() => video::select(
+                input,
+                &photos,
+                source.as_ref(),
+                &self.validation_config,
+                ctx,
+                |photo| self.perceive(photo, ctx),
+            )?,
+            _ if input.photos.is_empty() && !input.videos.is_empty() => {
+                return Err(video::video_error(
+                    ErrorCode::ModelUnavailable,
+                    "Bu platformda video kare seçimi kullanılamıyor.",
+                ));
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
+        photos.extend(video_detections);
         if photos.iter().all(|p| p.face.is_none()) {
             let mut error = failure(Error::Internal);
             error.info.code = ErrorCode::NoFace;
-            error.info.message = "Fotoğraflarda yüz bulunamadı.".into();
+            error.info.message = if input.videos.is_empty() {
+                "Fotoğraflarda yüz bulunamadı."
+            } else {
+                "Girdilerde kullanılabilir yüz bulunamadı."
+            }
+            .into();
             return Err(attach(error, None));
         }
         let mut output = Artifacts::new();
         let perceived = PerceivedPhotos { photos };
-        let validation = validate_capture(input, &perceived, &self.validation_config);
+        let validation = validate_photos(
+            input
+                .photos
+                .iter()
+                .chain(frames.iter().map(|frame| &frame.photo)),
+            &perceived,
+            &self.validation_config,
+        );
         output.insert(perceived).map_err(|e| attach(e, None))?;
         output.insert(validation).map_err(|e| attach(e, None))?;
+        output
+            .insert(SelectedVideoFrames { frames })
+            .map_err(|e| attach(e, None))?;
         ctx.report_progress(1.0);
         Ok(output)
     }

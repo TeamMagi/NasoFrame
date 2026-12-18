@@ -2,6 +2,9 @@
 
 mod license;
 mod pipeline;
+mod update_journal;
+
+pub use update_journal::{UpdateEvent, UpdateJournal};
 
 use std::{fmt, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 

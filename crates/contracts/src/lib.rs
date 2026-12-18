@@ -19,6 +19,7 @@ mod perception;
 mod recon;
 mod stage;
 mod units;
+mod update;
 
 pub use capture::*;
 pub use edit::*;
@@ -31,3 +32,4 @@ pub use perception::*;
 pub use recon::*;
 pub use stage::*;
 pub use units::*;
+pub use update::*;

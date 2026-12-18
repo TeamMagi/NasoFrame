@@ -63,6 +63,20 @@ pub struct IngestedPhotos {
     pub videos: Vec<MediaInput>,
 }
 
+/// Algılamada bir görünümü tamamlamak üzere seçilen video karesi.
+pub struct SelectedVideoFrame {
+    /// Kaynak klibin başlangıcına göre zaman, milisaniye.
+    pub timestamp_ms: u64,
+    /// Kaynak video kimliğini ve seçilen görünümü taşıyan yönü düzeltilmiş kare.
+    pub photo: IngestedPhoto,
+}
+
+/// Algılama çıktısında fotoğraflardan sonra aynı sırayla yer alan seçilmiş kareler.
+pub struct SelectedVideoFrames {
+    /// Her seçilen görünüm için en fazla bir kare.
+    pub frames: Vec<SelectedVideoFrame>,
+}
+
 /// Türe göre saklanan aşama çıktıları.
 ///
 /// İki aşama aynı temel türü üretecekse ayrı newtype türleri kullanmalıdır.

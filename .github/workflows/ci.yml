@@ -104,6 +104,9 @@ jobs:
           $library = Get-Item -LiteralPath (Join-Path $root "lib/$env:ORT_LIBRARY")
           Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Value @("ORT_DYLIB_PATH=$($library.FullName)", 'NASO_REQUIRE_ORT=1')
       - run: cargo test --locked -p naso-license -p naso-perceive
+      - name: macOS yerleşik video çözümleyicisini sına
+        if: runner.os == 'macOS'
+        run: cargo test --locked -p naso-imaging --test video
 
   fmt:
     runs-on: ubuntu-latest

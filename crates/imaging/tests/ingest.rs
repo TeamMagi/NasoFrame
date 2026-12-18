@@ -583,14 +583,17 @@ fn toplam_rgb_ve_medya_siniri_uygulanir() {
 }
 
 #[test]
-fn yalniz_video_bos_istek_ve_iptal_reddedilir() {
+fn yalniz_video_algilamaya_birakilir_bos_istek_ve_iptal_reddedilir() {
     let source = Arc::new(Source::default());
     let stage = IngestStage::new(source.clone(), IngestLimits::default());
-    for inputs in [vec![], vec![media("video", MediaKind::Video)]] {
-        let error = stage_error(&stage, &simple_context(inputs));
-        assert_eq!(error.info.code, ErrorCode::InvalidInput);
-        assert!(error.info.file_id.is_none());
-    }
+    let error = stage_error(&stage, &simple_context(vec![]));
+    assert_eq!(error.info.code, ErrorCode::InvalidInput);
+    assert!(error.info.file_id.is_none());
+    let video = media("video", MediaKind::Video);
+    let artifacts = stage.run(&simple_context(vec![video.clone()])).unwrap();
+    let inputs = artifacts.require::<IngestedPhotos>().unwrap();
+    assert!(inputs.photos.is_empty());
+    assert_eq!(inputs.videos, [video]);
     for timed_out in [false, true] {
         let cancel = CancelToken::new();
         if timed_out {

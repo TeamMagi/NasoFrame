@@ -127,10 +127,10 @@ impl Stage for IngestStage {
         }
         check_cancel(ctx, media.last())?;
         // İşin tamamına ait hata: tek bir dosyaya bağlanmaz.
-        if output.photos.is_empty() {
+        if output.photos.is_empty() && output.videos.is_empty() {
             return Err(error(
                 ErrorCode::InvalidInput,
-                "İş en az bir fotoğraf içermelidir.",
+                "İş en az bir fotoğraf veya video içermelidir.",
             ));
         }
         let mut artifacts = Artifacts::new();

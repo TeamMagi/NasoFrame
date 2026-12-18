@@ -1,6 +1,6 @@
 use naso_contracts::{
-    CAPTURE_SCHEMA_VERSION, CaptureValidation, IngestedPhotos, IssueCode, PerceivedPhotos,
-    Severity, ValidationIssue, ViewLabel,
+    CAPTURE_SCHEMA_VERSION, CaptureValidation, IngestedPhoto, IngestedPhotos, IssueCode,
+    PerceivedPhotos, Severity, ValidationIssue, ViewLabel,
 };
 
 use crate::{head_pose, quality};
@@ -53,7 +53,7 @@ fn raw_view(yaw: f64, pitch: f64) -> ViewLabel {
     }
 }
 
-fn compatible(view: ViewLabel, yaw: f64, pitch: f64) -> bool {
+pub(crate) fn compatible(view: ViewLabel, yaw: f64, pitch: f64) -> bool {
     match view {
         ViewLabel::Front => yaw.abs() <= 30.0 && pitch > -30.0,
         ViewLabel::LeftOblique => (-70.0..=-20.0).contains(&yaw) && pitch > -30.0,
@@ -74,7 +74,7 @@ fn mirror(view: ViewLabel) -> ViewLabel {
     }
 }
 
-fn detected_view(requested: Option<ViewLabel>, yaw: f64, pitch: f64) -> ViewLabel {
+pub(crate) fn detected_view(requested: Option<ViewLabel>, yaw: f64, pitch: f64) -> ViewLabel {
     if let Some(view) = requested {
         if compatible(view, yaw, pitch) {
             return view;
@@ -105,12 +105,20 @@ pub fn validate_capture(
     perceived: &PerceivedPhotos,
     config: &ValidationConfig,
 ) -> CaptureValidation {
+    validate_photos(&photos.photos, perceived, config)
+}
+
+pub(crate) fn validate_photos<'a>(
+    photos: impl IntoIterator<Item = &'a IngestedPhoto>,
+    perceived: &PerceivedPhotos,
+    config: &ValidationConfig,
+) -> CaptureValidation {
     let mut result = CaptureValidation {
         schema_version: CAPTURE_SCHEMA_VERSION,
-        photos: Vec::with_capacity(photos.photos.len()),
+        photos: Vec::with_capacity(perceived.photos.len()),
         issues: Vec::new(),
     };
-    for (index, photo) in photos.photos.iter().enumerate() {
+    for (index, photo) in photos.into_iter().enumerate() {
         let mut info = photo.info.clone();
         info.yaw_deg = None;
         info.pitch_deg = None;
@@ -156,29 +164,7 @@ pub fn validate_capture(
             );
         }
         if let Some(q) = face.and_then(|f| quality::measure(photo, f.detection.bbox)) {
-            for (condition, code, message) in [
-                (
-                    q.face_px < config.min_face_px,
-                    IssueCode::FaceTooSmall,
-                    "Yüz fotoğrafta çok küçük görünüyor; daha yakından çekin.",
-                ),
-                (
-                    q.sharpness < config.min_sharpness,
-                    IssueCode::Blurry,
-                    "Fotoğraf bulanık görünüyor; yeniden çekin.",
-                ),
-                (
-                    q.mean_luma < config.min_mean_luma,
-                    IssueCode::TooDark,
-                    "Fotoğraf çok karanlık; daha aydınlık bir ortamda yeniden çekin.",
-                ),
-                (
-                    q.mean_luma > config.max_mean_luma
-                        || q.clipped_fraction > config.max_clipped_fraction,
-                    IssueCode::TooBright,
-                    "Fotoğraf çok parlak; ışığı azaltıp yeniden çekin.",
-                ),
-            ] {
+            for (condition, code, message) in quality_warnings(&q, config) {
                 if condition {
                     warn(code, message.into());
                 }
@@ -226,6 +212,35 @@ pub fn validate_capture(
         }
     }
     result
+}
+
+pub(crate) fn quality_warnings(
+    quality: &quality::Quality,
+    config: &ValidationConfig,
+) -> [(bool, IssueCode, &'static str); 4] {
+    [
+        (
+            quality.face_px < config.min_face_px,
+            IssueCode::FaceTooSmall,
+            "Yüz fotoğrafta çok küçük görünüyor; daha yakından çekin.",
+        ),
+        (
+            quality.sharpness < config.min_sharpness,
+            IssueCode::Blurry,
+            "Fotoğraf bulanık görünüyor; yeniden çekin.",
+        ),
+        (
+            quality.mean_luma < config.min_mean_luma,
+            IssueCode::TooDark,
+            "Fotoğraf çok karanlık; daha aydınlık bir ortamda yeniden çekin.",
+        ),
+        (
+            quality.mean_luma > config.max_mean_luma
+                || quality.clipped_fraction > config.max_clipped_fraction,
+            IssueCode::TooBright,
+            "Fotoğraf çok parlak; ışığı azaltıp yeniden çekin.",
+        ),
+    ]
 }
 
 #[cfg(test)]

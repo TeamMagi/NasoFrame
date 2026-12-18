@@ -6,6 +6,8 @@ use std::sync::Mutex;
 use naso_host::{Host, HostConfig, LicenseConfig, StoreKey};
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
+mod updates;
+
 type HostState = Mutex<Option<Host>>;
 
 fn allowed_navigation(url: &tauri::Url) -> bool {
@@ -51,7 +53,14 @@ fn shutdown(state: &HostState) {
 }
 
 fn main() {
-    let application = tauri::Builder::default()
+    let update_settings = updates::Settings::configured();
+    if update_settings.is_some() {
+        // ring bilerek kullanılır (`host` ve `link` ile aynı gerekçe): aws-lc lisans ilkesi
+        // gereği yasaktır. Uyarının tek gerekçesi ring'de kuantum sonrası anahtar değişimi olmamasıdır.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -59,8 +68,21 @@ fn main() {
                 let _ = window.set_focus();
             }
         }))
-        .setup(|app| {
+        .on_menu_event(|app, event| updates::menu_event(app, event.id().as_ref()));
+    if let Some(key) = update_settings
+        .as_ref()
+        .and_then(|settings| settings.app_key.as_ref())
+    {
+        builder = builder.plugin(
+            tauri_plugin_updater::Builder::new()
+                .pubkey(key.clone())
+                .build(),
+        );
+    }
+    let application = builder
+        .setup(move |app| {
             let resources = app.path().resource_dir()?;
+            let data_dir = app.path().app_local_data_dir()?;
             let library_name = if cfg!(target_os = "windows") {
                 "onnxruntime.dll"
             } else if cfg!(target_os = "macos") {
@@ -75,7 +97,7 @@ fn main() {
                     option_env!("NASO_LICENSE_SERVER_URL"),
                     option_env!("NASO_LICENSE_PUBLIC_KEY"),
                 )?,
-                data_dir: app.path().app_local_data_dir()?,
+                data_dir: data_dir.clone(),
                 store_key: StoreKey::Keychain,
                 ort_library: library.is_file().then_some(library),
                 models_root: models.is_dir().then_some(models),
@@ -102,6 +124,7 @@ fn main() {
                 shutdown(&app.state::<HostState>());
                 return Err(error.into());
             }
+            updates::setup(app, &data_dir, update_settings);
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -110,6 +133,7 @@ fn main() {
         Ok(app) => app.run(|app, event| {
             if matches!(event, RunEvent::Exit) {
                 shutdown(&app.state::<HostState>());
+                updates::finish(app);
             }
         }),
         Err(_) => {

@@ -75,6 +75,7 @@ fn stage(count: usize, presence: f32, error: Option<Error>) -> (PerceiveStage, A
             detector,
             landmarker,
             validation_config: ValidationConfig::default(),
+            video_source: None,
         },
         calls,
     )
