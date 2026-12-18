@@ -510,3 +510,273 @@ async fn setup_mode_and_user_permissions_apply_to_license_routes() {
         401
     );
 }
+
+mod model_keys {
+    use super::*;
+    use naso_contracts::PackageIdentity;
+    use naso_license::{
+        ActivateRequest, LicenseManager, LicenseStorage, LicenseTransport, ModelKeyGrant,
+        ModelKeyLease, ModelKeysPayload, ModelKeysRequest, SigningKey, TransportResponse,
+        seal_model_keys_response, sign_license,
+    };
+    use std::{
+        sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    use zeroize::Zeroizing;
+    fn signer() -> SigningKey {
+        SigningKey::from_hex(&"31".repeat(32)).unwrap()
+    }
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+    fn identity() -> PackageIdentity {
+        PackageIdentity {
+            name: "sentetik".into(),
+            version: "1.0".into(),
+            key_id: "12".repeat(16),
+            cipher_sha256: Some("34".repeat(32)),
+        }
+    }
+    fn now() -> i64 {
+        i64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap()
+    }
+    #[derive(Default)]
+    struct Storage(Mutex<Option<Zeroizing<Vec<u8>>>>);
+
+    impl LicenseStorage for Storage {
+        type Error = ();
+        fn load(&self) -> Result<Option<Vec<u8>>, ()> {
+            Ok(self.0.lock().unwrap().as_ref().map(|bytes| bytes.to_vec()))
+        }
+        fn save(&self, bytes: &[u8]) -> Result<(), ()> {
+            *self.0.lock().unwrap() = Some(Zeroizing::new(bytes.to_vec()));
+            Ok(())
+        }
+        fn delete(&self) -> Result<(), ()> {
+            *self.0.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    struct Transport {
+        key: Zeroizing<[u8; 32]>,
+        posts: Arc<AtomicUsize>,
+    }
+
+    impl LicenseTransport for Transport {
+        type Error = ();
+        fn post(&mut self, path: &str, bytes: &[u8]) -> Result<TransportResponse, ()> {
+            self.posts.fetch_add(1, Ordering::SeqCst);
+            let body = match path {
+                "/v1/activate" => {
+                    let request: ActivateRequest = serde_json::from_slice(bytes).unwrap();
+                    request.verify(request.timestamp).unwrap();
+                    let claims = LicenseClaims {
+                        schema_version: 1,
+                        license_id: "sentetik-lisans".into(),
+                        install_public_key: request.install_public_key,
+                        clinic_name: "Sentetik Klinik".into(),
+                        seats: 1,
+                        issued_at: request.timestamp,
+                        expires_at: request.timestamp + 3600,
+                        offline_until: request.timestamp + 3600,
+                    };
+                    let token = sign_license(&claims, &signer()).unwrap();
+                    serde_json::to_vec(&json!({"token": token.expose()})).unwrap()
+                }
+                "/v1/model-keys" => {
+                    let request: ModelKeysRequest = serde_json::from_slice(bytes).unwrap();
+                    request.verify(request.timestamp).unwrap();
+                    let payload = ModelKeysPayload {
+                        schema_version: 1,
+                        license_id: request.license_id,
+                        install_public_key: request.install_public_key,
+                        request_nonce: request.request_nonce,
+                        token_sha256: request.token_sha256,
+                        issued_at: request.timestamp,
+                        not_after: request.timestamp + 1800,
+                        keys: request
+                            .packages
+                            .into_iter()
+                            .map(|identity| ModelKeyGrant {
+                                identity,
+                                key: hex(self.key.as_ref()),
+                            })
+                            .collect(),
+                    };
+                    serde_json::to_vec(&seal_model_keys_response(&payload, &signer()).unwrap())
+                        .unwrap()
+                }
+                _ => panic!("Beklenmeyen sentetik taşıma yolu"),
+            };
+            Ok(TransportResponse {
+                status: 200,
+                body: Zeroizing::new(body),
+            })
+        }
+    }
+
+    fn manager() -> (LicenseManager<Storage, Transport>, Arc<AtomicUsize>) {
+        let posts = Arc::new(AtomicUsize::new(0));
+        let mut manager = LicenseManager::new(
+            Storage::default(),
+            Transport {
+                key: Zeroizing::new([19; 32]),
+                posts: posts.clone(),
+            },
+            Some(&signer().public_key_hex()),
+            "0.1.0",
+        )
+        .unwrap();
+        manager.activate(KEY.parse().unwrap(), now()).unwrap();
+        manager.refresh_model_keys(&[identity()], now()).unwrap();
+        posts.store(0, Ordering::SeqCst);
+        (manager, posts)
+    }
+    struct KeyControl {
+        reads: VecDeque<Result<ModelKeyLease, ManagerError>>,
+        refresh_error: Option<ManagerError>,
+        refreshes: Arc<AtomicUsize>,
+        read_count: Arc<AtomicUsize>,
+    }
+    impl LicenseControl for KeyControl {
+        fn status(&mut self, _: i64) -> Result<LicenseState, ManagerError> {
+            Ok(LicenseState::Missing)
+        }
+        fn activate(&mut self, _: LicenseKey, now: i64) -> Result<LicenseState, ManagerError> {
+            self.status(now)
+        }
+        fn refresh(&mut self, now: i64) -> Result<LicenseState, ManagerError> {
+            self.status(now)
+        }
+        fn deactivate(&mut self, now: i64) -> Result<LicenseState, ManagerError> {
+            self.status(now)
+        }
+        fn model_key(
+            &mut self,
+            _: &PackageIdentity,
+            _: i64,
+        ) -> Result<ModelKeyLease, ManagerError> {
+            tokio::runtime::Handle::current().block_on(async {});
+            self.read_count.fetch_add(1, Ordering::SeqCst);
+            self.reads.pop_front().unwrap()
+        }
+        fn refresh_model_keys(
+            &mut self,
+            ids: &[PackageIdentity],
+            _: i64,
+        ) -> Result<(), ManagerError> {
+            assert_eq!(ids, &[identity()]);
+            self.refreshes.fetch_add(1, Ordering::SeqCst);
+            match self.refresh_error.take() {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
+        }
+    }
+    fn control(
+        reads: Vec<Result<ModelKeyLease, ManagerError>>,
+        error: Option<ManagerError>,
+    ) -> (LicenseHandle, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let read_count = Arc::new(AtomicUsize::new(0));
+        (
+            LicenseHandle::new(KeyControl {
+                reads: reads.into(),
+                refresh_error: error,
+                refreshes: refreshes.clone(),
+                read_count: read_count.clone(),
+            }),
+            refreshes,
+            read_count,
+        )
+    }
+    #[tokio::test]
+    async fn model_key_uses_stored_key_without_network() {
+        let (manager, posts) = manager();
+        let lease = LicenseHandle::new(manager)
+            .model_key(identity())
+            .await
+            .unwrap();
+        assert_eq!(lease.identity(), &identity());
+        assert_eq!(posts.load(Ordering::SeqCst), 0);
+    }
+    #[tokio::test]
+    async fn model_key_refreshes_once_when_unavailable() {
+        let (mut manager, _) = manager();
+        let lease = manager.model_key(&identity(), now()).unwrap();
+        let (handle, refreshes, reads) = control(
+            vec![Err(ManagerError::ModelKeyUnavailable), Ok(lease)],
+            None,
+        );
+        assert!(handle.model_key(identity()).await.is_ok());
+        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+    #[tokio::test]
+    async fn model_key_denied_is_not_refreshed() {
+        let (handle, refreshes, reads) = control(vec![Err(ManagerError::ModelKeyDenied)], None);
+        assert_eq!(
+            handle.model_key(identity()).await.unwrap_err(),
+            ManagerError::ModelKeyDenied
+        );
+        assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+    }
+    #[tokio::test]
+    async fn refresh_failure_surfaces_unavailable() {
+        for error in [
+            ManagerError::Transport,
+            ManagerError::Http(403),
+            ManagerError::InvalidResponse,
+        ] {
+            let (handle, refreshes, reads) =
+                control(vec![Err(ManagerError::ModelKeyUnavailable)], Some(error));
+            assert_eq!(
+                handle.model_key(identity()).await.unwrap_err(),
+                ManagerError::ModelKeyUnavailable
+            );
+            assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+            assert_eq!(reads.load(Ordering::SeqCst), 1);
+        }
+    }
+    #[tokio::test]
+    async fn refresh_license_denial_and_second_read_error_are_preserved() {
+        for error in [
+            ManagerError::ModelKeyDenied,
+            ManagerError::Missing,
+            ManagerError::TokenRejected(LicenseState::Expired),
+        ] {
+            let (handle, _, _) = control(vec![Err(ManagerError::ModelKeyUnavailable)], Some(error));
+            assert!(matches!(
+                handle.model_key(identity()).await,
+                Err(ManagerError::ModelKeyDenied
+                    | ManagerError::Missing
+                    | ManagerError::TokenRejected(LicenseState::Expired))
+            ));
+        }
+        let (handle, refreshes, reads) = control(
+            vec![
+                Err(ManagerError::ModelKeyUnavailable),
+                Err(ManagerError::Storage),
+            ],
+            None,
+        );
+        assert_eq!(
+            handle.model_key(identity()).await.unwrap_err(),
+            ManagerError::Storage
+        );
+        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+}

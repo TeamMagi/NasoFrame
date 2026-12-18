@@ -1,6 +1,7 @@
 //! Masaüstü kabuğunun şifreli depolarını, çalışanını ve yerel API'sini yönetir.
 
 mod license;
+mod model_keys;
 mod pipeline;
 mod update_journal;
 
@@ -227,6 +228,11 @@ impl Host {
             renewal,
             license,
         })
+    }
+
+    /// Süreç içi lisans ve model anahtarı erişimi için ortak tutamacı klonlar.
+    pub fn license_handle(&self) -> Option<naso_api::LicenseHandle> {
+        self.license.clone()
     }
 
     /// Loopback API'nin port dahil kök adresini verir.

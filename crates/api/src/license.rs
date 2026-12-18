@@ -11,8 +11,10 @@ use axum::{
     routing::{MethodRouter, get, post},
 };
 use naso_auth::Permission;
+use naso_contracts::PackageIdentity;
 use naso_license::{
     LicenseKey, LicenseManager, LicenseState, LicenseStorage, LicenseTransport, ManagerError,
+    ModelKeyLease,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio::sync::Mutex;
@@ -34,6 +36,22 @@ pub trait LicenseControl: Send {
     fn refresh(&mut self, now: i64) -> Result<LicenseState, ManagerError>;
     /// Kurulumun lisans koltuğunu bırakır.
     fn deactivate(&mut self, now: i64) -> Result<LicenseState, ManagerError>;
+    /// Yerel kayıttan süreli model anahtarı kiralar; varsayılan uygulama kapalıdır.
+    fn model_key(
+        &mut self,
+        _id: &PackageIdentity,
+        _now: i64,
+    ) -> Result<ModelKeyLease, ManagerError> {
+        Err(ManagerError::ModelKeyUnavailable)
+    }
+    /// Verilen paketlerin model anahtarı yetkisini sunucudan yeniler.
+    fn refresh_model_keys(
+        &mut self,
+        _ids: &[PackageIdentity],
+        _now: i64,
+    ) -> Result<(), ManagerError> {
+        Err(ManagerError::ModelKeyUnavailable)
+    }
 }
 
 impl<S, T> LicenseControl for LicenseManager<S, T>
@@ -52,6 +70,16 @@ where
     }
     fn deactivate(&mut self, now: i64) -> Result<LicenseState, ManagerError> {
         LicenseManager::deactivate(self, now)
+    }
+    fn model_key(&mut self, id: &PackageIdentity, now: i64) -> Result<ModelKeyLease, ManagerError> {
+        LicenseManager::model_key(self, id, now)
+    }
+    fn refresh_model_keys(
+        &mut self,
+        ids: &[PackageIdentity],
+        now: i64,
+    ) -> Result<(), ManagerError> {
+        LicenseManager::refresh_model_keys(self, ids, now)
     }
 }
 
@@ -86,12 +114,39 @@ impl LicenseHandle {
         self.call(|control, now| control.deactivate(now)).await
     }
 
+    /// Önce yerel yetkiyi kullanır; anahtar yoksa yalnız bir kez yenilemeyi dener.
+    /// Lisans retleri aynen korunur; diğer yenileme hataları sır içermeyen yokluk olur.
+    pub async fn model_key(&self, id: PackageIdentity) -> Result<ModelKeyLease, ManagerError> {
+        self.call_with(move |control, now| match control.model_key(&id, now) {
+            Err(ManagerError::ModelKeyUnavailable) => {
+                match control.refresh_model_keys(std::slice::from_ref(&id), now) {
+                    Ok(()) => control.model_key(&id, now),
+                    Err(
+                        error @ (ManagerError::ModelKeyDenied
+                        | ManagerError::Missing
+                        | ManagerError::TokenRejected(_)),
+                    ) => Err(error),
+                    Err(_) => Err(ManagerError::ModelKeyUnavailable),
+                }
+            }
+            result => result,
+        })
+        .await
+    }
+
     async fn call(
         &self,
         operation: impl FnOnce(&mut dyn LicenseControl, i64) -> Result<LicenseState, ManagerError>
         + Send
         + 'static,
     ) -> Result<LicenseState, ManagerError> {
+        self.call_with(operation).await
+    }
+
+    async fn call_with<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut dyn LicenseControl, i64) -> Result<T, ManagerError> + Send + 'static,
+    ) -> Result<T, ManagerError> {
         let mut control = Arc::clone(&self.0).lock_owned().await;
         tokio::task::spawn_blocking(move || {
             let seconds = SystemTime::now()

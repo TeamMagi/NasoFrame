@@ -25,6 +25,13 @@ pub(crate) struct HttpTransport {
     tls: Arc<rustls::ClientConfig>,
 }
 
+fn allowed_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/v1/activate" | "/v1/refresh" | "/v1/deactivate" | "/v1/model-keys"
+    )
+}
+
 fn parse_url(url: &str) -> Result<Uri, HostError> {
     let uri: Uri = url.parse().map_err(|_| HostError::License)?;
     let host = uri.host().ok_or(HostError::License)?;
@@ -82,7 +89,7 @@ impl HttpTransport {
     }
 
     async fn request(&self, path: &str, json: &[u8]) -> Result<TransportResponse, ()> {
-        if !matches!(path, "/v1/activate" | "/v1/refresh" | "/v1/deactivate") {
+        if !allowed_path(path) {
             return Err(());
         }
         let host = self.base.host().ok_or(())?;
@@ -254,7 +261,24 @@ pub(crate) fn renewal(handle: LicenseHandle) -> JoinHandle<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_url;
+    use super::{allowed_path, parse_url};
+
+    #[test]
+    fn transport_paths_are_explicitly_allowed() {
+        for (path, expected) in [
+            ("/v1/activate", true),
+            ("/v1/refresh", true),
+            ("/v1/deactivate", true),
+            ("/v1/model-keys", true),
+            ("/v1/model-keys/", false),
+            ("/v1/model-keys?x=1", false),
+            ("/v1/other", false),
+            ("/v1/../model-keys", false),
+            ("", false),
+        ] {
+            assert_eq!(allowed_path(path), expected, "{path}");
+        }
+    }
     use crate::LicenseConfig;
 
     #[test]

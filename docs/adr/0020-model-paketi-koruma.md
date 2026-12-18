@@ -226,6 +226,32 @@ reddeder. Sonraki paket 4'te host/masaüstü çağıranları korumalı API'lere 
 ve eski yollar kapatılacaktır. Süre bitiminde oturum bırakma ve her aşama öncesi
 lisans denetimi de sonraki host entegrasyonundadır; çalışan native çağrı zorla kesilmez.
 
+## Host anahtar köprüsü (paket 4a)
+
+`LicenseControl::model_key` ve `refresh_model_keys` varsayılan gövdeleri
+`ModelKeyUnavailable` döndürür; mevcut denetleyici uygulamaları uyumludur.
+Gerçek `LicenseManager` uygulaması iki yöntemi doğrudan yöneticiye iletir.
+`LicenseHandle::model_key` süreç içinde mevcut mutex ve `spawn_blocking`
+düzenini genel dönüş tipli `call_with` üzerinden kullanır.
+
+Tembel yenileme kuralı: önce yerel kayıt, yoksa tek ağ denemesi; lisans reddi
+yenilenmez. İlk kiralama başarılıysa ağ çağrılmaz. Yenilemede `ModelKeyDenied`,
+`Missing` ve `TokenRejected` aynen iletilir; diğer yenileme hataları sabit
+`ModelKeyUnavailable` olur. Başarılı yenileme sonrası ikinci okumanın sonucu
+aynen döner. Host HTTP taşıyıcısının izin listesi yalnız `/v1/activate`,
+`/v1/refresh`, `/v1/deactivate` ve `/v1/model-keys` yollarıdır.
+
+`HostModelKeys`, sakladığı Tokio handle ile `LicenseHandle::model_key`
+çağrısını bekler; **yalnız bloklayan worker/spawn_blocking iş parçacığından**
+çağrılmalıdır. Runtime iş parçacığında kullanılamaz. Lisans tutamacı yoksa
+`KeyUnavailable`; `ModelKeyDenied` için `LicenseDenied`, diğer tüm yönetici
+hataları için `KeyUnavailable` döndürür; sır veya hata ayrıntısı aktarılmaz.
+`Host::license_handle()` tutamacı klonlar; genel HTTP/OpenAPI yanıtlarına CEK eklenmez.
+
+Adaptörün pipeline'a bağlanması, tembel aşama ve her çalıştırmada güncel lisans
+denetimi paket 4b'de; masaüstü güncellemeleri, CI ve EULA paket 4c'de sonraki
+işlerdir. Paket 4a bu davranışları uygulamaz.
+
 ## FLAME istisnası, köken ve EULA
 
 ADR 0003 uyarınca FLAME 2023 Open, şablon/topoloji ve doğrudan türevleri bu
@@ -248,6 +274,6 @@ yenilemenin süreyi uzatmamasını ve lease çözümünü kapsar. Test ve clippy
 çalıştırılmış olması ayrıca doğrulanmalıdır; test kodunun varlığı tek başına kabul değildir.
 
 Yetkili üretim anahtar aktarımı, gerçek TLS dağıtımı ve host
-entegrasyonu henüz tamamlanmamıştır. Paket 4 ve uçtan uca
+entegrasyonu henüz tamamlanmamıştır. Paket 4b–4c ve uçtan uca
 disk/önbellek kabulü bitmeden üretim koruması tamamlanmış sayılmaz. Verilmiş
 lease bellek kopyasıdır; sonraki host çağrıları güncel lisansı tekrar denetlemelidir.
