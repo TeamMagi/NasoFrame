@@ -101,8 +101,67 @@ imzasıyla `timestamp + 600` zamanına kadar saklanır; tekrar 425 alır. Başar
 makbuz yazmaz. Kasa verilmezse uç 404 ile kapalıdır. Hız sınırı ve `no-store`
 korunur; uzun kimlikli 16 paket için yalnız model ucunun gövde sınırı 16 KiB'dır.
 
-Paket 2b üretim CLI'si (`naso-model-pack`), yetkili üretim aktarımı ve paket 3–4
-hâlâ sonraki işlerdir. Bu bölüm sunucu kasasını ve dağıtım ucunu kapsar.
+Yetkili üretim aktarımı ve paket 3–4 hâlâ sonraki işlerdir. Bu bölüm sunucu
+kasasını ve dağıtım ucunu kapsar; yerel üretim CLI'si aşağıda açıklanır.
+
+## Üretim aracı (paket 2b)
+
+`naso-model-pack` ağ kullanmadan, kasayla aynı makinedeki SQLite dosyasına
+yazar. Mantık `naso_license_server::pack::pack_model` içinde, CLI ince bir
+sarmalayıcıdır. Akış:
+
+1. Sahiplik kapısı, metadata (en fazla 1 MiB), mevcut olmayan çıktı yolu,
+   şema ve manifest sözleşmesi doğrulanır. İzin listesi en fazla 64 KiB UTF-8
+   JSON `{"models":[...]}` biçimindedir. Düz model `--input` dosyasından veya
+   `--input-stdin` okuyucusundan sıfırlanan belleğe en fazla 512 MiB + 1 bayt
+   okunur; boş veya sınırı aşan model reddedilir. Model dosya yolu yalnız
+   paket kökündeki güvenli `.onnx` dosyasıdır; alt dizin kabul edilmez.
+2. Bağımsız rastgele CEK ve key_id araç içinde üretilir. CEK düz dosyaya,
+   argv'ye, ortam değişkenine, loga veya standart çıktıya yazılmaz.
+3. Aynı üst dizinde rastgele `<output>.staging-<rastgele>` dizini yalnız yeni
+   oluşturma işlemiyle açılır. Model `cipher_sha256=None` kimliğiyle doğrudan
+   bu dizindeki dosyaya şifrelenir. Düz model/anahtar geçici dosyası yoktur.
+4. Şifreli dosyanın SHA-256 özeti ve boyutu hesaplanır; girdideki özet, boyut
+   ve encrypted değerleri bunlarla ve `encrypted=true` ile değiştirilir.
+   `MODEL_SCHEMA_VERSION` ve `ModelManifest::validate()` zorunludur.
+5. Tam kimlik ve ciphertext özetiyle `Database::register_model` çağrılır.
+   CEK yalnız KEK ile sarılı SQLite kaydı olarak kalıcılaşır. Çakışma dahil
+   kayıt hatasında işlem durur; staging temizlenir, paket yayımlanmaz.
+6. Manifest `serde_json::to_vec_pretty` ve son LF ile serileştirilir, 1 MiB
+   sınırı denetlenir. `manifest.json` ve Ed25519 imzalı `manifest.sig` yalnız
+   yeni dosyalara yazılır; imza aynı manifest baytlarından geri doğrulanır.
+7. Staging dizini en son `std::fs::rename` ile çıktı adına taşınır. Yayım
+   öncesinde çıktı yolunun hâlâ bulunmadığı tekrar denetlenir.
+
+Staging ve çıktı aynı dosya sistemindedir; okuyucu son dizini ancak tamamlanan
+paketle görür. Her hatada staging en iyi çabayla silinir. Çıktı önceden varsa
+reddedilir ve içeriğine dokunulmaz. Bu, çökme sonrası temizlik veya eşzamanlı
+başka operatörlerin hedef yolu değiştirmesine karşı bir kilit garantisi değildir;
+üretim üst dizini operatörün denetiminde olmalıdır.
+
+`--confirm-owned-model` ve `--owned-models` birlikte zorunludur; ad listede
+tam eşleşmelidir, boş liste her modeli reddeder. Kod, ağırlık ve eğitim verisi
+lisansları boş/yalnız boşluk olamaz; dolu üçüncü taraf attribution reddedilir.
+Ad, model dosya yolu ve tüm lisans/atıf alanlarında büyük/küçük harf duyarsız
+alt dize kapısı şunları reddeder: `flame`, `cc-by`, `cc by`, `ccby`,
+`creative commons`, `mica`, `bfm`, `basel face`, `non-commercial`,
+`noncommercial`, `research`, `agpl`, `unknown`, `belirsiz`, `tbd`.
+İzin listesi ve örnek liste **repoda bulunmaz**; operatör yönetir. MediaPipe
+türevi gömülü modeller kendi modelimiz değildir ve ekip onayı olmadan listeye
+girmez. **Yanlış beyanı kriptografi saptayamaz**; kapı köken kanıtının veya
+operatörün lisans incelemesinin yerine geçmez.
+
+Spesifikasyon §C.2'deki miras alınmış pipe'lardan imza tohumu/KEK alma yerine,
+platforma özel/unsafe pipe kodundan kaçınmak için mevcut izin denetimli
+`--signing-key DOSYA` (`key_file::read`) ve `--kek-file DOSYA`
+(`key_file::read_kek`) kullanılır. Argv yalnız dosya yollarını taşır; sırlar
+taşınmaz. Unix dosya izinleri ve mevcut Windows ACL oluşturma yolu korunur.
+
+Kasa kaydından sonra manifest yazımı, imza doğrulaması veya rename başarısız
+olursa `PublishIncomplete` döner. Kasada zararsız yetim satır kalabilir;
+ad+sürüm kullanılmıştır, yeniden üretim **yeni sürüm** gerektirir. Kayıt geri
+alınmaz veya başka CEK ile değiştirilmez. Operatörün §D kapsamındaki yetkili
+üretim aktarım süreci **sonraki iştir**; bu araç onu veya ağ aktarımını uygulamaz.
 
 ## Tembel yükleme, sağlayıcı önbelleği ve geri alma
 
@@ -117,8 +176,8 @@ host entegrasyonunda yapılacaktır; çalışan native çağrı zorla kesilmez.
 
 ADR 0003 uyarınca FLAME 2023 Open, şablon/topoloji ve doğrudan türevleri bu
 şifreleme hattına girmez; açık geometri yolu ve EULA istisnası korunur.
-Yalnız onaylanmış kendi modelleri paketlenebilir. Köken beyanı ve izin listesi,
-`--confirm-owned-model` kapısı ve EULA düzenlemesi sonraki paketlerdedir.
+Yalnız onaylanmış kendi modelleri paketlenebilir. Köken beyanı, izin listesi ve
+`--confirm-owned-model` kapısı paket 2b'dedir; EULA düzenlemesi sonraki iştir.
 Üçüncü taraf model onayı kendiliğinden varsayılmaz; kriptografi yanlış köken
 beyanını saptayamaz.
 
@@ -135,6 +194,6 @@ yenilemenin süreyi uzatmamasını ve lease çözümünü kapsar. Test ve clippy
 çalıştırılmış olması ayrıca doğrulanmalıdır; test kodunun varlığı tek başına kabul değildir.
 
 Yetkili üretim anahtar aktarımı, gerçek TLS dağıtımı, yükleyici ve host
-entegrasyonu henüz tamamlanmamıştır. Paket 2b–4 ve uçtan uca
+entegrasyonu henüz tamamlanmamıştır. Paket 3–4 ve uçtan uca
 disk/önbellek kabulü bitmeden üretim koruması tamamlanmış sayılmaz. Verilmiş
 lease bellek kopyasıdır; sonraki host çağrıları güncel lisansı tekrar denetlemelidir.

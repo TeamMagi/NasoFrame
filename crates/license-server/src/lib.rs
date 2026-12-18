@@ -4,6 +4,7 @@ mod database;
 mod http;
 pub mod key_file;
 mod model_vault;
+pub mod pack;
 pub use model_vault::ModelVault;
 
 pub use database::{Database, Installation, LicenseSummary};
