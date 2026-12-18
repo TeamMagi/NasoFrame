@@ -13,7 +13,9 @@ use std::{
 };
 
 use data_encoding::{BASE64, BASE64URL_NOPAD, HEXLOWER};
-use naso_link::{Clock, DevicePlatform, DeviceState, LinkConfig, LinkService};
+use naso_link::{
+    Clock, DeviceKind, DevicePlatform, DeviceState, LinkConfig, LinkError, LinkService,
+};
 use naso_store::{FileStore, LinkStore};
 use rustls::{
     DigitallySignedStruct, SignatureScheme,
@@ -263,6 +265,17 @@ impl Phone {
         self.send("POST", PAIR, None, "application/json", &body.to_string())
             .await
     }
+
+    async fn pair_as(&self, code: &str, kind: &str, platform: &str) -> Reply {
+        let body = serde_json::json!({
+            "code": code,
+            "device_name": "Sentetik cihaz",
+            "platform": platform,
+            "kind": kind,
+        });
+        self.send("POST", PAIR, None, "application/json", &body.to_string())
+            .await
+    }
 }
 
 /// QR URI'sinin içindeki JSON.
@@ -273,7 +286,17 @@ fn offer(uri: &str) -> Value {
 
 /// Yeni eşleştirme açar ve telefonun QR'dan öğrendiklerini döndürür.
 async fn invite(service: &LinkService) -> (Phone, String) {
-    let offer = offer(&service.start_pairing().await.unwrap().payload_uri);
+    invite_kind(service, DeviceKind::Phone, None).await
+}
+
+/// Belirtilen tür ve koltuk sınırıyla eşleştirme açar.
+async fn invite_kind(
+    service: &LinkService,
+    kind: DeviceKind,
+    seat_limit: Option<usize>,
+) -> (Phone, String) {
+    let ticket = service.start_pairing(kind, seat_limit).await.unwrap();
+    let offer = offer(&ticket.payload_uri);
     let phone = Phone {
         address: SocketAddr::new(
             offer["addrs"][0].as_str().unwrap().parse().unwrap(),
@@ -361,10 +384,24 @@ async fn enroll(service: &LinkService) -> Member {
     }
 }
 
+/// Onay bekleyen sentetik Windows koltuğu oluşturur.
+async fn enroll_seat(service: &LinkService, seat_limit: Option<usize>) -> Member {
+    let (phone, code) = invite_kind(service, DeviceKind::Seat, seat_limit).await;
+    let reply = phone.pair_as(&code, "seat", "windows").await;
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.text("kind"), "seat");
+    assert_eq!(reply.text("state"), "pending");
+    Member {
+        id: reply.text("device_id").to_owned(),
+        token: reply.text("token").to_owned(),
+        phone,
+    }
+}
+
 /// Eşleşip onaylanmış yeni cihaz.
 async fn join(service: &LinkService) -> Member {
     let member = enroll(service).await;
-    service.approve(&member.id).await.unwrap();
+    service.approve(&member.id, None).await.unwrap();
     member
 }
 
@@ -381,14 +418,124 @@ async fn wait_until_closed(service: &LinkService) {
 }
 
 #[tokio::test]
+async fn auth_failures_block_valid_tokens_until_the_window_resets_but_not_pairing() {
+    let (_directory, clock, service) = start().await;
+    let member = join(&service).await;
+    // Tek TLS bağlantısı kullanmak bağlantı kapatma zamanlamasını testten ayırır.
+    let mut stream = member.phone.connect().await.unwrap();
+    for _ in 0..30 {
+        let reply = exchange(
+            &mut stream,
+            "GET",
+            ME,
+            Some("yanlis-belirtec"),
+            "application/json",
+            "",
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.status, 401);
+    }
+    let reply = exchange(
+        &mut stream,
+        "GET",
+        ME,
+        Some(&member.token),
+        "application/json",
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.status, 429);
+    assert!(reply.head.lines().any(|line| line == "retry-after: 60"));
+
+    // Engellenmiş kaynak yeni bir telefonu yine kendi eşleştirme sınırıyla kaydedebilir.
+    let second = enroll(&service).await;
+    assert_eq!(second.phone.me(&second.token).await.status, 429);
+    clock.advance(60);
+    assert_eq!(member.phone.me(&member.token).await.status, 200);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn missing_malformed_and_duplicate_authorization_headers_count_as_failures() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = Arc::new(TestClock(AtomicU64::new(START)));
+    let service = open(
+        directory.path(),
+        LinkConfig {
+            auth_failures_per_minute: 3,
+            ..config(&clock)
+        },
+    )
+    .await;
+    let member = join(&service).await;
+    let mut stream = member.phone.connect().await.unwrap();
+    for authorization in [
+        String::new(),
+        "Authorization: Basic bozuk\r\n".to_owned(),
+        format!(
+            "Authorization: Bearer {}\r\nAuthorization: Bearer {}\r\n",
+            member.token, member.token
+        ),
+    ] {
+        let request = format!(
+            "GET {ME} HTTP/1.1\r\nHost: nasoframe\r\n{authorization}Content-Length: 0\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        stream.flush().await.unwrap();
+        assert_eq!(read_reply(&mut stream).await.unwrap().status, 401);
+    }
+    assert_eq!(member.phone.me(&member.token).await.status, 429);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn valid_tokens_and_pending_responses_do_not_count_as_auth_failures() {
+    let (_directory, _clock, service) = start().await;
+    let member = enroll(&service).await;
+    let mut stream = member.phone.connect().await.unwrap();
+    for _ in 0..100 {
+        let reply = exchange(
+            &mut stream,
+            "GET",
+            ME,
+            Some(&member.token),
+            "application/json",
+            "",
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.status, 200);
+        let pending = exchange(
+            &mut stream,
+            "GET",
+            UPLOADS,
+            Some(&member.token),
+            "application/json",
+            "",
+        )
+        .await
+        .unwrap();
+        assert_eq!(pending.status, 403);
+    }
+    assert_eq!(member.phone.me("yanlis-belirtec").await.status, 401);
+    service.shutdown().await;
+}
+
+#[tokio::test]
 async fn pairing_approval_and_revocation() {
     let (_directory, _clock, service) = start().await;
     assert!(service.local_addr().await.is_none());
 
-    let ticket = service.start_pairing().await.unwrap();
+    let ticket = service
+        .start_pairing(DeviceKind::Phone, None)
+        .await
+        .unwrap();
     let payload = offer(&ticket.payload_uri);
     let address = service.local_addr().await.unwrap();
     assert_eq!(payload["v"], 1);
+    assert!(payload.get("kind").is_none());
     assert_eq!(payload["id"], service.server_id());
     assert_eq!(payload["port"], address.port());
     assert_eq!(payload["addrs"], serde_json::json!(["127.0.0.1"]));
@@ -453,7 +600,7 @@ async fn pairing_approval_and_revocation() {
     assert_eq!(devices[0].state, DeviceState::Pending);
     assert_eq!(devices[0].address, Some(address.ip()));
 
-    service.approve(id).await.unwrap();
+    service.approve(id, None).await.unwrap();
     let me = phone.me(token).await;
     assert_eq!((me.status, me.text("state")), (200, "active"));
     for (method, path) in [("GET", UPLOADS), ("POST", ME), ("GET", PAIR)] {
@@ -497,7 +644,7 @@ async fn codes_and_unapproved_devices_expire() {
     assert_eq!((me.status, me.text("state")), (200, "pending"));
     clock.advance(1);
     assert_eq!(waiting.phone.me(&waiting.token).await.status, 401);
-    assert!(service.approve(&waiting.id).await.is_err());
+    assert!(service.approve(&waiting.id, None).await.is_err());
     let devices = service.devices().await.unwrap();
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].id, first.id);
@@ -545,6 +692,137 @@ async fn unused_device_is_rejected_after_90_days() {
     let devices = service.devices().await.unwrap();
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].id, used.id);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn seat_offer_pairing_and_approval_preserve_kind() {
+    let (_directory, _clock, service) = start().await;
+    let ticket = service.start_pairing(DeviceKind::Seat, None).await.unwrap();
+    let payload = offer(&ticket.payload_uri);
+    assert_eq!(payload["v"], 2);
+    assert_eq!(payload["kind"], "seat");
+
+    let seat = enroll_seat(&service, None).await;
+    let me = seat.phone.me(&seat.token).await;
+    assert_eq!(me.status, 200);
+    assert_eq!(me.text("kind"), "seat");
+    assert_eq!(me.text("state"), "pending");
+    let devices = service.devices().await.unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].kind, DeviceKind::Seat);
+    assert_eq!(devices[0].platform, DevicePlatform::Windows);
+
+    service.approve(&seat.id, None).await.unwrap();
+    let me = seat.phone.me(&seat.token).await;
+    assert_eq!(me.status, 200);
+    assert_eq!(me.text("kind"), "seat");
+    assert_eq!(me.text("state"), "active");
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn mismatched_kinds_do_not_consume_pairing_codes() {
+    let (_directory, _clock, service) = start().await;
+    let (phone, code) = invite(&service).await;
+    let mismatch = phone.pair_as(&code, "seat", "windows").await;
+    assert_eq!(mismatch.status, 401);
+    assert_eq!(
+        mismatch.text("message"),
+        "Eşleştirme kodu geçersiz ya da süresi dolmuş."
+    );
+    let paired = phone.pair(&code).await;
+    assert_eq!(paired.status, 200);
+    assert_eq!(paired.text("kind"), "phone");
+
+    let (seat, code) = invite_kind(&service, DeviceKind::Seat, None).await;
+    let mismatch = seat.pair(&code).await;
+    assert_eq!(mismatch.status, 401);
+    assert_eq!(
+        mismatch.text("message"),
+        "Eşleştirme kodu geçersiz ya da süresi dolmuş."
+    );
+    let paired = seat.pair_as(&code, "seat", "macos").await;
+    assert_eq!(paired.status, 200);
+    assert_eq!(paired.text("kind"), "seat");
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn inconsistent_seat_platform_does_not_consume_pairing_code() {
+    let (_directory, _clock, service) = start().await;
+    let (seat, code) = invite_kind(&service, DeviceKind::Seat, None).await;
+    let invalid = seat.pair_as(&code, "seat", "ios").await;
+    assert_eq!(invalid.status, 400);
+    assert_eq!(invalid.text("message"), "Geçersiz eşleştirme isteği.");
+    assert_eq!(seat.pair_as(&code, "seat", "windows").await.status, 200);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn seat_limits_count_pending_devices_and_recheck_approval() {
+    let (_directory, _clock, service) = start().await;
+    let (phone, phone_code) = invite(&service).await;
+    assert!(matches!(
+        service.start_pairing(DeviceKind::Seat, Some(0)).await,
+        Err(LinkError::SeatLimit)
+    ));
+    // Reddedilen başlangıç önceki telefon kodunu geçersiz kılmaz.
+    let paired = phone.pair(&phone_code).await;
+    assert_eq!(paired.status, 200);
+    let phone_id = paired.text("device_id");
+
+    let first = enroll_seat(&service, Some(1)).await;
+    assert!(matches!(
+        service.start_pairing(DeviceKind::Seat, Some(1)).await,
+        Err(LinkError::SeatLimit)
+    ));
+    // Sınırsız teklif ile ikinci bekleyen koltuk, onay anındaki sınırı sınar.
+    let second = enroll_seat(&service, None).await;
+    service.approve(&first.id, Some(1)).await.unwrap();
+    assert!(matches!(
+        service.approve(&second.id, Some(1)).await,
+        Err(LinkError::SeatLimit)
+    ));
+    let me = second.phone.me(&second.token).await;
+    assert_eq!(me.status, 200);
+    assert_eq!(me.text("state"), "pending");
+    let devices = service.devices().await.unwrap();
+    assert_eq!(
+        devices
+            .iter()
+            .find(|device| device.id == second.id)
+            .unwrap()
+            .state,
+        DeviceState::Pending
+    );
+    service.approve(phone_id, Some(0)).await.unwrap();
+    let me = phone.me(paired.text("token")).await;
+    assert_eq!(me.status, 200);
+    assert_eq!(me.text("state"), "active");
+    assert_eq!(me.text("kind"), "phone");
+    // Koltuk dolu olsa da telefon teklifi açılabilir.
+    service
+        .start_pairing(DeviceKind::Phone, Some(0))
+        .await
+        .unwrap();
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn seat_expires_after_31_idle_days_while_phone_remains_valid() {
+    let (_directory, clock, service) = start().await;
+    let phone = join(&service).await;
+    let seat = enroll_seat(&service, None).await;
+    service.approve(&seat.id, None).await.unwrap();
+
+    clock.advance(31 * DAY);
+    assert_eq!(seat.phone.me(&seat.token).await.status, 401);
+    assert_eq!(phone.phone.me(&phone.token).await.status, 200);
+    let devices = service.devices().await.unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].id, phone.id);
+    assert_eq!(devices[0].kind, DeviceKind::Phone);
     service.shutdown().await;
 }
 
@@ -600,7 +878,7 @@ async fn bad_pair_requests_do_not_consume_the_code() {
         ("text/plain", body("Sentetik", "ios"), 415),
         (json, "{".to_owned(), 400),
         (json, serde_json::json!({"code": code}).to_string(), 422),
-        (json, body("Sentetik", "windows"), 422),
+        (json, body("Sentetik", "windows"), 400),
         (json, body("", "ios"), 400),
         (json, body("   ", "android"), 400),
         (json, body(&"ğ".repeat(65), "ios"), 400),

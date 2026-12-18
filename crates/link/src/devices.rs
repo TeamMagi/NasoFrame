@@ -1,9 +1,10 @@
 //! Cihaz kayıtlarının yaşam döngüsü: eşleştirme, kimlik doğrulama, süre dolumu ve iptal.
 
-use std::{collections::HashMap, net::IpAddr};
+use std::{collections::HashMap, net::IpAddr, sync::atomic::Ordering};
 
-use naso_store::{DevicePlatform, DeviceState, LinkDevice, LinkStore};
+use naso_store::{DeviceKind, DevicePlatform, DeviceState, LinkDevice, LinkStore};
 use serde::Serialize;
+use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -15,16 +16,19 @@ use crate::{
 
 const PENDING_SECONDS: u64 = 10 * 60;
 const IDLE_SECONDS: u64 = 90 * 24 * 60 * 60;
+const SEAT_IDLE_SECONDS: u64 = 30 * 24 * 60 * 60;
 
 /// Belirteç özeti içermeyen masaüstü cihaz görünümü.
 #[derive(Clone, Serialize)]
 pub struct DeviceInfo {
     /// Kalıcı cihaz kimliği.
     pub id: String,
-    /// Telefonun bildirdiği cihaz adı.
+    /// Cihazın bildirdiği ad.
     pub name: String,
-    /// Telefonun işletim sistemi.
+    /// Cihazın işletim sistemi.
     pub platform: DevicePlatform,
+    /// Eşleşen cihazın türü.
+    pub kind: DeviceKind,
     /// Masaüstü onay durumu.
     pub state: DeviceState,
     /// Oluşturulma zamanı, Unix saniyesi.
@@ -44,6 +48,8 @@ pub(crate) struct Core {
     pub(crate) pairing: Option<Pairing>,
     pub(crate) attempts: RateLimit,
     pub(crate) addresses: HashMap<String, IpAddr>,
+    /// Etkin koltuk yanıtlarını cihaz silindiğinde uyandırır.
+    pub(crate) cancel: HashMap<String, watch::Sender<bool>>,
 }
 
 impl Core {
@@ -53,6 +59,7 @@ impl Core {
             pairing: None,
             attempts: RateLimit::default(),
             addresses: HashMap::new(),
+            cancel: HashMap::new(),
         }
     }
 
@@ -62,6 +69,7 @@ impl Core {
             id: device.id,
             name: device.name,
             platform: device.platform,
+            kind: device.kind,
             state: device.state,
             created_at: device.created_at,
             last_seen_at: device.last_seen_at,
@@ -74,7 +82,11 @@ impl Core {
 #[derive(Clone)]
 pub(crate) struct Authenticated {
     pub(crate) id: String,
+    /// Kalıcı kayıttan doğrulanan cihaz türü.
+    pub(crate) kind: DeviceKind,
     pub(crate) state: DeviceState,
+    /// Etkin koltuğun iptal veya süre dolumu bildirimi.
+    pub(crate) cancel: Option<watch::Receiver<bool>>,
 }
 
 /// Yeni eşleşen cihaz; belirteç yalnız bu yanıtla bir kez verilir.
@@ -86,7 +98,13 @@ pub(crate) struct Paired {
 fn expired(device: &LinkDevice, now: u64) -> bool {
     match device.state {
         DeviceState::Pending => now.saturating_sub(device.created_at) >= PENDING_SECONDS,
-        DeviceState::Active => now.saturating_sub(device.last_seen_at) >= IDLE_SECONDS,
+        DeviceState::Active => {
+            let idle_seconds = match device.kind {
+                DeviceKind::Phone => IDLE_SECONDS,
+                DeviceKind::Seat => SEAT_IDLE_SECONDS,
+            };
+            now.saturating_sub(device.last_seen_at) >= idle_seconds
+        }
     }
 }
 
@@ -112,6 +130,9 @@ impl Shared {
     /// Yarım yüklemeleri iptal çağrısı ya da temizlik turu, yükleme kilidiyle siler.
     pub(crate) fn remove_device(&self, core: &mut Core, id: &str) -> Result<bool, LinkError> {
         let found = core.store.delete_device(id)?;
+        if let Some(cancel) = core.cancel.remove(id) {
+            let _ = cancel.send(true);
+        }
         core.addresses.remove(id);
         Ok(found)
     }
@@ -127,28 +148,43 @@ impl Shared {
         code: &str,
         name: String,
         platform: DevicePlatform,
+        kind: DeviceKind,
         peer: IpAddr,
     ) -> Result<Option<Paired>, LinkError> {
         let mut core = self.core.blocking_lock();
         let now = self.config.clock.now();
-        if !core
-            .pairing
-            .as_ref()
-            .is_some_and(|pairing| pairing.accepts(code, now))
-        {
+        let Some(pairing) = core.pairing.as_ref() else {
             return Ok(None);
+        };
+        if !pairing.accepts(code, now) || pairing.kind != kind {
+            return Ok(None);
+        }
+        let seat_limit = pairing.seat_limit;
+        if kind == DeviceKind::Seat {
+            let seats = self
+                .prune(&mut core)?
+                .into_iter()
+                .filter(|device| device.kind == DeviceKind::Seat)
+                .count();
+            if seat_limit.is_some_and(|limit| seats >= limit) {
+                return Err(LinkError::SeatLimit);
+            }
         }
         let token = Zeroizing::new(random_hex::<32>()?);
         let device = LinkDevice {
             id: random_hex::<16>()?,
             name,
             platform,
+            kind,
             token_hash: sha256(token.as_bytes()),
             state: DeviceState::Pending,
             created_at: now,
             last_seen_at: now,
         };
         core.store.insert_device(&device)?;
+        if kind == DeviceKind::Seat {
+            self.seat_active.store(true, Ordering::Release);
+        }
         // Kod, cihaz kalıcı yazıldıktan sonra ve aynı kilit altında tüketilir.
         core.pairing = None;
         core.addresses.insert(device.id.clone(), peer);
@@ -178,9 +214,19 @@ impl Shared {
             core.store.update_device(&device)?;
         }
         core.addresses.insert(device.id.clone(), peer);
+        // Abonelik ve cihaz silme aynı çekirdek kilidi altında sıralanır.
+        let cancel =
+            (device.kind == DeviceKind::Seat && device.state == DeviceState::Active).then(|| {
+                core.cancel
+                    .entry(device.id.clone())
+                    .or_insert_with(|| watch::channel(false).0)
+                    .subscribe()
+            });
         Ok(Some(Authenticated {
             id: device.id,
+            kind: device.kind,
             state: device.state,
+            cancel,
         }))
     }
 }

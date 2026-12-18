@@ -63,6 +63,7 @@ impl LicenseStore {
             "files.sqlite3",
             "link.sqlite3",
             "license.bin",
+            "seat.bin",
         ] {
             existing |= directory.join(name).try_exists()?;
         }
@@ -175,6 +176,7 @@ mod tests {
             "files.sqlite3",
             "link.sqlite3",
             "license.bin",
+            "seat.bin",
         ] {
             let directory = tempfile::tempdir().unwrap();
             fs::write(directory.path().join(existing_name), b"sentetik").unwrap();

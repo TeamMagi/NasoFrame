@@ -224,6 +224,17 @@ pub(crate) fn cors_layer(
     link: bool,
     clinic: bool,
 ) -> CorsLayer {
+    cors_layer_with(policy, accounts, link, clinic, false)
+}
+
+/// CORS katmanını isteğe bağlı yükleme başlıkları ve PATCH desteğiyle kurar.
+pub(crate) fn cors_layer_with(
+    policy: &SecurityPolicy,
+    accounts: bool,
+    link: bool,
+    clinic: bool,
+    uploads: bool,
+) -> CorsLayer {
     // İlke yalnız ASCII kaynak biçimini saklar; dönüşemeyen değer güvenli biçimde dışlanır.
     let origins = policy
         .allowed_origins()
@@ -239,6 +250,14 @@ pub(crate) fn cors_layer(
     if accounts {
         methods.push(Method::PATCH);
         headers.push(header::HeaderName::from_static(SESSION_HEADER));
+    }
+    if uploads {
+        let offset = header::HeaderName::from_static("upload-offset");
+        headers.push(offset.clone());
+        exposed.push(offset);
+        if !accounts {
+            methods.push(Method::PATCH);
+        }
     }
     if clinic {
         methods.push(Method::PUT);

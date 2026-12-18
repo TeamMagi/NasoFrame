@@ -2,8 +2,8 @@
 
 use naso_contracts::{MediaKind, ViewLabel};
 use naso_store::{
-    DevicePlatform, DeviceState, FileStore, JobStore, LinkDevice, LinkServerIdentity, LinkStore,
-    LinkUpload, StoreError, UploadState, restore_with,
+    DeviceKind, DevicePlatform, DeviceState, FileStore, JobStore, LinkDevice, LinkServerIdentity,
+    LinkStore, LinkUpload, StoreError, UploadState, restore_with,
 };
 use rusqlite::{Connection, params};
 
@@ -25,11 +25,44 @@ fn device(id: &str) -> LinkDevice {
         id: id.into(),
         name: "Sentetik telefon adı".into(),
         platform: DevicePlatform::Ios,
+        kind: DeviceKind::Phone,
         token_hash: [91; 32],
         state: DeviceState::Pending,
         created_at: 100,
         last_seen_at: 101,
     }
+}
+
+#[test]
+fn legacy_device_without_kind_defaults_to_phone() {
+    let json = r#"{
+        "id": "11111111111111111111111111111111",
+        "name": "Sentetik eski telefon",
+        "platform": "ios",
+        "token_hash": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+                       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+        "state": "active",
+        "created_at": 100,
+        "last_seen_at": 101
+    }"#;
+    let device: LinkDevice = serde_json::from_str(json).unwrap();
+    assert_eq!(device.kind, DeviceKind::Phone);
+}
+
+#[test]
+fn seat_kind_persists_when_store_is_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = LinkStore::open_with_key(dir.path(), &KEY).unwrap();
+    let mut seat = device(DEVICE);
+    seat.kind = DeviceKind::Seat;
+    seat.platform = DevicePlatform::Windows;
+    store.insert_device(&seat).unwrap();
+    drop(store);
+
+    let store = LinkStore::open_with_key(dir.path(), &KEY).unwrap();
+    let restored = store.device(DEVICE).unwrap().unwrap();
+    assert_eq!(restored.kind, DeviceKind::Seat);
+    assert_eq!(restored, seat);
 }
 
 fn upload(id: &str) -> LinkUpload {
@@ -551,7 +584,22 @@ fn enum_wire_values_match_protocol() {
         serde_json::to_string(&UploadState::Failed).unwrap(),
         "\"failed\""
     );
-    assert!(serde_json::from_str::<DevicePlatform>("\"windows\"").is_err());
+    assert_eq!(
+        serde_json::to_string(&DeviceKind::Phone).unwrap(),
+        "\"phone\""
+    );
+    assert_eq!(
+        serde_json::to_string(&DeviceKind::Seat).unwrap(),
+        "\"seat\""
+    );
+    assert_eq!(
+        serde_json::to_string(&DevicePlatform::Windows).unwrap(),
+        "\"windows\""
+    );
+    assert_eq!(
+        serde_json::to_string(&DevicePlatform::Macos).unwrap(),
+        "\"macos\""
+    );
     assert!(serde_json::from_str::<DeviceState>("\"revoked\"").is_err());
     assert!(serde_json::from_str::<UploadState>("\"pending\"").is_err());
 }

@@ -32,6 +32,8 @@ use crate::{
 
 /// HTTP API sürümü (yol önekindeki `/v1`).
 pub const API_VERSION: u32 = 1;
+/// Koltuk protokol sürümü; bu sürümde 1.
+pub const SEAT_PROTOCOL: u32 = 1;
 /// İstek gövdesi üst sınırı: 1 MiB.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 
@@ -41,7 +43,7 @@ pub struct AppState {
     pub(crate) queue: Arc<dyn JobQueue>,
     security: Arc<SecurityPolicy>,
     token: Option<SessionToken>,
-    accounts: Option<Accounts>,
+    pub(crate) accounts: Option<Accounts>,
     pub(crate) clinic: Option<Arc<clinic::Clinic>>,
     pub(crate) link: Option<Arc<LinkService>>,
     pub(crate) license: Option<LicenseHandle>,
@@ -98,15 +100,32 @@ impl AppState {
 /// Güvenlik katmanları bulunamayan yol ve desteklenmeyen yöntem yanıtlarını da sarar.
 pub fn router(state: AppState) -> Router {
     let policy = Arc::clone(&state.security);
-    let accounts = state.accounts.clone();
     let cors = cors_layer(
         &policy,
-        accounts.is_some(),
+        state.accounts.is_some(),
         state.link.is_some(),
         state.clinic.is_some(),
     );
+    let app = app_routes(&state, state.accounts.as_ref())
+        .layer(Extension(Actor::default()))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
+    // Kimlik denetimi CORS içindedir; ön kontroller belirteç gerektirmez.
+    let app = if let Some(token) = state.token.clone() {
+        app.layer(from_fn_with_state(token, require_token))
+    } else {
+        app
+    };
+    app.layer(cors)
+        .layer(from_fn_with_state(policy, guard))
+        .layer(from_fn(access_log))
+        .layer(map_response(common_headers))
+        .with_state(state)
+}
+
+/// Ortak yolları verilen kimlik ve kurulum ilkesiyle kurar.
+pub(crate) fn app_routes(state: &AppState, accounts: Option<&Accounts>) -> Router<AppState> {
     // Kullanıcı yönetimi yoksa iş uçları olduğu gibi kalır.
-    let job = |route: MethodRouter<AppState>, permission: Permission| match &accounts {
+    let job = |route: MethodRouter<AppState>, permission: Permission| match accounts {
         Some(accounts) => gate(route, accounts, Access::AfterSetup(permission)),
         None => route,
     };
@@ -125,38 +144,25 @@ pub fn router(state: AppState) -> Router {
             "/v1/jobs/{job_id}/cancel",
             job(post(cancel_job), Permission::CancelJob),
         );
-    app = app.merge(license::routes(accounts.as_ref(), state.license.is_some()));
+    app = app.merge(license::routes(accounts, state.license.is_some()));
     if state.clinic.is_some() {
-        app = app.merge(clinic::routes(accounts.as_ref()));
+        app = app.merge(clinic::routes(accounts));
     }
     if state.link.is_some() {
-        app = app.merge(link::routes(accounts.as_ref()));
+        app = app.merge(link::routes(accounts));
     }
-    if let Some(accounts) = &accounts {
+    if let Some(accounts) = accounts {
         app = app.merge(accounts::routes(accounts).layer(Extension(state.clinic.clone())));
     }
-    let app = app
-        .fallback(unknown_route)
+    app.fallback(unknown_route)
         .method_not_allowed_fallback(unsupported_method)
-        .layer(Extension(Actor::default()))
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
-    // Kimlik denetimi CORS içindedir; ön kontroller belirteç gerektirmez.
-    let app = if let Some(token) = state.token.clone() {
-        app.layer(from_fn_with_state(token, require_token))
-    } else {
-        app
-    };
-    app.layer(cors)
-        .layer(from_fn_with_state(policy, guard))
-        .layer(from_fn(access_log))
-        .layer(map_response(common_headers))
-        .with_state(state)
 }
 
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
     api_version: u32,
+    seat_protocol: u32,
     schema_version: u32,
 }
 
@@ -164,6 +170,7 @@ async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok",
         api_version: API_VERSION,
+        seat_protocol: SEAT_PROTOCOL,
         schema_version: JOB_SCHEMA_VERSION,
     })
 }
@@ -337,7 +344,8 @@ pub(crate) async fn queue_call<T: Send + 'static>(
         .map_err(|_| QueueError::Storage)??)
 }
 
-async fn unknown_route() -> ApiError {
+/// Bulunamayan veya koltuğa kapalı işlem için ortak JSON yanıtı.
+pub(crate) async fn unknown_route() -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
         ErrorCode::NotFound,
@@ -355,7 +363,8 @@ async fn unsupported_method() -> ApiError {
     )
 }
 
-async fn common_headers(mut response: Response) -> Response {
+/// Bütün API yanıtlarına ortak güvenlik başlıklarını ekler.
+pub(crate) async fn common_headers(mut response: Response) -> Response {
     let headers = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,

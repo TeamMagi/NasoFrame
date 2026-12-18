@@ -513,8 +513,8 @@ fn lock(path: &Path) -> Result<File, StoreError> {
     }
 }
 
-/// Anahtarları ve tanınan depo dosyalarını siler: iş, klinik, dosya, kullanıcı, lisans ve telefon
-/// bağlantısı depoları. Eski yedekler kurtarma anahtarıyla hâlâ açılabilir; klinik
+/// Anahtarları ve tanınan depo dosyalarını siler: iş, klinik, dosya, kullanıcı, lisans,
+/// koltuk ve telefon bağlantısı depoları. Eski yedekler kurtarma anahtarıyla hâlâ açılabilir; klinik
 /// bunları ayrıca imha etmelidir.
 pub fn destroy(directory: impl AsRef<Path>) -> Result<(), StoreError> {
     destroy_with(directory, keys::delete_key)
@@ -535,6 +535,7 @@ pub fn destroy_with(
     let users = lock(&directory.join("users.lock"))?;
     let link = lock(&directory.join("link.lock"))?;
     let license = lock(&directory.join("license.lock"))?;
+    let seat = lock(&directory.join("seat.lock"))?;
     // Silme başlamadan yabancı dizine yönlendiren blob ya da anahtar bağlantısını reddet.
     let blobs = directory.join("blobs");
     let user_key = directory.join("users-key");
@@ -573,6 +574,8 @@ pub fn destroy_with(
         "recovery.bin.partial",
         "license.bin",
         "license.bin.partial",
+        "seat.bin",
+        "seat.bin.partial",
     ] {
         remove_if_exists(&directory.join(name))?;
     }
@@ -602,11 +605,12 @@ pub fn destroy_with(
         "users.lock",
         "link.lock",
         "license.lock",
+        "seat.lock",
         "clinic.lock",
     ] {
         remove_if_exists(&directory.join(name))?;
     }
-    drop((jobs, clinic, files, users, link, license));
+    drop((jobs, clinic, files, users, link, license, seat));
     Ok(())
 }
 

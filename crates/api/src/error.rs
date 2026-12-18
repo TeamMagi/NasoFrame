@@ -219,6 +219,12 @@ impl From<naso_link::LinkError> for ApiError {
     fn from(error: naso_link::LinkError) -> Self {
         use naso_link::LinkError;
         match error {
+            LinkError::SeatLimit => Self::new(
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "Koltuk sınırına ulaşıldı.",
+                false,
+            ),
             LinkError::Conflict => Self::new(
                 StatusCode::CONFLICT,
                 ErrorCode::Conflict,
@@ -228,11 +234,11 @@ impl From<naso_link::LinkError> for ApiError {
             LinkError::NotFound => Self::new(
                 StatusCode::NOT_FOUND,
                 ErrorCode::NotFound,
-                "Telefon kaydı bulunamadı.",
+                "Cihaz kaydı bulunamadı.",
                 false,
             ),
             LinkError::Closed | LinkError::Io(_) | LinkError::Store(_) => {
-                Self::unavailable("Telefon servisine erişilemedi, biraz sonra yeniden deneyin.")
+                Self::unavailable("Cihaz servisine erişilemedi, biraz sonra yeniden deneyin.")
             }
             LinkError::Crypto | LinkError::InvalidConfig => Self::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -333,6 +339,7 @@ mod tests {
         use naso_link::LinkError;
         for (error, status, retryable) in [
             (LinkError::Conflict, StatusCode::CONFLICT, false),
+            (LinkError::SeatLimit, StatusCode::CONFLICT, false),
             (LinkError::NotFound, StatusCode::NOT_FOUND, false),
             (LinkError::Closed, StatusCode::SERVICE_UNAVAILABLE, true),
             (

@@ -37,7 +37,18 @@ impl std::fmt::Debug for LinkServerIdentity {
     }
 }
 
-/// Eşleşen telefonun işletim sistemi.
+/// Eşleşen cihazın türü.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceKind {
+    /// Telefon; yalnız yükleme yapar.
+    #[default]
+    Phone,
+    /// İkinci klinik bilgisayarı.
+    Seat,
+}
+
+/// Eşleşen cihazın işletim sistemi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DevicePlatform {
@@ -45,6 +56,10 @@ pub enum DevicePlatform {
     Ios,
     /// Android.
     Android,
+    /// Microsoft Windows.
+    Windows,
+    /// Apple macOS.
+    Macos,
 }
 
 /// Masaüstü onayının durumu.
@@ -64,8 +79,11 @@ pub struct LinkDevice {
     pub id: String,
     /// En çok 64 karakterlik cihaz adı.
     pub name: String,
-    /// Telefonun işletim sistemi.
+    /// Cihazın işletim sistemi.
     pub platform: DevicePlatform,
+    /// Cihazın türü; eski kayıtlar telefon kabul edilir.
+    #[serde(default)]
+    pub kind: DeviceKind,
     /// Erişim belirtecinin SHA-256 özeti.
     pub token_hash: [u8; 32],
     /// Cihazın onay durumu.
@@ -506,6 +524,7 @@ mod tests {
             id: ID.into(),
             name: "sentetik".into(),
             platform: DevicePlatform::Ios,
+            kind: DeviceKind::Phone,
             token_hash: [1; 32],
             state: DeviceState::Active,
             created_at: 1,

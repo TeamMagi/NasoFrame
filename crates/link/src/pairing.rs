@@ -6,24 +6,71 @@ use data_encoding::BASE64URL_NOPAD;
 use serde::Serialize;
 use zeroize::Zeroizing;
 
-use crate::{LinkError, secret::sha256};
+use crate::{DeviceKind, LinkError, secret::sha256};
 
 const PAIR_SECONDS: u64 = 300;
 const WINDOW_SECONDS: u64 = 60;
 const ATTEMPTS_PER_SOURCE: u32 = 5;
 const ATTEMPTS_TOTAL: u32 = 30;
+const MAX_AUTH_SOURCES: usize = 4096;
+
+/// Kimlik doğrulama hatalarını kaynak başına sabit 60 saniyelik pencerede tutar.
+#[derive(Default)]
+pub(crate) struct AuthFailures {
+    started: u64,
+    sources: HashMap<IpAddr, u32>,
+}
+
+impl AuthFailures {
+    fn reset_window(&mut self, now: u64) {
+        if now
+            .checked_sub(self.started)
+            .is_none_or(|age| age >= WINDOW_SECONDS)
+        {
+            self.started = now;
+            self.sources.clear();
+        }
+    }
+
+    /// Kaynak sınırdaysa yeni kimlik doğrulama işlemini engeller.
+    pub(crate) fn blocked(&mut self, source: IpAddr, now: u64, limit: u32) -> bool {
+        self.reset_window(now);
+        self.sources
+            .get(&source.to_canonical())
+            .copied()
+            .unwrap_or(0)
+            >= limit
+    }
+
+    /// Başarısızlığı sayar; yeni kaynaklar için bellek kullanımını sınırlar.
+    pub(crate) fn record(&mut self, source: IpAddr, now: u64) {
+        self.reset_window(now);
+        let source = source.to_canonical();
+        if self.sources.len() >= MAX_AUTH_SOURCES && !self.sources.contains_key(&source) {
+            return;
+        }
+        let count = self.sources.entry(source).or_default();
+        *count = count.saturating_add(1);
+    }
+}
 
 /// Açık eşleştirme; kodun yalnız özeti tutulur.
 pub(crate) struct Pairing {
     hash: [u8; 32],
     pub(crate) expires_at: u64,
+    /// Yönetici tarafından seçilen cihaz türü.
+    pub(crate) kind: DeviceKind,
+    /// Eşleştirme anında denetlenecek canlı koltuk sınırı.
+    pub(crate) seat_limit: Option<usize>,
 }
 
 impl Pairing {
-    pub(crate) fn new(code: &str, now: u64) -> Self {
+    pub(crate) fn new(code: &str, now: u64, kind: DeviceKind, seat_limit: Option<usize>) -> Self {
         Self {
             hash: sha256(code.as_bytes()),
             expires_at: now.saturating_add(PAIR_SECONDS),
+            kind,
+            seat_limit,
         }
     }
 
@@ -85,6 +132,9 @@ pub struct PairingTicket {
 #[derive(Serialize)]
 pub(crate) struct Offer<'a> {
     pub(crate) v: u8,
+    /// Yalnız ikinci sürüm koltuk teklifinde gönderilen tür.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) kind: Option<&'a str>,
     pub(crate) id: &'a str,
     pub(crate) port: u16,
     pub(crate) addrs: &'a [IpAddr],
@@ -118,8 +168,64 @@ mod tests {
     }
 
     #[test]
+    fn auth_failures_block_only_after_the_limit_and_reset_after_sixty_seconds() {
+        let mut failures = AuthFailures::default();
+        for _ in 0..30 {
+            assert!(!failures.blocked(source(1), 1000, 30));
+            failures.record(source(1), 1000);
+        }
+        assert!(failures.blocked(source(1), 1059, 30));
+        assert!(!failures.blocked(source(1), 1060, 30));
+        assert!(failures.sources.is_empty());
+        // record da tek başına yeni pencere açabilmelidir.
+        failures.record(source(1), 1060);
+        failures.record(source(1), 1120);
+        assert_eq!(failures.sources[&source(1)], 1);
+    }
+
+    #[test]
+    fn auth_failure_sources_are_independent_and_mapped_addresses_share_counts() {
+        let mut failures = AuthFailures::default();
+        failures.record(source(1), 1000);
+        let mapped = "::ffff:192.168.1.1".parse().unwrap();
+        assert!(failures.blocked(mapped, 1000, 1));
+        assert!(!failures.blocked(source(2), 1000, 1));
+        failures.record(mapped, 1000);
+        assert_eq!(failures.sources.len(), 1);
+        assert!(failures.blocked(source(1), 1000, 2));
+    }
+
+    #[test]
+    fn auth_failure_map_is_bounded_but_existing_sources_keep_counting() {
+        let mut failures = AuthFailures::default();
+        for address in 0..4096_u32 {
+            failures.record(IpAddr::from(address.to_be_bytes()), 1000);
+        }
+        assert_eq!(failures.sources.len(), MAX_AUTH_SOURCES);
+        let new_source = source(1);
+        failures.record(new_source, 1000);
+        assert_eq!(failures.sources.len(), MAX_AUTH_SOURCES);
+        assert!(!failures.blocked(new_source, 1000, 1));
+        let existing = IpAddr::from([0, 0, 0, 1]);
+        failures.record(existing, 1000);
+        assert!(failures.blocked(existing, 1000, 2));
+    }
+
+    #[test]
+    fn auth_failures_reset_when_the_clock_moves_backwards() {
+        let mut failures = AuthFailures::default();
+        failures.record(source(1), 5000);
+        assert!(failures.blocked(source(1), 5000, 1));
+        assert!(!failures.blocked(source(1), 100, 1));
+        failures.record(source(1), 100);
+        failures.record(source(2), 99);
+        assert!(!failures.blocked(source(1), 99, 1));
+        assert!(failures.blocked(source(2), 99, 1));
+    }
+
+    #[test]
     fn code_is_accepted_only_before_expiry() {
-        let pairing = Pairing::new("sentetik-kod", 1000);
+        let pairing = Pairing::new("sentetik-kod", 1000, DeviceKind::Phone, None);
         assert_eq!(pairing.expires_at, 1300);
         assert!(pairing.accepts("sentetik-kod", 1299));
         assert!(!pairing.accepts("sentetik-kod", 1300));

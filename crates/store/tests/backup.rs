@@ -11,8 +11,8 @@ use naso_contracts::{
     JobStatusResponse, Severity, ValidationIssue,
 };
 use naso_store::{
-    DevicePlatform, DeviceState, FileStore, JobStore, LinkDevice, LinkStore, RecoveryKey,
-    StoreError, UserRecord, UserStore, destroy_with, restore_with,
+    DeviceKind, DevicePlatform, DeviceState, FileStore, JobStore, LinkDevice, LinkStore,
+    RecoveryKey, StoreError, UserRecord, UserStore, destroy_with, restore_with,
 };
 
 const KEY: [u8; 32] = [83; 32];
@@ -43,6 +43,7 @@ fn synthetic_device() -> LinkDevice {
         id: "22222222222222222222222222222222".into(),
         name: "sentetik".into(),
         platform: DevicePlatform::Android,
+        kind: DeviceKind::Phone,
         token_hash: [7; 32],
         state: DeviceState::Active,
         created_at: 1,
@@ -434,6 +435,38 @@ fn destruction_removes_empty_blob_directory() {
     destroy_with(source.path(), |_| Ok(())).unwrap();
     assert!(source.path().is_dir());
     assert!(!source.path().join("blobs").exists());
+}
+
+#[test]
+fn destruction_rejects_an_open_seat_and_removes_its_files_after_close() {
+    let source = tempfile::tempdir().unwrap();
+    let seat = naso_store::SeatStore::open_with_key(source.path(), &KEY).unwrap();
+    seat.save(b"sentetik-koltuk-kaydi").unwrap();
+    fs::write(source.path().join("seat.bin.partial"), b"sentetik-yarim").unwrap();
+    fs::write(source.path().join("yabanci.txt"), b"koru").unwrap();
+    assert!(matches!(
+        destroy_with(source.path(), |_| panic!(
+            "Açık koltuk deposunda anahtar silinmemeli."
+        )),
+        Err(StoreError::InUse)
+    ));
+    assert_eq!(seat.load().unwrap().unwrap(), b"sentetik-koltuk-kaydi");
+    assert!(source.path().join("seat.bin.partial").exists());
+    drop(seat);
+    assert!(matches!(
+        destroy_with(source.path(), |_| Err(StoreError::KeyStoreUnavailable)),
+        Err(StoreError::KeyStoreUnavailable)
+    ));
+    assert!(source.path().join("seat.bin").exists());
+    assert!(source.path().join("seat.bin.partial").exists());
+    destroy_with(source.path(), |_| Ok(())).unwrap();
+    for name in ["seat.bin", "seat.bin.partial", "seat.lock"] {
+        assert!(!source.path().join(name).exists());
+    }
+    assert_eq!(
+        fs::read(source.path().join("yabanci.txt")).unwrap(),
+        b"koru"
+    );
 }
 
 #[test]

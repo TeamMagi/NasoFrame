@@ -27,7 +27,7 @@ impl Discovery {
 
 /// Örnek ve ana makine adı `nasoframe-<id8>`; bilgisayar ya da kullanıcı adı yayınlanmaz.
 fn service_info(server_id: &str, bind: IpAddr, port: u16) -> Result<ServiceInfo, mdns_sd::Error> {
-    let name = format!("nasoframe-{}", server_id.get(..8).unwrap_or(server_id));
+    let name = crate::seat::host_label(server_id);
     let host = format!("{name}.local.");
     let address = if bind.is_unspecified() {
         String::new()

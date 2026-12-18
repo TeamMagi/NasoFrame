@@ -7,7 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
+axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1", "matched-path"] }
 data-encoding = "2.11"
 getrandom = "0.4"
 hyper = { version = "1", default-features = false, features = ["server", "http1"] }

@@ -88,9 +88,11 @@ pub(super) fn load_key(
     directory: &Path,
     database_exists: bool,
 ) -> Result<Zeroizing<[u8; KEY_LEN]>, StoreError> {
-    // Lisans ilk/tek şifreli kayıt olabilir. Diğer depolar açılırken de kayıp
-    // anahtarın yerine yeni bir anahtar üretip lisansı erişilemez bırakmayalım.
-    let database_exists = database_exists || directory.join("license.bin").try_exists()?;
+    // Lisans veya koltuk kaydı ilk/tek şifreli veri olabilir. Diğer depolar
+    // açılırken kayıp anahtarın yerine yenisini üretip kayıtları erişilemez bırakmayalım.
+    let database_exists = database_exists
+        || directory.join("license.bin").try_exists()?
+        || directory.join("seat.bin").try_exists()?;
     #[cfg(target_os = "windows")]
     {
         let store = windows_native_keyring_store::Store::new()

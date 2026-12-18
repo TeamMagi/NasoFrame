@@ -9,19 +9,34 @@ use std::sync::{
 
 use axum::Router;
 use common::*;
-use naso_api::{AppState, SESSION_HEADER, SessionToken, router};
+use naso_api::{AppState, LicenseControl, LicenseHandle, SESSION_HEADER, SessionToken, router};
 use naso_auth::Role;
 use naso_contracts::{CaptureValidation, JobId, JobRequest, JobStatusResponse, MediaKind};
+use naso_license::{LicenseClaims, LicenseKey, LicenseState, ManagerError};
 use naso_link::{Clock, LinkConfig, LinkService};
 use naso_queue::{JobQueue, MemoryJobQueue, QueueError, Subscription};
 use naso_store::{
-    ClinicStore, DevicePlatform, DeviceState, FileStore, LinkDevice, LinkStore, LinkUpload,
-    StoreError, UploadState,
+    ClinicStore, DeviceKind, DevicePlatform, DeviceState, FileStore, LinkDevice, LinkStore,
+    LinkUpload, StoreError, UploadState,
 };
 use serde_json::{Value, json};
 
 const DEVICE: &str = "11111111111111111111111111111111";
 const UPLOAD: &str = "22222222222222222222222222222222";
+const SEAT: &str = "33333333333333333333333333333333";
+
+fn pending_seat() -> LinkDevice {
+    LinkDevice {
+        id: SEAT.into(),
+        name: "Sentetik koltuk".into(),
+        platform: DevicePlatform::Windows,
+        kind: DeviceKind::Seat,
+        token_hash: [88; 32],
+        state: DeviceState::Pending,
+        created_at: 1000,
+        last_seen_at: 1000,
+    }
+}
 const TOKEN: &str = "sentetik-kabuk-belirteci-0000000000";
 const PASSWORD: &str = "sentetik-parola-123456";
 
@@ -43,6 +58,11 @@ struct Api {
 
 impl Api {
     async fn new() -> Self {
+        Self::with_devices(&[]).await
+    }
+
+    /// Depo kilidi tek sahiplidir: ek cihaz kayıtları hizmet açılmadan önce yazılır.
+    async fn with_devices(extra: &[LinkDevice]) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let store = LinkStore::open_with_key(directory.path(), &[41; 32]).unwrap();
         let files = Arc::new(FileStore::open_with_key(directory.path(), &[41; 32]).unwrap());
@@ -52,12 +72,16 @@ impl Api {
                 id: DEVICE.into(),
                 name: "Sentetik telefon".into(),
                 platform: DevicePlatform::Android,
+                kind: DeviceKind::Phone,
                 token_hash: [99; 32],
                 state: DeviceState::Pending,
                 created_at: 1000,
                 last_seen_at: 1000,
             })
             .unwrap();
+        for device in extra {
+            store.insert_device(device).unwrap();
+        }
         store
             .insert_upload(&LinkUpload {
                 id: UPLOAD.into(),
@@ -149,6 +173,7 @@ async fn management_routes_security_and_safe_views() {
     let devices = api.send("GET", "/v1/link/devices", Value::Null).await;
     assert_response(&doc, "listLinkDevices", &devices);
     assert_eq!(devices.json()[0]["state"], "pending");
+    assert_eq!(devices.json()[0]["kind"], "phone");
     assert!(!String::from_utf8(devices.body).unwrap().contains("token"));
     let response = api
         .send(
@@ -574,4 +599,248 @@ async fn link_routes_are_absent_without_service() {
             404
         );
     }
+}
+
+struct Control {
+    status: Result<LicenseState, ManagerError>,
+}
+
+impl LicenseControl for Control {
+    fn status(&mut self, _now: i64) -> Result<LicenseState, ManagerError> {
+        match &self.status {
+            Ok(state) => Ok(state.clone()),
+            Err(_) => Err(ManagerError::Storage),
+        }
+    }
+
+    fn activate(&mut self, _key: LicenseKey, _now: i64) -> Result<LicenseState, ManagerError> {
+        Err(ManagerError::Storage)
+    }
+
+    fn refresh(&mut self, _now: i64) -> Result<LicenseState, ManagerError> {
+        Err(ManagerError::Storage)
+    }
+
+    fn deactivate(&mut self, _now: i64) -> Result<LicenseState, ManagerError> {
+        Err(ManagerError::Storage)
+    }
+}
+
+fn licensed_state(seats: u32) -> LicenseState {
+    LicenseState::Valid(LicenseClaims {
+        schema_version: 1,
+        license_id: "sentetik-lisans".into(),
+        install_public_key: "sentetik-kurulum".into(),
+        clinic_name: "Sentetik Klinik".into(),
+        seats,
+        issued_at: 1,
+        expires_at: 4_000_000_000,
+        offline_until: 3_000_000_000,
+    })
+}
+
+impl Api {
+    fn set_license(&mut self, status: Result<LicenseState, ManagerError>) {
+        self.app = router(
+            AppState::new(Arc::new(MemoryJobQueue::new()))
+                .with_link(self.link.clone())
+                .with_token(SessionToken::new(TOKEN).unwrap())
+                .with_license(LicenseHandle::new(Control { status })),
+        );
+    }
+}
+
+fn offer(response: &RawResponse) -> Value {
+    let body = response.json();
+    let encoded = body["uri"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("nasoframe://pair?d=")
+        .unwrap();
+    let decoded = data_encoding::BASE64URL_NOPAD
+        .decode(encoded.as_bytes())
+        .unwrap();
+    serde_json::from_slice(&decoded).unwrap()
+}
+
+#[tokio::test]
+async fn pairing_request_preserves_phone_offers_and_supports_seats() {
+    let api = Api::new().await;
+    let doc = openapi();
+    for body in [Value::Null, json!({}), json!({"kind":"phone"})] {
+        let response = api.send("POST", "/v1/link/pairings", body).await;
+        assert_eq!(response.status, 200);
+        assert_response(&doc, "startLinkPairing", &response);
+        let offer = offer(&response);
+        assert_eq!(offer["v"], 1);
+        assert!(offer.get("kind").is_none());
+    }
+    let response = api
+        .send("POST", "/v1/link/pairings", json!({"kind":"seat"}))
+        .await;
+    assert_eq!(response.status, 200);
+    assert_response(&doc, "startLinkPairing", &response);
+    let offer = offer(&response);
+    assert_eq!(offer["v"], 2);
+    assert_eq!(offer["kind"], "seat");
+    for body in [
+        json!({"kind":"x"}),
+        json!({"unexpected":true}),
+        json!({"kind":null}),
+        json!({"kind":1}),
+        json!([]),
+        json!("phone"),
+        json!(1),
+    ] {
+        let response = api.send("POST", "/v1/link/pairings", body).await;
+        assert_eq!(response.status, 400);
+        assert_response(&doc, "startLinkPairing", &response);
+    }
+    let authorization = format!("Bearer {TOKEN}");
+    for (content_type, body, expected) in [
+        ("application/json", b"{".as_slice(), 400),
+        ("text/plain", b"{}".as_slice(), 415),
+    ] {
+        let response = raw(call(
+            &api.app,
+            "POST",
+            "/v1/link/pairings",
+            &[
+                ("authorization", &authorization),
+                ("content-type", content_type),
+            ],
+            body.to_vec(),
+        )
+        .await)
+        .await;
+        assert_eq!(response.status, expected);
+        assert_response(&doc, "startLinkPairing", &response);
+    }
+    api.link.shutdown().await;
+}
+
+#[tokio::test]
+async fn seat_pairing_reserves_the_host_but_phone_pairing_is_unlimited() {
+    let mut api = Api::new().await;
+    let doc = openapi();
+    for (seats, expected) in [(1, 409), (2, 200)] {
+        api.set_license(Ok(licensed_state(seats)));
+        let response = api
+            .send("POST", "/v1/link/pairings", json!({"kind":"seat"}))
+            .await;
+        assert_eq!(response.status, expected);
+        assert_response(&doc, "startLinkPairing", &response);
+        if expected == 409 {
+            assert_eq!(response.json()["code"], "conflict");
+            assert_eq!(response.json()["retryable"], false);
+        }
+        let response = api.send("POST", "/v1/link/pairings", Value::Null).await;
+        assert_eq!(response.status, 200);
+    }
+    api.link.shutdown().await;
+}
+
+#[tokio::test]
+async fn seat_approval_obeys_the_current_license_and_preserves_pending_state() {
+    let mut api = Api::with_devices(&[pending_seat()]).await;
+    api.set_license(Ok(licensed_state(1)));
+    let doc = openapi();
+    let path = format!("/v1/link/devices/{SEAT}/approve");
+    let response = api.send("POST", &path, Value::Null).await;
+    assert_eq!(response.status, 409);
+    assert_eq!(response.json()["code"], "conflict");
+    assert_response(&doc, "approveLinkDevice", &response);
+    let response = api.send("GET", "/v1/link/devices", Value::Null).await;
+    assert_response(&doc, "listLinkDevices", &response);
+    let devices = response.json();
+    let seat = devices
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|device| device["id"] == SEAT)
+        .unwrap();
+    assert_eq!(seat["kind"], "seat");
+    assert_eq!(seat["platform"], "windows");
+    assert_eq!(seat["state"], "pending");
+    let phone = devices
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|device| device["id"] == DEVICE)
+        .unwrap();
+    assert_eq!(phone["kind"], "phone");
+    let response = api
+        .send(
+            "POST",
+            &format!("/v1/link/devices/{DEVICE}/approve"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(response.status, 204);
+    assert_response(&doc, "approveLinkDevice", &response);
+    api.set_license(Ok(licensed_state(2)));
+    let response = api.send("POST", &path, Value::Null).await;
+    assert_eq!(response.status, 204);
+    assert_response(&doc, "approveLinkDevice", &response);
+    api.link.shutdown().await;
+}
+
+#[tokio::test]
+async fn license_status_failures_are_internal_for_seat_pairing_and_approval() {
+    let mut api = Api::with_devices(&[pending_seat()]).await;
+    api.set_license(Err(ManagerError::Storage));
+    let doc = openapi();
+    for (path, body, id) in [
+        (
+            "/v1/link/pairings".into(),
+            json!({"kind":"seat"}),
+            "startLinkPairing",
+        ),
+        (
+            format!("/v1/link/devices/{SEAT}/approve"),
+            Value::Null,
+            "approveLinkDevice",
+        ),
+    ] {
+        let response = api.send("POST", &path, body).await;
+        assert_eq!(response.status, 500);
+        assert_eq!(response.json()["code"], "internal");
+        assert_response(&doc, id, &response);
+    }
+    assert_eq!(
+        api.send("POST", "/v1/link/pairings", Value::Null)
+            .await
+            .status,
+        200
+    );
+    let response = api
+        .send(
+            "POST",
+            &format!("/v1/link/devices/{DEVICE}/approve"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(response.status, 204);
+    assert_response(&doc, "approveLinkDevice", &response);
+    api.link.shutdown().await;
+}
+
+#[tokio::test]
+async fn pairing_body_limit_returns_documented_json_error() {
+    let api = Api::new().await;
+    let authorization = format!("Bearer {TOKEN}");
+    let response = raw(call(
+        &api.app,
+        "POST",
+        "/v1/link/pairings",
+        &[("authorization", &authorization)],
+        vec![b' '; naso_api::MAX_BODY_BYTES + 1],
+    )
+    .await)
+    .await;
+    assert_eq!(response.status, 413);
+    assert_eq!(response.json()["code"], "invalid_input");
+    assert_eq!(response.json()["message"], "İstek gövdesi çok büyük.");
+    assert_response(&openapi(), "startLinkPairing", &response);
+    api.link.shutdown().await;
 }

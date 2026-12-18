@@ -16,7 +16,7 @@ use naso_contracts::{AuditAction, AuditObject, AuditOutcome, ErrorCode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    access::{Access, Accounts, Actor, Session, gate, session_token},
+    access::{Access, Accounts, Actor, DeviceContext, Session, gate, session_token},
     clinic::{Clinic, audit_event},
     error::{ApiError, ApiJson},
 };
@@ -188,13 +188,17 @@ const WRONG_PROOF: &str = "Parola ya da doğrulama kodu hatalı.";
 
 async fn status(
     State(accounts): State<Accounts>,
+    DeviceContext(device): DeviceContext,
     headers: HeaderMap,
 ) -> Result<Json<AuthStatus>, ApiError> {
     let session = session_token(&headers);
     let status = accounts
         .call(move |service| {
             let setup_required = service.is_setup_mode()?;
-            let user = match session.map(|session| service.resolve(&session)) {
+            let user = match session.map(|session| {
+                service.session_matches_device(&session, device.as_deref())?;
+                service.resolve(&session)
+            }) {
                 Some(Ok(user)) => Some(user.into()),
                 None | Some(Err(AuthError::Unauthorized)) => None,
                 Some(Err(error)) => return Err(error),
@@ -234,12 +238,18 @@ async fn setup(
 
 async fn login(
     State(accounts): State<Accounts>,
+    DeviceContext(device): DeviceContext,
     Extension(clinic): Audit,
     ApiJson(body): ApiJson<LoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
     let response = accounts
         .call(move |service| {
-            let session = service.login(&body.username, &body.password, body.code.as_deref())?;
+            let session = service.login_for_device(
+                &body.username,
+                &body.password,
+                body.code.as_deref(),
+                device.as_deref(),
+            )?;
             let user = service.resolve(session.expose())?;
             Ok(LoginResponse {
                 session: session.expose().to_owned(),

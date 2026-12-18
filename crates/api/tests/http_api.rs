@@ -397,6 +397,7 @@ async fn health_reports_ok_with_versions() {
         serde_json::json!({
             "status": "ok",
             "api_version": API_VERSION,
+            "seat_protocol": naso_api::SEAT_PROTOCOL,
             "schema_version": JOB_SCHEMA_VERSION,
         })
     );

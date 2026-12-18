@@ -1,5 +1,14 @@
 # Yerel API
 
+`GET /v1/health` yanıtı `status`, `api_version`, `schema_version` ve
+`seat_protocol` alanlarını içerir. Koltuk protokol sürümü bu sürümde 1'dir.
+Kullanıcı oturumları açıldıkları cihazla sınırlıdır; loopback ve diğer
+koltuklarda kullanılamaz. Cihaz iptali o cihazın kullanıcı oturumlarını düşürür.
+`AppState::seat_session_gate()` koltuk yüklemeleri için cihaz ve `ManagePatient`
+iznini denetler; kimlik servisi yoksa `None` döner. Koltuk yüzeyinde kurulum
+modu kapalıdır. Eşleştirme gövdesi 1 MiB sınırını aşarsa JSON 413 döner.
+Telefon onayı lisans durumunu okumaz; koltuk onayı güncel koltuk sınırını denetler.
+
 Lisans yönetimi `AppState::with_license(LicenseHandle::new(control))` ile açılır.
 `LicenseControl`, `LicenseManager<S, T>` tarafından uygulanır; tutamaç her çağrıyı
 ortak kilit altında `spawn_blocking` ile çalıştırır ve zamanı Unix saniyesi olarak
@@ -52,7 +61,7 @@ Lisans uçlarında hata eşlemesi:
 429 ve 503 yanıtlarında `retryable: true`, `Retry-After: 5`; diğerlerinde
 `retryable: false` döner. Hatalar hasta verisi, anahtar ve sunucu gövdesi içermez.
 
-Telefon yönetimi `AppState::with_link(Arc<LinkService>)` ile açılır; servis
+Cihaz yönetimi `AppState::with_link(Arc<LinkService>)` ile açılır; servis
 verilmezse aşağıdaki yollar bulunmaz (404). Ana süreç servisi ortak medya
 deposu ve veri dizinindeki şifreli `LinkStore` ile kurar, kapanışta durdurur.
 `Host::start_with_link_config` testlerde `bind_addr: 127.0.0.1:0` ve
@@ -66,6 +75,20 @@ deposu ve veri dizinindeki şifreli `LinkStore` ile kurar, kapanışta durdurur.
 | `DELETE /v1/link/devices/{id}` | `ManageDevices` | 204 |
 | `GET /v1/link/uploads` | `ViewJob` | 200 `UploadInfo[]` |
 | `DELETE /v1/link/uploads/{id}` | `DeleteUpload` | 204 |
+
+`POST /v1/link/pairings` gövdesiz gönderildiğinde telefon eşleştirmesi başlatır.
+İsteğe bağlı JSON gövdesindeki `kind`, `phone` veya `seat` olabilir; boş nesne
+telefon kabul edilir. Dolu gövde `Content-Type: application/json` gerektirir;
+geçersiz JSON, bilinmeyen alan veya geçersiz tür 400, yanlış içerik türü 415 döner.
+Telefon teklifi `v: 1` olup `kind` içermez; koltuk teklifi `v: 2` ve `kind: seat`
+taşır. Cihaz listesinde her kayıt zorunlu `kind` alanını (`phone`/`seat`) içerir;
+platformlar `ios`, `android`, `windows`, `macos` değerleridir.
+
+Ana bilgisayar lisansın bir koltuğunu kullanır; bekleyen ve etkin ek koltuklar
+kalan sınırı paylaşır. Sınır dolduğunda koltuk eşleştirme ve onayı 409
+(`conflict`, yeniden denenemez) döner. Geçersiz veya eksik lisans durumu ek
+koltuğa izin vermez; lisans tutamacı yoksa ya da lisans devre dışıysa sınır yoktur.
+Telefon eşleştirmesi ve onayı koltuk sınırından etkilenmez.
 
 Kurulum modunda kullanıcı oturumu istenmez. Kullanıcı oluşturulduktan sonra
 cihaz yönetimi yalnız adminindir; yüklemeleri bütün roller görür, admin ve
@@ -83,6 +106,48 @@ reddederse bağlama geri alınır. Bağlanan yükleme 30 günlük temizliğe gir
 ve yükleme kaydı silinse bile dosyası korunur. İstemci bağlantısı kesilse de
 kabul/bağlama ve gerekirse geri alma görevi tamamlanır. İş ve telefon depoları
 arasında ortak işlem yoktur; geri alma hatası API'ye yansır.
+
+## Koltuk yüzeyi ve koltuk yerel yolları (ADR 0022)
+
+Çok koltuklu klinikte ikinci bir bilgisayar (koltuk), ana bilgisayarın `naso-link`
+dinleyicisine `kind: seat` cihazı olarak eşleşir ve aynı `/v1` sözleşmesini klinik ağı
+üzerinden kullanır. Koltuk yüzeyi loopback API'nin aynı yönlendiricisidir; fark, dışarıdan
+eklenen **varsayılan ret izin listesidir**: `openapi.json`'daki her işlem koltuğa `izinli`
+ya da `yasak` olarak sınıflandırılır (bir test bunu zorlar); yasak ve tabloda olmayan uçlar
+koltuğa 404 döner. Yalnız ana bilgisayara ait uçlar: `POST /v1/auth/setup`, `/v1/users*`,
+`DELETE /v1/patients/{id}`, `GET /v1/patients/{id}/export`, `POST /v1/link/pairings`,
+`/v1/link/devices*`, `DELETE /v1/link/uploads/{id}` ve `POST /v1/license/{activate,refresh,deactivate}`.
+
+Koltuk istekleri `https://<ana-bilgisayar>:47821/v1/...` adresine TLS 1.3 ile, sabitlenmiş
+SPKI parmak iziyle gider ve iki katmanlı yetki taşır: cihaz belirteci
+(`Authorization: Bearer`) ve kullanıcı oturumu (`X-NasoFrame-Session`); oturum açıldığı
+cihaza bağlıdır, iptalde düşer. `Host` başlığı tam olarak `nasoframe-<id8>.local`
+(isteğe bağlı kapı) olmalıdır; `Origin` başlığı olan istek 403 alır, CORS yoktur.
+Koltuk yüzeyinde kurulum modu yoktur: ana bilgisayarda hiç kullanıcı yokken bütün koltuk
+istekleri 401 döner. Cihaz başına en çok 12 eşzamanlı istek ve 4 SSE akışı vardır; aşım
+429 ve `Retry-After: 1` alır. Kimlik doğrulaması başarısız olan kaynak, dakikada 30 denemeden
+sonra (geçerli belirteçle bile) 429 ve `Retry-After: 60` alır. Cihaz iptali açık akışları
+en geç 5 saniyede keser. Koltuk yükleme uçları (`/link/v1/uploads*`) ayrıca cihaza bağlı
+geçerli bir kullanıcı oturumu ve `ManagePatient` izni ister.
+
+Koltuk uygulaması (`naso-seat`) `127.0.0.1` üzerinde rastgele kapıda yerel bir vekil açar:
+arayüz `/v1` isteklerini ona gönderir, vekil bunları cihaz belirteciyle ana bilgisayara
+iletir (istemcinin kendi `Authorization` başlığı atılır, yanıt başlıkları süzülür). Yerel
+yollar kabuk belirteci (`Authorization: Bearer`) ve ortak Host/Origin/CORS denetimleri ister;
+tek istisna eşleştirme sayfasıdır.
+
+| Yöntem ve yol | Yanıt |
+|---|---|
+| `GET /seat/v1/status` | 200 `{status, device_name, server_id}`; `status`: `unpaired`, `pending`, `connected`, `unreachable`, `identity_changed`, `revoked`, `version_mismatch` |
+| `POST /seat/v1/pair` | Gövde `{uri, device_name}` (16 KiB sınırı, bilinmeyen alan 400); 200 durum gövdesi (`pending`). 400 geçersiz bağlantı veya ad, 403 kod ya da parmak izi reddedildi, 409 koltuk sınırı ya da zaten eşleşmiş, 413 gövde büyük, 429 + `Retry-After: 60`, 503 ana bilgisayara ulaşılamıyor |
+| `POST /seat/v1/forget` | 204; eşleştirme kaydını siler (durum `unpaired`) |
+| `GET /seat/pairing` | Eşleştirme sayfası; belirteç istemez, yalnız kendi betiği ve stili çalışır (CSP) |
+
+`revoked` kalıcıdır; yeniden eşleştirme için önce `forget` çağrılır. `identity_changed`
+yalnız kayıtlı adreslerde parmak izi uyuşmazlığında bildirilir ve özgün kimlik geri gelince
+kendiliğinden düzelir; mDNS ile bulunan adreste uyuşmazlık yok sayılır (`unreachable`) ve
+güven kendiliğinden yenilenmez. Koltuk uygulaması kipi (`--seat`/`--host`) ve pencere
+akışı için [ADR 0022](../adr/0022-cok-koltuklu-klinik.md) bölüm 8'e bakın.
 
 ## Klinik (hasta, rıza, seans, dışa verme, denetim)
 

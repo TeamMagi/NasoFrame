@@ -17,6 +17,7 @@ use naso_contracts::{
     Session, Severity, StageKind, ViewLabel,
 };
 use naso_queue::{JobQueue, JobWorkSource, MemoryJobQueue, QueueError, QueueLimits, Subscription};
+use naso_store::{DeviceKind, DevicePlatform};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 use tower::ServiceExt;
@@ -25,6 +26,8 @@ const SCHEMAS: &[&str] = &[
     "LicenseResponse",
     "LicenseActivateRequest",
     "PairingResponse",
+    "PairingRequest",
+    "DeviceKind",
     "DeviceInfo",
     "UploadInfo",
     "DevicePlatform",
@@ -475,6 +478,8 @@ macro_rules! check_enum {
 #[test]
 fn enums_match_rust_contracts() {
     let doc = openapi();
+    check_enum!(doc, DeviceKind, [Phone, Seat]);
+    check_enum!(doc, DevicePlatform, [Ios, Android, Windows, Macos]);
     check_enum!(
         doc,
         ErrorCode,

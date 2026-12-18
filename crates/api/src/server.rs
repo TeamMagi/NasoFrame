@@ -31,7 +31,8 @@ pub fn parse_listen_addr(raw: &str) -> Result<SocketAddr, AddrError> {
     Ok(addr)
 }
 
-fn ensure_loopback(addr: SocketAddr) -> io::Result<()> {
+/// Dinleme adresinin loopback olduğunu doğrular.
+pub(crate) fn ensure_loopback(addr: SocketAddr) -> io::Result<()> {
     if !addr.ip().is_loopback() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

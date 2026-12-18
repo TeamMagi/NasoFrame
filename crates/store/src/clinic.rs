@@ -106,6 +106,7 @@ impl ClinicStore {
             "files.sqlite3",
             "link.sqlite3",
             "license.bin",
+            "seat.bin",
         ] {
             exists |= directory.join(name).try_exists()?;
         }

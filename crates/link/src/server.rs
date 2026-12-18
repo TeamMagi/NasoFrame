@@ -4,7 +4,10 @@ use std::{
     collections::HashMap,
     io,
     net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -26,7 +29,17 @@ use tokio_rustls::TlsAcceptor;
 use crate::{LinkConfig, LinkError};
 
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
-const CONNECTIONS_PER_SOURCE: usize = 8;
+
+fn limits(config: &LinkConfig, seat_active: bool) -> (usize, usize) {
+    if seat_active {
+        (
+            config.max_connections_with_seats,
+            config.connections_per_source_with_seats,
+        )
+    } else {
+        (config.max_connections, config.connections_per_source)
+    }
+}
 
 /// İzinler el sıkışmasından bağlantı kapanana kadar tutulur. Son izin bırakılınca
 /// adres silinir; zamanla yeni kaynak adresleri bellekte birikmez.
@@ -41,14 +54,14 @@ impl SourceLimits {
         }
     }
 
-    fn acquire(self: &Arc<Self>, address: IpAddr) -> Option<SourcePermit> {
+    fn acquire(self: &Arc<Self>, address: IpAddr, limit: usize) -> Option<SourcePermit> {
         let address = match address {
             IpAddr::V6(ip) => ip.to_ipv4_mapped().map_or(address, IpAddr::V4),
             address => address,
         };
         let mut counts = self.counts();
         let count = counts.entry(address).or_default();
-        if *count >= CONNECTIONS_PER_SOURCE {
+        if *count >= limit {
             return None;
         }
         *count += 1;
@@ -101,9 +114,13 @@ pub(crate) async fn run(
     tls: Arc<ServerConfig>,
     router: Router,
     config: LinkConfig,
+    seat_active: Arc<AtomicBool>,
     mut stop: watch::Receiver<bool>,
 ) {
-    let semaphore = Arc::new(Semaphore::new(config.max_connections));
+    let capacity = config
+        .max_connections
+        .max(config.max_connections_with_seats);
+    let semaphore = Arc::new(Semaphore::new(capacity));
     let sources = Arc::new(SourceLimits::default());
     let acceptor = TlsAcceptor::from(tls);
     let mut tasks = JoinSet::new();
@@ -127,10 +144,15 @@ pub(crate) async fn run(
                 if !is_local_peer(peer.ip()) {
                     continue;
                 }
+                let seats = seat_active.load(Ordering::Acquire);
+                let (total_limit, source_limit) = limits(&config, seats);
+                if capacity - semaphore.available_permits() >= total_limit {
+                    continue;
+                }
                 let Ok(permit) = semaphore.clone().try_acquire_owned() else {
                     continue;
                 };
-                let Some(source_permit) = sources.acquire(peer.ip()) else {
+                let Some(source_permit) = sources.acquire(peer.ip(), source_limit) else {
                     continue;
                 };
                 let acceptor = acceptor.clone();
@@ -173,8 +195,43 @@ pub fn is_local_peer(address: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{SourceLimits, bind, is_local_peer};
+    use super::{SourceLimits, bind, is_local_peer, limits};
     use std::{net::IpAddr, sync::Arc};
+
+    #[test]
+    fn connection_limits_follow_seat_presence_and_configuration() {
+        let config = crate::LinkConfig::default();
+        assert_eq!(limits(&config, false), (32, 8));
+        assert_eq!(limits(&config, true), (64, 16));
+        let config = crate::LinkConfig {
+            max_connections: 12,
+            max_connections_with_seats: 24,
+            connections_per_source: 3,
+            connections_per_source_with_seats: 6,
+            ..config
+        };
+        assert_eq!(limits(&config, false), (12, 3));
+        assert_eq!(limits(&config, true), (24, 6));
+    }
+
+    #[test]
+    fn dynamic_source_limits_share_counts_and_normalize_mapped_addresses() {
+        let limits = Arc::new(SourceLimits::default());
+        let source: IpAddr = "192.168.1.2".parse().unwrap();
+        let mapped: IpAddr = "::ffff:192.168.1.2".parse().unwrap();
+        let mut permits: Vec<_> = (0..8).map(|_| limits.acquire(source, 8).unwrap()).collect();
+        assert!(limits.acquire(mapped, 8).is_none());
+        permits.extend((0..8).map(|_| limits.acquire(mapped, 16).unwrap()));
+        assert!(limits.acquire(source, 16).is_none());
+        assert!(limits.acquire(mapped, 16).is_none());
+        // Sınır düşerken açık bağlantılar korunur; yenileri sayaç düşünce kabul edilir.
+        assert!(limits.acquire(source, 8).is_none());
+        permits.truncate(7);
+        permits.push(limits.acquire(mapped, 8).unwrap());
+        assert!(limits.acquire(source, 8).is_none());
+        drop(permits);
+        assert!(limits.counts().is_empty());
+    }
 
     #[test]
     fn source_limit_is_eight_normalizes_mapped_addresses_and_releases_entries() {
@@ -182,13 +239,13 @@ mod tests {
         let source: IpAddr = "192.168.1.2".parse().unwrap();
         let mapped: IpAddr = "::ffff:192.168.1.2".parse().unwrap();
         let other: IpAddr = "192.168.1.3".parse().unwrap();
-        let mut permits: Vec<_> = (0..8).map(|_| limits.acquire(source).unwrap()).collect();
-        assert!(limits.acquire(source).is_none());
-        assert!(limits.acquire(mapped).is_none());
-        let other_permit = limits.acquire(other).unwrap();
+        let mut permits: Vec<_> = (0..8).map(|_| limits.acquire(source, 8).unwrap()).collect();
+        assert!(limits.acquire(source, 8).is_none());
+        assert!(limits.acquire(mapped, 8).is_none());
+        let other_permit = limits.acquire(other, 8).unwrap();
         drop(permits.pop());
-        let replacement = limits.acquire(mapped).unwrap();
-        assert!(limits.acquire(source).is_none());
+        let replacement = limits.acquire(mapped, 8).unwrap();
+        assert!(limits.acquire(source, 8).is_none());
         drop(replacement);
         drop(permits);
         assert!(!limits.counts().contains_key(&source));
@@ -200,7 +257,7 @@ mod tests {
     async fn source_permit_is_released_when_a_connection_task_is_aborted() {
         let limits = Arc::new(SourceLimits::default());
         let source: IpAddr = "127.0.0.1".parse().unwrap();
-        let permit = limits.acquire(source).unwrap();
+        let permit = limits.acquire(source, 8).unwrap();
         let (started, receive) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _permit = permit;
@@ -230,7 +287,10 @@ mod tests {
             ..LinkConfig::default()
         };
         let service = LinkService::open(store, files, config).await.unwrap();
-        service.start_pairing().await.unwrap();
+        service
+            .start_pairing(crate::DeviceKind::Phone, None)
+            .await
+            .unwrap();
         let address = service.local_addr().await.unwrap();
         let mut held = Vec::new();
         for _ in 0..8 {

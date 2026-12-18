@@ -751,7 +751,7 @@
     "/v1/link/pairings": {
       "post": {
         "operationId": "startLinkPairing",
-        "summary": "Telefon eşleştirmesi başlat",
+        "summary": "Telefon ya da koltuk eşleştirmesi başlat",
         "tags": [
           "link"
         ],
@@ -769,6 +769,16 @@
           {}
         ],
         "description": "Yalnız AppState::with_link ile açılır. Kurulum modunda kullanıcı oturumu gerekmez; sonrasında ManageDevices izni gerekir. Kabuk belirteci ve Host/Origin denetimleri ortaktır.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairingRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Başarılı.",
@@ -790,6 +800,18 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -827,7 +849,7 @@
     "/v1/link/devices": {
       "get": {
         "operationId": "listLinkDevices",
-        "summary": "Telefonları listele",
+        "summary": "Cihazları listele",
         "tags": [
           "link"
         ],
@@ -906,7 +928,7 @@
     "/v1/link/devices/{id}/approve": {
       "post": {
         "operationId": "approveLinkDevice",
-        "summary": "Telefonu onayla",
+        "summary": "Cihazı onayla",
         "tags": [
           "link"
         ],
@@ -946,7 +968,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "description": "Telefon kaydı bulunamadı.",
+            "description": "Cihaz kaydı bulunamadı.",
             "headers": {
               "X-Content-Type-Options": {
                 "$ref": "#/components/headers/NoSniff"
@@ -965,6 +987,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "500": {
             "description": "İç hata.",
@@ -1007,7 +1032,7 @@
     "/v1/link/devices/{id}": {
       "delete": {
         "operationId": "revokeLinkDevice",
-        "summary": "Telefon yetkisini iptal et",
+        "summary": "Cihaz yetkisini iptal et",
         "tags": [
           "link"
         ],
@@ -1047,7 +1072,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "description": "Telefon kaydı bulunamadı.",
+            "description": "Cihaz kaydı bulunamadı.",
             "headers": {
               "X-Content-Type-Options": {
                 "$ref": "#/components/headers/NoSniff"
@@ -1227,7 +1252,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "description": "Telefon kaydı bulunamadı.",
+            "description": "Cihaz kaydı bulunamadı.",
             "headers": {
               "X-Content-Type-Options": {
                 "$ref": "#/components/headers/NoSniff"
@@ -3306,11 +3331,29 @@
           }
         }
       },
+      "DeviceKind": {
+        "type": "string",
+        "enum": [
+          "phone",
+          "seat"
+        ]
+      },
+      "PairingRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKind"
+          }
+        }
+      },
       "DevicePlatform": {
         "type": "string",
         "enum": [
           "ios",
-          "android"
+          "android",
+          "windows",
+          "macos"
         ]
       },
       "DeviceState": {
@@ -3326,6 +3369,7 @@
           "id",
           "name",
           "platform",
+          "kind",
           "state",
           "created_at",
           "last_seen_at",
@@ -3338,6 +3382,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKind"
           },
           "platform": {
             "$ref": "#/components/schemas/DevicePlatform"
@@ -3708,14 +3755,15 @@
 
       "HealthResponse": {
         "type": "object",
-        "required": ["status", "api_version", "schema_version"],
+        "required": ["status", "api_version", "seat_protocol", "schema_version"],
         "additionalProperties": false,
         "properties": {
           "status": {"type": "string", "const": "ok"},
           "api_version": {"type": "integer", "const": 1},
+          "seat_protocol": {"type": "integer", "minimum": 1},
           "schema_version": {"type": "integer", "const": 1}
         },
-        "example": {"status": "ok", "api_version": 1, "schema_version": 1}
+        "example": {"status": "ok", "api_version": 1, "seat_protocol": 1, "schema_version": 1}
       },
       "JobId": {
         "type": "string",

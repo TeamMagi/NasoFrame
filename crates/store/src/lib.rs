@@ -9,6 +9,7 @@ mod jobs;
 mod keys;
 mod license;
 mod link;
+mod seat;
 mod users;
 
 pub use backup::{
@@ -20,8 +21,10 @@ pub use files::{FileReader, FileStore};
 pub use jobs::{JobStore, StoredJobStatus};
 pub use license::LicenseStore;
 pub use link::{
-    DevicePlatform, DeviceState, LinkDevice, LinkServerIdentity, LinkStore, LinkUpload, UploadState,
+    DeviceKind, DevicePlatform, DeviceState, LinkDevice, LinkServerIdentity, LinkStore, LinkUpload,
+    UploadState,
 };
+pub use seat::SeatStore;
 pub use users::{UserRecord, UserStore, normalize_username};
 
 // SQLite ayarları tüm depoların dayanıklı yazım ve silme politikasını korur.

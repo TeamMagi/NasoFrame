@@ -26,13 +26,13 @@ use tower::ServiceExt;
 pub const WAIT: Duration = Duration::from_secs(5);
 /// Parola özeti hata ayıklama derlemesinde yavaştır; kullanıcı uçları için daha uzun süre.
 pub const ACCOUNT_WAIT: Duration = Duration::from_secs(60);
-/// Telefon servisi yapılandırıldığında eklenen yönetim işlemleri.
+/// Cihaz servisi yapılandırıldığında eklenen yönetim işlemleri.
 pub const LINK_TABLE: &[(&str, &str, &str, &[u16])] = &[
     (
         "/v1/link/pairings",
         "post",
         "startLinkPairing",
-        &[200, 401, 403, 500, 503],
+        &[200, 400, 401, 403, 409, 413, 415, 500, 503],
     ),
     (
         "/v1/link/devices",
@@ -44,7 +44,7 @@ pub const LINK_TABLE: &[(&str, &str, &str, &[u16])] = &[
         "/v1/link/devices/{id}/approve",
         "post",
         "approveLinkDevice",
-        &[204, 401, 403, 404, 500, 503],
+        &[204, 401, 403, 404, 409, 500, 503],
     ),
     (
         "/v1/link/devices/{id}",
