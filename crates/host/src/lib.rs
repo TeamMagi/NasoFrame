@@ -211,6 +211,12 @@ impl Host {
         if let Some(handle) = &license {
             state = state.with_license(handle.clone());
         }
+        // Koltuk yüzeyi lisans dahil bütün servisler bağlandıktan sonra kurulur (ADR 0022).
+        let seat_surface = naso_api::seat_router(state.clone()).map_err(|_| HostError::Link)?;
+        link.attach_seat_surface(seat_surface);
+        if let Some(gate) = state.seat_session_gate() {
+            link.set_session_gate(gate);
+        }
         state.recover_clinic().await;
         let renewal = license
             .as_ref()
@@ -302,6 +308,9 @@ impl Drop for Host {
         if let Some(server) = self.server.take() {
             server.abort();
         }
+        // Koltuk yüzeyi uygulama durumu üzerinden link hizmetini tutar; bırakılmazsa
+        // `shutdown` çağrılmadan düşürülen sunucunun depo kilitleri açık kalır.
+        self.link.detach_seat_surface();
         // WorkerHandle bırakılınca yeni iş alımı durdurulur.
     }
 }
