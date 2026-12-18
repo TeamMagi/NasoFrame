@@ -1,6 +1,6 @@
 # ADR 0020 — Model paketi koruması ve süreli anahtar yetkisi
 
-Durum: önerildi (uygulama paket 4c'ye kadar tamam; CI doğrulaması ve üretim anahtar işletimi açık). Tarih: 2026-12-18. Görev SAM-18, paket 1a–4c.
+Durum: önerildi (uygulama paket 5'e kadar tamam; CI doğrulaması, üretim anahtar işletimi ve gömülü üçüncü taraf modeller kararı açık). Tarih: 2026-12-18. Görev SAM-18, paket 1a–5.
 Karar sahibi: Samet (SAM-18); nihai onay bekleniyor.
 SAM-18 kabulü: paket diskte düz ONNX olarak okunamaz; yetkili çözüm bellekte yapılır.
 
@@ -315,6 +315,25 @@ CI iş akışları ve PowerShell denetim betiği bu makinede çalıştırılamad
 Windows/macOS derlemesi ve `cargo deny` yalnız CI'da doğrulanır. Masaüstü kodu
 burada derlendi ve clippy'den geçti, ancak arayüz akışı elle denenmedi.
 
+## KEK doğrulama ve döndürme (paket 5)
+
+`naso-license-server verify-kek --db --kek-file` kasadaki her sarılı CEK'in verilen KEK
+ile açıldığını doğrular ve yalnız kayıt sayısını yazar; yedekten dönen KEK'in
+kurtarma tatbikatı bununla yapılır. `rewrap-kek --db --old-kek-file --new-kek-file`
+tüm kayıtları tek `IMMEDIATE` işlemde eski KEK'ten yeni KEK'e taşır: her satır eski
+KEK ile açılır, yeni KEK ve yeni rastgele nonce ile sarılır, yeniden açılıp CEK'in
+değişmediği doğrulanır ve güncelleme eski blob'a koşulludur. Herhangi bir hata tüm
+işlemi geri alır (kısmi dönüşüm yoktur). İki komut da var olan bir veritabanı dosyası
+ister (yanlış yol yeni boş kasa yaratmaz); eski ve yeni KEK aynıysa dönüşüm reddedilir.
+Paketler, CEK'ler ve `key_id`'ler değişmez; yalnız sarma katmanı değişir. Çalışan sunucu
+eski KEK'i bellekte tuttuğundan dönüşümden önce durdurulmalıdır. Hata iletileri ve
+çıktılar KEK/CEK baytı taşımaz (süreç testi bunu denetler).
+
+İşletim adımları, saklama kuralları ve olay senaryoları
+[işletim kılavuzundadır](../operasyon/model-koruma-uretim.md). Kılavuzdaki komutlar atılacak
+anahtarlarla uçtan uca denenmiştir. Gömülü üçüncü taraf modellerin kararı
+[ADR 0021](0021-gomulu-ucuncu-taraf-modeller.md)'dedir.
+
 ## FLAME istisnası, köken ve EULA
 
 ADR 0003 uyarınca FLAME 2023 Open, şablon/topoloji ve doğrudan türevleri bu
@@ -336,10 +355,12 @@ yanıt bağlamını/tekrarı, süreleri, kayıt göçünü, ağ hatasında bıra
 yenilemenin süreyi uzatmamasını ve lease çözümünü kapsar. Test ve clippy'nin
 çalıştırılmış olması ayrıca doğrulanmalıdır; test kodunun varlığı tek başına kabul değildir.
 
-Yetkili üretim anahtar aktarımı (üretim KEK işletimi, imza anahtarları), gerçek
-TLS dağıtımı, sahiplik izin listesinin operatörce yönetimi ve MediaPipe
-türevi gömülü modeller için ekip onayı henüz tamamlanmamıştır; bunlar
-kapanmadan üretim koruması tamamlanmış sayılmaz. Paket 4c kodu ve testleri
-bitmiştir; CI doğrulaması bekler. Verilmiş lease bellek kopyasıdır; sonraki
+Üretim anahtarlarının üretimi ve saklanması operatör işidir; kılavuz ve KEK
+döndürme aracı hazırdır, ama gerçek üretim anahtarları, sorumlular ve yedekleme
+yerleri henüz belirlenmemiştir. Gerçek TLS dağıtımı, sahiplik izin listesinin
+operatörce yönetimi, EULA'nın hukuk incelemesi ve gömülü MediaPipe türevi modeller
+için ekip kararı ([ADR 0021](0021-gomulu-ucuncu-taraf-modeller.md)) da henüz
+tamamlanmamıştır; bunlar kapanmadan üretim koruması tamamlanmış sayılmaz. Paket 4c
+ve paket 5 kodu ve testleri bitmiştir; CI doğrulaması bekler. Verilmiş lease bellek kopyasıdır; sonraki
 host çağrıları güncel lisansı tekrar denetler (paket 4b). Bu mekanizma bir
 caydırıcıdır, **kesin koruma değildir**.
