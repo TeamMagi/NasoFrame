@@ -1,9 +1,8 @@
 # ADR 0020 — Model paketi koruması ve süreli anahtar yetkisi
 
-Durum: önerildi. Tarih: 2026-12-18. Görev SAM-18, paket 1a–1b.
+Durum: önerildi (uygulama paket 4c'ye kadar tamam; CI doğrulaması ve üretim anahtar işletimi açık). Tarih: 2026-12-18. Görev SAM-18, paket 1a–4c.
 Karar sahibi: Samet (SAM-18); nihai onay bekleniyor.
 SAM-18 kabulü: paket diskte düz ONNX olarak okunamaz; yetkili çözüm bellekte yapılır.
-Uçtan uca kabul, sonraki paketlerin tamamlanmasına bağlıdır.
 
 ## Bağlam
 
@@ -277,16 +276,51 @@ politikasında izin verilen düz paketler anahtarsız kullanılabilir.
 
 Hasta okuma uçları lisans/model anahtarı gerektirmez. Çalışan oturum belleği,
 ORT kopyaları, swap ve dump sınırları nedeniyle bu **kesin koruma değildir**.
-Masaüstü `updates.rs`, CI, EULA ve update-server/store testleri paket 4c'de
-sonraki iştir. Host testlerinin çalıştırılabilmesi ayrıca doğrulanmalıdır;
-bırakma senaryosu süre dolumunu gerçek saatle bekleyen testin yerine geçmez.
+Bırakma senaryosu süre dolumunu gerçek saatle bekleyen testin yerine geçmez.
+Etkinleştirme istekleri saniye çözünürlüklü zaman damgası ve belirlenimci imza
+taşıdığından aynı saniyedeki ikinci özdeş istek tekrar olarak (425) reddedilir;
+testler yeniden etkinleştirmeden önce 1,1 sn bekler.
+
+## Masaüstü, CI ve EULA (paket 4c)
+
+Masaüstü güncelleyici (`desktop/src-tauri/src/updates.rs`) artık şifreli
+manifestleri reddetmez. İndirme `naso_perceive::check_model_encryption`
+derleme politikasından geçer: üretimde şifresiz güncelleme
+`PlaintextForbidden` ile reddedilir. Kurulum `install_protected`, geri alma
+`rollback_protected` ile yapılır; diskte yalnız şifreli zarf bulunur, çözülmüş
+model hiçbir önbelleğe yazılmaz. Anahtar kaynağı `HostModelKeys` (artık
+`naso_host` tarafından dışa açık) ve `Host::license_handle()` ile aynı lisans
+yöneticisidir; masaüstü yalnız bloklayan işçi iş parçacığında çağırır.
+Kullanıcıya dönen güncelleme hataları sabit, sırsızdır: anahtar alınamaması veya
+lisans reddi tek bir "lisans etkin değil veya model anahtarı alınamadı" iletisine
+indirgenir.
+
+CI: `desktop.yml` üretim paketini `NASO_REQUIRE_ENCRYPTED_MODELS=1` ile derler ve
+gömülü `resources/models` ağacını `check-encrypted-models.ps1` ile denetler
+(her manifest `encrypted:true`, yük `NASOMPK1` ile başlar, eşleşmeyen `.onnx`
+başarısızlık sayılır; dizin yoksa uyarı). `ci.yml` politika `1` iken
+`protected_packages` testini çalıştırır. Güncelleme sunucusu şifreli yükü bayt
+bayt aynen sunar (`update-server/tests/encrypted_payload.rs`); lisans kaydı
+deposu 128 KiB ve 128 KiB+1 kayıtları taşır (`store/tests/model_key_record.rs`).
+
+`docs/EULA.md` bir **taslaktır**; hukuk incelemesi ve yer tutucuların
+doldurulması olmadan dağıtılamaz. Tersine mühendislik yasağı yalnız
+`encrypted:true` kendi modellerimiz için geçerlidir; FLAME 2023 Open ve
+üçüncü taraf bileşenlerin lisans hakları kısıtlanmaz. "Kesin koruma değildir"
+uyarısı metne açıkça girmiştir.
+
+Paket 4c ile **kapanmayanlar**: eski anahtarsız yükleyici API'leri (`load`,
+`install` vb.) politikanın dışındadır; kalan çağıranlar taşınınca kapatılacaktır.
+CI iş akışları ve PowerShell denetim betiği bu makinede çalıştırılamadı;
+Windows/macOS derlemesi ve `cargo deny` yalnız CI'da doğrulanır. Masaüstü kodu
+burada derlendi ve clippy'den geçti, ancak arayüz akışı elle denenmedi.
 
 ## FLAME istisnası, köken ve EULA
 
 ADR 0003 uyarınca FLAME 2023 Open, şablon/topoloji ve doğrudan türevleri bu
 şifreleme hattına girmez; açık geometri yolu ve EULA istisnası korunur.
 Yalnız onaylanmış kendi modelleri paketlenebilir. Köken beyanı, izin listesi ve
-`--confirm-owned-model` kapısı paket 2b'dedir; EULA düzenlemesi sonraki iştir.
+`--confirm-owned-model` kapısı paket 2b'dedir; EULA taslağı paket 4c'dedir.
 Üçüncü taraf model onayı kendiliğinden varsayılmaz; kriptografi yanlış köken
 beyanını saptayamaz.
 
@@ -302,7 +336,10 @@ yanıt bağlamını/tekrarı, süreleri, kayıt göçünü, ağ hatasında bıra
 yenilemenin süreyi uzatmamasını ve lease çözümünü kapsar. Test ve clippy'nin
 çalıştırılmış olması ayrıca doğrulanmalıdır; test kodunun varlığı tek başına kabul değildir.
 
-Yetkili üretim anahtar aktarımı ve gerçek TLS dağıtımı henüz
-tamamlanmamıştır. Paket 4c ve uçtan uca
-disk/önbellek kabulü bitmeden üretim koruması tamamlanmış sayılmaz. Verilmiş
-lease bellek kopyasıdır; sonraki host çağrıları güncel lisansı tekrar denetlemelidir.
+Yetkili üretim anahtar aktarımı (üretim KEK işletimi, imza anahtarları), gerçek
+TLS dağıtımı, sahiplik izin listesinin operatörce yönetimi ve MediaPipe
+türevi gömülü modeller için ekip onayı henüz tamamlanmamıştır; bunlar
+kapanmadan üretim koruması tamamlanmış sayılmaz. Paket 4c kodu ve testleri
+bitmiştir; CI doğrulaması bekler. Verilmiş lease bellek kopyasıdır; sonraki
+host çağrıları güncel lisansı tekrar denetler (paket 4b). Bu mekanizma bir
+caydırıcıdır, **kesin koruma değildir**.
