@@ -3,6 +3,12 @@
 pub mod activation;
 pub mod license_token;
 pub mod manager;
+mod model_crypto;
+
+pub use model_crypto::{
+    EnvelopeHeader, ModelCryptoError, generate_content_key, generate_key_id, open_model,
+    parse_header, seal_model,
+};
 
 pub use manager::{
     LicenseManager, LicenseStorage, LicenseTransport, ManagerError, TransportResponse,

@@ -56,7 +56,7 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | apple-native-keyring-store (`store`, macOS Keychain) | 1.0.x | https://crates.io/crates/apple-native-keyring-store | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
 | rusqlite + libsqlite3-sys (`store`, SQLite bağlayıcısı) | 0.44.x / 0.41.x | https://github.com/rusqlite/rusqlite | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
 | SQLite (`rusqlite` bundled) | 3.55.0 (`libsqlite3-sys` 0.41.0 ile) | https://www.sqlite.org/copyright.html | Kamu malı | — | — | Evet | Hayır | Codex | 2026-12-12 |
-| chacha20poly1305 (`store`, kimlik doğrulamalı şifreleme) | 0.11.x | https://crates.io/crates/chacha20poly1305 | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| chacha20poly1305 (`store`, `license`, kimlik doğrulamalı şifreleme) | 0.11.x | https://crates.io/crates/chacha20poly1305 | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
 | tempfile (Rust crate, yalnız sentetik depo testleri) | 3.27.x | https://crates.io/crates/tempfile | MIT OR Apache-2.0 | — | — | Evet | Hayır (yalnız geliştirme; ürüne girmez) | Codex | 2026-12-12 |
 | ed25519-dalek (Rust crate, `license`, model paketi imzası) | 3.0.x | https://crates.io/crates/ed25519-dalek | BSD-3-Clause | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-12 |
 | ort + ort-sys (Rust crate, `perceive`, ONNX Runtime bağlayıcısı; `load-dynamic`, derlemede ikili indirilmez) | 2.0.0-rc.15 | https://crates.io/crates/ort | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Claude (orkestratör) | 2026-12-12 |
