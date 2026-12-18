@@ -36,7 +36,7 @@ boş model ve 512 MiB sınırını aşan içerik reddedilir.
 Manifest v1 değişmez. `file.sha256` ve `size_bytes`, başlık ve etiketler dahil
 diskteki şifreli baytları ifade eder. Özet AAD'ye girmez; döngü oluşmaz.
 Kimlik doğrulaması ve manifest doğrulaması, anahtar istemeden önce yapılmalıdır;
-bu yükleme sırası sonraki paketlerde uygulanacaktır.
+bu yükleme sırası korumalı yükleyicide (paket 3a) uygulanır.
 
 ## Paket CEK'si ve dağıtım kararı
 
@@ -101,7 +101,7 @@ imzasıyla `timestamp + 600` zamanına kadar saklanır; tekrar 425 alır. Başar
 makbuz yazmaz. Kasa verilmezse uç 404 ile kapalıdır. Hız sınırı ve `no-store`
 korunur; uzun kimlikli 16 paket için yalnız model ucunun gövde sınırı 16 KiB'dır.
 
-Yetkili üretim aktarımı ve paket 3–4 hâlâ sonraki işlerdir. Bu bölüm sunucu
+Yetkili üretim aktarımı ve paket 3b–4 hâlâ sonraki işlerdir. Bu bölüm sunucu
 kasasını ve dağıtım ucunu kapsar; yerel üretim CLI'si aşağıda açıklanır.
 
 ## Üretim aracı (paket 2b)
@@ -163,9 +163,49 @@ ad+sürüm kullanılmıştır, yeniden üretim **yeni sürüm** gerektirir. Kay�
 alınmaz veya başka CEK ile değiştirilmez. Operatörün §D kapsamındaki yetkili
 üretim aktarım süreci **sonraki iştir**; bu araç onu veya ağ aktarımını uygulamaz.
 
+## Korumalı yükleyici (paket 3a)
+
+`ModelPackage::load_protected` ve `load_version_protected`, anahtar erişimini
+`pub trait ModelKeyAccess: Send + Sync` üzerinden alır. Metot imzası
+`fn acquire(&self, id: &PackageIdentity) -> Result<ModelKeyLease, Error>` olur.
+Spesifikasyondaki `ModelKeyError` yerine perceive `Error` döndürmek bilinçli
+sapmadır: anahtar yokluğu (`KeyUnavailable`) ve lisans reddi (`LicenseDenied`)
+ayrılmalıdır. P4 host adaptörü `ManagerError::ModelKeyUnavailable` ve
+`ModelKeyDenied` hatalarını sırasıyla bu iki varyanta eşleyecektir.
+
+Sıra: manifest imzası → JSON → `validate()` → yol güvenliği → derleme politikası
+→ dosya boyutu ve SHA-256 → zarf başlığı → tam paket kimliğiyle anahtar kiralama
+→ güncel Unix saatiyle AEAD çözme → self-contained ONNX ve boş model denetimi.
+Şifreli dosyanın manifest boyutu/özeti ciphertext üzerindedir; okuma ayrıca
+512 MiB + 1 MiB ile sınırlıdır. Bozuk başlık veya çözüm `Decryption`, süresi
+dolmuş lease `LicenseDenied` olur; edinim hatası aynen yayılır. Düz paket için
+politika izin veriyorsa mevcut boyut/özet ve ONNX denetimi uygulanır, anahtar istenmez.
+
+`ModelPackage.bytes` artık `Zeroizing<Vec<u8>>` türündedir. Çözülmüş model
+yalnız bellekte tutulur; yükleyici diske düz dosya yazmaz. Bırakılan tamponun
+sıfırlanması ORT kopyalarını veya işletim sistemi takasını kapsamaz:
+**kesin koruma değildir**.
+
+Politika derleme sırasında şu sabit ifadeyle belirlenir:
+
+```rust
+match option_env!("NASO_REQUIRE_ENCRYPTED_MODELS") {
+    None => !cfg!(debug_assertions),
+    Some("1") => true,
+    Some("0") => false,
+    Some(_) => panic!("NASO_REQUIRE_ENCRYPTED_MODELS yalnız 0 veya 1 olabilir"),
+}
+```
+
+Bu ifade `const` içindedir; geçersiz değer const panic ile derleme hatasıdır.
+Release varsayılanı 1, debug varsayılanı 0'dır. Politika yalnız korumalı
+yükleyiciye uygulanır. Eski `load`/`load_version` API'leri P4'e kadar politika
+dışındadır; bu geçiş açığı P4'te çağıranların korumalı API'ye geçirilmesiyle
+kapatılacaktır. FLAME deposu kapsam dışıdır.
+
 ## Tembel yükleme, sağlayıcı önbelleği ve geri alma
 
-Bunlar **sonraki paketlerdir**: paket 3 bellekten ONNX yükleyicisini ve şifreli
+Bunlar **sonraki paketlerdir**: paket 3b bellekten ORT oturumunu ve şifreli
 güncelleme önbelleğini, paket 4 host/masaüstü entegrasyonunu tamamlayacaktır.
 Diskte açık optimized model/CoreML/TensorRT önbelleği oluşturan sağlayıcı
 korumalı modda kullanılmamalıdır. Etkinleştirme ve geri alma güncel lisans ve
@@ -183,8 +223,8 @@ beyanını saptayamaz.
 
 ## Release politikası, kabul ve açık riskler
 
-`NASO_REQUIRE_ENCRYPTED_MODELS` derleme politikası sonraki paketlerde
-uygulanacaktır: release varsayılanı `1`, debug varsayılanı `0`; yalnız açık
+`NASO_REQUIRE_ENCRYPTED_MODELS` derleme politikası paket 3a'da korumalı yükleyiciye
+uygulanır: release varsayılanı `1`, debug varsayılanı `0`; yalnız açık
 `0` geliştirme/CI kaçışıdır, başka değer hatadır. Üretim CI `1` sabitler.
 Çalışma anındaki ortam değişimi etkisizdir; politika FLAME deposunu kapsamaz.
 
@@ -193,7 +233,7 @@ yanıt bağlamını/tekrarı, süreleri, kayıt göçünü, ağ hatasında bıra
 yenilemenin süreyi uzatmamasını ve lease çözümünü kapsar. Test ve clippy'nin
 çalıştırılmış olması ayrıca doğrulanmalıdır; test kodunun varlığı tek başına kabul değildir.
 
-Yetkili üretim anahtar aktarımı, gerçek TLS dağıtımı, yükleyici ve host
-entegrasyonu henüz tamamlanmamıştır. Paket 3–4 ve uçtan uca
+Yetkili üretim anahtar aktarımı, gerçek TLS dağıtımı, korumalı ORT ve host
+entegrasyonu henüz tamamlanmamıştır. Paket 3b–4 ve uçtan uca
 disk/önbellek kabulü bitmeden üretim koruması tamamlanmış sayılmaz. Verilmiş
 lease bellek kopyasıdır; sonraki host çağrıları güncel lisansı tekrar denetlemelidir.

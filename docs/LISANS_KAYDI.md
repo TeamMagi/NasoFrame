@@ -46,7 +46,7 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | tar (Rust crate, `api`, hasta arşivini akışla yazma) | 0.4.46 | https://crates.io/crates/tar/0.4.46 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-13 |
 | filetime (Rust crate, `tar` bağımlılığı) | 0.2.30 | https://crates.io/crates/filetime/0.2.30 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Samet | 2026-12-13 |
 | sha2 (Rust crate, `store`, yerel anahtar kaydının kimliği) | 0.11.x | https://crates.io/crates/sha2 | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
-| zeroize (Rust crate, `store`, anahtar tamponu) | 1.9.x | https://crates.io/crates/zeroize | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
+| zeroize (Rust crate, `store`, `perceive`, anahtar tamponu) | 1.9.x | https://crates.io/crates/zeroize | Apache-2.0 OR MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
 | keyring-core (Rust crate, `store`) | 1.1.x | https://crates.io/crates/keyring-core | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
 | windows-native-keyring-store (`store`, Windows Credential Manager) | 1.1.x | https://crates.io/crates/windows-native-keyring-store | MIT OR Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Codex | 2026-12-12 |
 | windows-sys (`host`, yalnız Windows ölçüm örneği için süreç bellek sayaçları) | 0.61.2 | https://crates.io/crates/windows-sys/0.61.2 | MIT OR Apache-2.0 | — | — | Evet | Hayır (yalnız geliştirme aracı) | Paket bildirimi | 2026-12-14 |

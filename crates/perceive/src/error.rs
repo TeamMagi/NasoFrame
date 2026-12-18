@@ -12,6 +12,18 @@ pub enum Error {
     /// Model boyutu veya özeti uyuşmuyor.
     #[error("Model bütünlüğü doğrulanamadı")]
     Integrity,
+    /// Paket anahtarı kullanılamıyor.
+    #[error("Model anahtarı kullanılamıyor")]
+    KeyUnavailable,
+    /// Güncel lisans model çözmeye izin vermiyor.
+    #[error("Lisans model yüklemeye izin vermiyor")]
+    LicenseDenied,
+    /// Şifreli model zarfı çözülemedi.
+    #[error("Model şifresi çözülemedi")]
+    Decryption,
+    /// Derleme politikası düz model yüklenmesini yasaklıyor.
+    #[error("Şifresiz model yüklenmesine izin verilmiyor")]
+    PlaintextForbidden,
     /// Model ile sözleşme uyuşmuyor.
     #[error("Model sözleşmesi desteklenmiyor veya uyuşmuyor")]
     Incompatible,
@@ -60,6 +72,10 @@ mod tests {
             Error::Package,
             Error::Signature,
             Error::Integrity,
+            Error::KeyUnavailable,
+            Error::LicenseDenied,
+            Error::Decryption,
+            Error::PlaintextForbidden,
             Error::Incompatible,
             Error::UnsupportedType,
             Error::Runtime,
