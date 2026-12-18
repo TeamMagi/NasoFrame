@@ -111,6 +111,7 @@ fn main() {
             let host = tauri::async_runtime::block_on(Host::start(config)).map_err(|error| {
                 std::io::Error::other(format!("Yerel hizmet başlatılamadı: {error}"))
             })?;
+            let license = host.license_handle();
             let script = initialization_script(&host);
             app.manage(HostState::new(Some(host)));
             if let Err(error) =
@@ -124,7 +125,7 @@ fn main() {
                 shutdown(&app.state::<HostState>());
                 return Err(error.into());
             }
-            updates::setup(app, &data_dir, update_settings);
+            updates::setup(app, &data_dir, update_settings, license);
             Ok(())
         })
         .build(tauri::generate_context!());

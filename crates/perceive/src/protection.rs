@@ -29,6 +29,11 @@ pub const fn requires_encrypted_models() -> bool {
     REQUIRE_ENCRYPTED_MODELS
 }
 
+/// Model güncellemesini derlemenin şifreleme politikasına göre denetler.
+pub fn check_model_encryption(encrypted: bool) -> Result<(), Error> {
+    enforce_policy(encrypted, REQUIRE_ENCRYPTED_MODELS)
+}
+
 pub(crate) fn enforce_policy(encrypted: bool, required: bool) -> Result<(), Error> {
     if required && !encrypted {
         Err(Error::PlaintextForbidden)
@@ -59,5 +64,16 @@ mod tests {
         ] {
             assert_eq!(enforce_policy(encrypted, required), expected);
         }
+    }
+
+    #[test]
+    fn check_model_encryption_derleme_politikasina_uyar() {
+        assert_eq!(check_model_encryption(true), Ok(()));
+        let expected = if requires_encrypted_models() {
+            Err(Error::PlaintextForbidden)
+        } else {
+            Ok(())
+        };
+        assert_eq!(check_model_encryption(false), expected);
     }
 }

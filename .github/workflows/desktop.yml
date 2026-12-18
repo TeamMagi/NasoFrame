@@ -7,6 +7,10 @@ on:
     paths:
       - desktop/**
       - crates/host/**
+      - crates/perceive/**
+      - crates/license/**
+      - crates/api/**
+      - .github/scripts/check-encrypted-models.ps1
       - .github/scripts/fetch-onnxruntime.ps1
       - .github/workflows/desktop.yml
 
@@ -38,6 +42,8 @@ jobs:
       HAS_APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
       HAS_WINDOWS_SIGNING: ${{ secrets.WINDOWS_CERTIFICATE != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
       NASO_MODEL_PUBLIC_KEY: ${{ vars.NASO_MODEL_PUBLIC_KEY }}
+      # Üretim paketi yalnız şifreli modeli yükler.
+      NASO_REQUIRE_ENCRYPTED_MODELS: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -83,6 +89,9 @@ jobs:
             Copy-Item -LiteralPath $source -Destination (Join-Path $destination $library.Name)
           }
           Copy-Item -LiteralPath (Join-Path $root 'LICENSE'), (Join-Path $root 'ThirdPartyNotices.txt') -Destination $destination
+      - name: Gömülü model paketlerinin şifreli olduğunu denetle
+        shell: pwsh
+        run: ./.github/scripts/check-encrypted-models.ps1 -Root desktop/src-tauri/resources/models
       - name: İmzasız paket oluştur
         if: (runner.os == 'macOS' && env.HAS_APPLE_SIGNING != 'true') || (runner.os == 'Windows' && env.HAS_WINDOWS_SIGNING != 'true')
         working-directory: desktop

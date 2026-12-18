@@ -68,6 +68,11 @@ jobs:
           NASO_REQUIRE_PARITY: "1"
           NASO_REQUIRE_ORT: "1"
         run: cargo test --locked -p naso-perceive --test parity -- --nocapture
+      - name: Şifreli model üretim politikasını doğrula
+        env:
+          NASO_REQUIRE_ENCRYPTED_MODELS: "1"
+          NASO_REQUIRE_ORT: "1"
+        run: cargo test --locked -p naso-perceive --test protected_packages
 
   inference:
     strategy:

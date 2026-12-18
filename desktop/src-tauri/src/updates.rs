@@ -72,20 +72,26 @@ struct UpdateState {
     busy: AtomicBool,
     journal: Arc<UpdateJournal>,
     models: ModelUpdateCache,
+    keys: Arc<naso_host::HostModelKeys>,
     http: reqwest::Client,
     install: MenuItem<tauri::Wry>,
     status: MenuItem<tauri::Wry>,
     crash: MenuItem<tauri::Wry>,
 }
 
-pub(crate) fn setup(app: &App, data_dir: &Path, settings: Option<Settings>) {
+pub(crate) fn setup(
+    app: &App,
+    data_dir: &Path,
+    settings: Option<Settings>,
+    license: Option<naso_host::LicenseHandle>,
+) {
     let version = app.package_info().version.to_string();
     let Ok(journal) = UpdateJournal::start(data_dir, &version).map(Arc::new) else {
         return;
     };
     app.manage(journal.clone());
     if let Some(settings) = settings
-        && configure_menu(app, data_dir, settings, journal.clone()).is_err()
+        && configure_menu(app, data_dir, settings, journal.clone(), license).is_err()
     {
         let _ = journal.record(UpdateEvent::UpdateFailed);
     }
@@ -96,6 +102,7 @@ fn configure_menu(
     data_dir: &Path,
     settings: Settings,
     journal: Arc<UpdateJournal>,
+    license: Option<naso_host::LicenseHandle>,
 ) -> Result<()> {
     let app_enabled = settings.app_key.is_some();
     let model_enabled = settings.model_key.is_some();
@@ -176,6 +183,12 @@ fn configure_menu(
         journal,
         busy: AtomicBool::new(false),
         models: ModelUpdateCache::new(data_dir.join("model-updates")),
+        // Tauri 2.13 RuntimeHandle::inner() gerçek Tokio Handle'ını verir.
+        // Anahtar adaptörü aşağıdaki install/rollback spawn_blocking çağrılarında kullanılır.
+        keys: Arc::new(naso_host::HostModelKeys::new(
+            license,
+            tauri::async_runtime::handle().inner().clone(),
+        )),
         http,
         install,
         status,
@@ -236,13 +249,25 @@ fn run(app: &AppHandle, action: Action) {
         let _ = state.status.set_text("İşlem sürüyor");
         let message = match perform(&app, &state, action).await {
             Ok(message) => message,
-            Err(_) => {
+            Err(error) => {
                 let _ = state.journal.record(UpdateEvent::UpdateFailed);
-                "Güncelleme işlemi tamamlanamadı"
+                update_error_message(error.as_ref())
             }
         };
         let _ = state.status.set_text(message);
     });
+}
+
+fn update_error_message(error: &(dyn Error + 'static)) -> &'static str {
+    match error.downcast_ref::<naso_perceive::Error>() {
+        Some(naso_perceive::Error::KeyUnavailable | naso_perceive::Error::LicenseDenied) => {
+            "Lisans etkin değil veya model anahtarı alınamadı."
+        }
+        Some(naso_perceive::Error::PlaintextForbidden) => {
+            "Şifresiz model güncellemesi bu sürümde kabul edilmez."
+        }
+        _ => "Güncelleme işlemi tamamlanamadı",
+    }
 }
 
 async fn perform(
@@ -293,7 +318,9 @@ async fn perform(
         Action::Rollback => {
             let worker = Arc::clone(state);
             let rolled_back = tauri::async_runtime::spawn_blocking(move || -> Result<bool> {
-                Ok(worker.models.rollback(&model_keys(&worker.settings)?)?)
+                Ok(worker
+                    .models
+                    .rollback_protected(&model_keys(&worker.settings)?, worker.keys.as_ref())?)
             })
             .await??;
             if rolled_back {
@@ -378,9 +405,13 @@ async fn update_models(state: &Arc<UpdateState>, channel: UpdateChannel) -> Resu
         download_model(state, &keys, "face_landmarker", &notice.versions.landmarker).await?;
     let worker = Arc::clone(state);
     Ok(tauri::async_runtime::spawn_blocking(move || {
-        worker
-            .models
-            .install(notice.versions, detector, landmarker, &keys)
+        worker.models.install_protected(
+            notice.versions,
+            detector,
+            landmarker,
+            &keys,
+            worker.keys.as_ref(),
+        )
     })
     .await??)
 }
@@ -416,11 +447,11 @@ async fn download_model(
     if model.name != name
         || model.version != version
         || model.file.path != filename
-        || model.encrypted
         || !(1..=MAX_MODEL_BYTES).contains(&size)
     {
         return Err("Model paketi güncelleme kapsamına uymuyor.".into());
     }
+    naso_perceive::check_model_encryption(model.encrypted)?;
     let payload = bounded(state.http.get(root.join(&filename)?).send().await?, size).await?;
     if payload.len() != size {
         return Err("Model paketi boyutu eşleşmiyor.".into());

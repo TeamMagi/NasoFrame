@@ -6,6 +6,8 @@ mod model_keys;
 mod pipeline;
 mod update_journal;
 
+pub use model_keys::HostModelKeys;
+pub use naso_api::LicenseHandle;
 pub use update_journal::{UpdateEvent, UpdateJournal};
 
 use std::{fmt, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};

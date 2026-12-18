@@ -134,10 +134,7 @@ impl LazyPerceiveStage {
         {
             return Ok(stage);
         }
-        let access = HostModelKeys {
-            license: self.license.clone(),
-            runtime: self.runtime.clone(),
-        };
+        let access = HostModelKeys::new(self.license.clone(), self.runtime.clone());
         let stage = self.loader.load(&access).map_err(model_error)?;
         // Ağ/ORT beklenirken session kilidi tutulmaz. Ret durumunda yeni oturum da bırakılır.
         self.check_license()?;

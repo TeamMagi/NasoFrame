@@ -5,10 +5,17 @@ use naso_contracts::PackageIdentity;
 use naso_license::{ManagerError, ModelKeyLease};
 use naso_perceive::{Error, ModelKeyAccess};
 
-/// Yalnız bloklayan worker/spawn_blocking iş parçacığından çağrılır.
-pub(crate) struct HostModelKeys {
-    pub(crate) license: Option<LicenseHandle>,
-    pub(crate) runtime: tokio::runtime::Handle,
+/// Anahtar erişimi yalnız bloklayan iş parçacığından (spawn_blocking) çağrılır.
+pub struct HostModelKeys {
+    license: Option<LicenseHandle>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl HostModelKeys {
+    /// Süreç içi lisans tutamacını ve onu çalıştıran Tokio tutamacını saklar.
+    pub fn new(license: Option<LicenseHandle>, runtime: tokio::runtime::Handle) -> Self {
+        Self { license, runtime }
+    }
 }
 
 impl ModelKeyAccess for HostModelKeys {
@@ -56,10 +63,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_license_needs_no_runtime_bridge() {
-        let access = HostModelKeys {
-            license: None,
-            runtime: tokio::runtime::Handle::current(),
-        };
+        let access = HostModelKeys::new(None, tokio::runtime::Handle::current());
         let id = PackageIdentity {
             name: "sentetik".into(),
             version: "1".into(),
