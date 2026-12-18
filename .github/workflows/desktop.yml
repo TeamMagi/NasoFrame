@@ -42,6 +42,12 @@ jobs:
       HAS_APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
       HAS_WINDOWS_SIGNING: ${{ secrets.WINDOWS_CERTIFICATE != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
       NASO_MODEL_PUBLIC_KEY: ${{ vars.NASO_MODEL_PUBLIC_KEY }}
+      # Tanımsız repository variable boş metin olur; ilgili özellik kapalı kalır.
+      # Lisans adresi ve anahtarı birlikte verilmelidir (yarım yapılandırma reddedilir).
+      NASO_LICENSE_SERVER_URL: ${{ vars.NASO_LICENSE_SERVER_URL }}
+      NASO_LICENSE_PUBLIC_KEY: ${{ vars.NASO_LICENSE_PUBLIC_KEY }}
+      NASO_UPDATE_BASE_URL: ${{ vars.NASO_UPDATE_BASE_URL }}
+      NASO_UPDATE_PUBLIC_KEY: ${{ vars.NASO_UPDATE_PUBLIC_KEY }}
       # Üretim paketi yalnız şifreli modeli yükler.
       NASO_REQUIRE_ENCRYPTED_MODELS: "1"
     steps:
