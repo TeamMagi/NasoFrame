@@ -491,7 +491,7 @@ Atamalar ekip kararıyla yapıldı (sürüm 0.4).
 | ✅ | SAM-16 | Hasta/seans API, denetim kaydı, kliniğin KVKK işlemleri (veri silme/dışa verme) | API, OpenAPI ve sentetik kabul testleri | 15–16 | SAM-15 |
 | ✅ | SAM-17 | İmzalı otomatik güncelleme (uygulama + model paketleri), beta/kararlı kanal, güncelleme sunucusu; yerel log + onaylı çökme raporu | Güncelleme ve geri alma testi | 17–19 | SAM-9 |
 | ✅ | SAM-18 | Model paketi koruması: şifreli paket, lisansa bağlı anahtar, yalnız bellekte çözme (yalnız kendi modellerimiz; FLAME 2023 Open verisi şifrelenmez, §4.3) | Paket diskte düz okunamaz | 19–20 | SAM-15, SAM-7 |
-| ⬜ | SAM-19 | Çok koltuklu klinik: bir makine işlem sunucusu, diğerleri LAN'dan TLS + eşleştirmeyle bağlanır | İki makineli kabul testi | 21–26 | SAM-15 |
+| ✅ | SAM-19 | Çok koltuklu klinik: bir makine işlem sunucusu, diğerleri LAN'dan TLS + eşleştirmeyle bağlanır | İki makineli kabul testi (otomatik test geçti; gerçek iki bilgisayarla elle kabul bekliyor) | 21–26 | SAM-15 |
 | ⬜ | SAM-20 | Abonelik yönetimi, ödeme, kullanım sayacı senkronu | Abonelik/kullanım akışı | 27–30 | SAM-15 |
 | ⬜ | SAM-21 | Sızma testi hazırlığı (masaüstü, çekim uygulaması, bulut servisleri), klinik KVKK uyum kılavuzu | Kılavuz, test raporu | 31–34 | SAM-17 |
 

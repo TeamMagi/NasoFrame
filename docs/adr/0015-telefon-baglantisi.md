@@ -3,6 +3,10 @@
 - Durum: önerildi
 - Tarih: 2026-12-13
 - Karar verenler: Samet (SAM-13); çekim uygulaması tarafı için Sadık'ın görüşü gerekiyor (SAD-7)
+- Güncelleme (2026-12-18, SAM-19): aynı dinleyiciye klinik içi **koltuk** cihazları da
+  bağlanır (cihaz `kind` alanı, `v: 2` koltuk teklifi, `/v1` koltuk yüzeyi, 30 günlük
+  boşta süre); ayrıntı [ADR 0022](0022-cok-koltuklu-klinik.md)'dedir. Telefon davranışı
+  (`v: 1` teklif, 90 gün, yalnız `/link/v1/me` ve yüklemeler) bu ADR'de olduğu gibi kalır.
 
 ## Bağlam
 
