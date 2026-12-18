@@ -3328,6 +3328,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "nalgebra",
+ "naso-contracts",
  "naso-facemodel",
  "naso-fit",
  "naso-glb",

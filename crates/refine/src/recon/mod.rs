@@ -13,6 +13,7 @@ pub mod pipeline;
 pub mod pose;
 pub mod pose_refine;
 pub mod select;
+pub mod stage;
 pub mod stereo;
 #[cfg(feature = "gpu")]
 pub mod stereo_gpu;
@@ -43,4 +44,7 @@ pub use stereo::{
 #[cfg(feature = "gpu")]
 pub use stereo_gpu::GpuPlaneSweep;
 pub use tsdf::TsdfVolume;
-pub use video::{VideoFrameInput, VideoReconConfig, VideoReconReport, reconstruct_video};
+pub use video::{
+    VideoFrameInput, VideoReconConfig, VideoReconReport, reconstruct_video,
+    reconstruct_video_with_progress,
+};

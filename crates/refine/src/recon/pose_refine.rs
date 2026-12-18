@@ -820,6 +820,40 @@ pub struct RefinedRecon {
     pub observation_weight: Vec<f64>,
 }
 
+/// İlerleme ve iptal kancaları; ilerleme birim sayacıyla monoton artar.
+pub(crate) struct Hooks<'a> {
+    progress: &'a dyn Fn(f32),
+    stop: &'a dyn Fn() -> bool,
+    done: std::cell::Cell<usize>,
+    total: usize,
+}
+
+impl<'a> Hooks<'a> {
+    pub(crate) fn new(progress: &'a dyn Fn(f32), stop: &'a dyn Fn() -> bool, total: usize) -> Self {
+        Self {
+            progress,
+            stop,
+            done: std::cell::Cell::new(0),
+            total: total.max(1),
+        }
+    }
+
+    /// İptal istendiyse [`RefineError::Cancelled`] döner.
+    pub(crate) fn check(&self) -> Result<(), RefineError> {
+        if (self.stop)() {
+            Err(RefineError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Bir iş birimi tamamlandı: ilerleme (en çok 1.0) bildirilir.
+    pub(crate) fn tick(&self) {
+        self.done.set(self.done.get() + 1);
+        (self.progress)((self.done.get() as f32 / self.total as f32).min(1.0));
+    }
+}
+
 fn stereo_pass(
     est: &dyn DepthEstimator,
     images: &[&[f32]],
@@ -827,6 +861,7 @@ fn stereo_pass(
     prior: &TriMesh,
     stereo: &StereoConfig,
     relaxed: Option<&StereoConfig>,
+    hooks: &Hooks,
 ) -> Result<(Vec<DepthMap>, Option<Vec<DepthMap>>), RefineError> {
     let frames: Vec<StereoFrame> = cams
         .iter()
@@ -845,9 +880,13 @@ fn stereo_pass(
     if let Some(r) = nbrs.iter().position(|n| n.is_empty()) {
         return Err(RefineError::NoNeighbors { reference: r });
     }
-    let raw = (0..frames.len())
-        .map(|r| est.estimate(&frames, r, prior, stereo))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut raw = Vec::with_capacity(frames.len());
+    for r in 0..frames.len() {
+        hooks.check()?;
+        raw.push(est.estimate(&frames, r, prior, stereo)?);
+        hooks.tick();
+    }
+    hooks.check()?;
     let strict = consistency_filter(&frames, &raw, &nbrs, stereo)?;
     let rel = relaxed
         .map(|rc| consistency_filter(&frames, &raw, &nbrs, rc))
@@ -886,6 +925,35 @@ pub fn reconstruct_from_images_refined(
     pose: &PoseRefineConfig,
     vis: &VisibilityConfig,
 ) -> Result<RefinedRecon, RefineError> {
+    let hooks = Hooks::new(&|_| {}, &|| false, 1);
+    reconstruct_refined_hooked(
+        estimator,
+        stereo_prior,
+        template_fit,
+        landmarks,
+        frames,
+        stereo,
+        recon,
+        pose,
+        vis,
+        &hooks,
+    )
+}
+
+/// [`reconstruct_from_images_refined`] gövdesi; kare başı ilerleme ve iptal kontrolüyle.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reconstruct_refined_hooked(
+    estimator: &dyn DepthEstimator,
+    stereo_prior: &TriMesh,
+    template_fit: &TriMesh,
+    landmarks: &[NicpLandmark],
+    frames: &[StereoFrame],
+    stereo: &StereoConfig,
+    recon: &ReconConfig,
+    pose: &PoseRefineConfig,
+    vis: &VisibilityConfig,
+    hooks: &Hooks,
+) -> Result<RefinedRecon, RefineError> {
     validate_frames(frames)?;
     let images: Vec<&[f32]> = frames.iter().map(|f| f.image).collect();
     let mut cams: Vec<Camera> = frames.iter().map(|f| f.camera.clone()).collect();
@@ -907,12 +975,14 @@ pub fn reconstruct_from_images_refined(
         stereo_prior,
         stereo,
         fusion_mode.then_some(&relaxed),
+        hooks,
     )?;
     if fusion_mode {
         'rounds: for _ in 0..pose.rounds {
             let rel_maps = rel.as_ref().ok_or(RefineError::NoViews)?;
             let mut changed = false;
             for _ in 0..pose.fusion_iters.max(1) {
+                hooks.check()?;
                 let rf = recon_frames(&cams, rel_maps);
                 let fused = match fuse_to_mesh(template_fit, &rf, recon) {
                     Ok(m) => m,
@@ -939,15 +1009,20 @@ pub fn reconstruct_from_images_refined(
                 stereo_prior,
                 stereo,
                 Some(&relaxed),
+                hooks,
             )?;
             strict = s;
             rel = r;
         }
     }
+    hooks.check()?;
     let rf = recon_frames(&cams, &strict);
     let mut result = {
         let fused = fuse_to_mesh(template_fit, &rf, recon)?;
+        hooks.tick();
+        hooks.check()?;
         let res = nicp(template_fit, &fused, landmarks, &recon.nicp)?;
+        hooks.tick();
         ReconResult {
             fused,
             registered: res.vertices,
