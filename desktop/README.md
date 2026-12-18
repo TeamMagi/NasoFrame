@@ -22,6 +22,16 @@ Tauri CLI, hook komutlarını çalıştırmadan önce `src-tauri/` dizinine geç
 
 Host, işletim sisteminin yerel uygulama veri dizininde şifreli depolar açar ve anahtar için işletim sistemi Keychain hizmetini kullanır. Rastgele loopback portu ve oturum belirteci yalnız uygulama origin'lerine aktarılır. Dış adreslere pencere içinden gezinme engellenir; web ortam değişkenlerine belirteç yazılması gerekmez.
 
+## Koltuk kipi (çok koltuklu klinik)
+
+Aynı uygulama iki kipte çalışır. Varsayılan **ana bilgisayar** kipidir: depolar, işçi, modeller, lisans ve telefon/koltuk dinleyicisi bu makinededir. **Koltuk** kipi, klinikteki ikinci bir bilgisayarı ana bilgisayara LAN'dan bağlar: depo, işçi, model ve lisans açılmaz; yalnız `127.0.0.1` üzerinde rastgele kapıda bir yerel vekil (`naso-seat`) çalışır ve ana bilgisayara eşleştirmeyle sabitlenmiş TLS ile bağlanır. Koltuk diske hasta verisi yazmaz; diskte yalnız şifreli eşleştirme kaydı (`seat.bin`) ve kip işareti (`mode.json`) bulunur. Tasarım: [ADR 0022](../docs/adr/0022-cok-koltuklu-klinik.md).
+
+- `NasoFrame --seat`: bu bilgisayarı koltuk kipine alır; kip kalıcıdır. Veri dizininde ana bilgisayar depoları varsa reddedilir, böylece dolu bir ana bilgisayar yanlışlıkla koltuğa çevrilmez.
+- `NasoFrame --host`: ana bilgisayar kipine döndürür; koltuk eşleştirme kaydı diskte kalır.
+- İki bayrak birlikte verilemez. `mode.json` bozuksa uygulama sessizce ana bilgisayar kipine geçmez, başlatma hatası verir.
+- Koltuk kipinde eşleştirme penceresi açılır: ana bilgisayarda yönetici bir koltuk eşleştirmesi başlatır (`POST /v1/link/pairings` gövdesi `{"kind":"seat"}`), bağlantı metni koltuğa yapıştırılır ve yönetici ana bilgisayarda onaylar. Durum `connected` olunca ana pencere açılır; iptal, kimlik değişimi veya sürüm uyumsuzluğunda eşleştirme penceresi geri gelir.
+- İki bilgisayarla elle kabul adımları: [docs/operasyon/cok-koltuk-kabul.md](../docs/operasyon/cok-koltuk-kabul.md).
+
 ## Kurulum paketi
 
 ONNX Runtime olmadan arayüz paketi almak için `desktop/` içinde `npm run tauri build -- --bundles msi` (Windows) veya `npm run tauri build -- --bundles dmg,app` (macOS) çalıştırın. Üretim paketinde doğrulanmış çalışma zamanı kaynaklarıyla:
