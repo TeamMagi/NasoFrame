@@ -76,6 +76,34 @@ ağ isteği gönderilmez, ağ hatası silmeyi geri almaz. Hasta deposu etkilenme
 Döndürmede yeni CEK/key_id ve yeni paket sürümü gerekir; aynı ad/sürüm içeriği
 değiştirilmez. Eski anahtar yalnız geçerli geri alma penceresinde tutulmalıdır.
 
+## Sunucu CEK kasası (paket 2a)
+
+Sunucu CEK'leri SQLite `model_keys` tablosunda yalnız sarılı tutar. XChaCha20-Poly1305
+kaydı 24 bayt rastgele nonce, 32 bayt ciphertext ve 16 bayt etiketten oluşur (72 bayt).
+AAD, `nasoframe/model-vault/v1\0` alanı ardından u32 little-endian uzunluk önekli
+ad, sürüm, key_id ve cipher_sha256 alanlarını bağlar; sarılı kayıt başka satıra taşınamaz.
+Aynı ad/sürüm yeniden kaydedilemez; döndürme yeni sürüm gerektirir.
+
+KEK çalışma anında `--model-kek-file` dosyasından `Zeroizing<[u8;32]>` belleğine
+okunur. `keygen-kek --kek-file` yalnız yeni dosyaya 64 hex karakter yazar; sır
+çıktıya verilmez. Unix'te oluşturma 0600, okumada grup/diğer izinlerini ret;
+Windows'ta mevcut imza anahtarı oluşturma ACL mantığı kullanılır. İmza anahtarı
+ve KEK ayrı dosyalardır; KEK için mevcut dosyanın üzerine yazılmaz.
+
+`POST /v1/model-keys` istemcinin belirtecini almaz veya saklamaz; yalnız imzalı
+özeti yanıta bağlar. Otorite sunucunun veritabanıdır: istek imzası ve ±600 saniye
+penceresi, etkin kurulum, lisans iptali ve süresi tek IMMEDIATE transaction içinde
+denetlenir. Her etkin lisans tüm kayıtlı paketlere yetkilidir: paket başına yetki
+olmaması **bilinçli sadeleştirme**dir. İstenen tam kimlik kasayla eşleşmelidir.
+`issued_at = now`, `not_after = min(lisans.expires_at, now + 30 gün)` uygulanır;
+istemci ayrıca kendi belirteç sınırını uygular. Başarılı yanıtın makbuzu istek
+imzasıyla `timestamp + 600` zamanına kadar saklanır; tekrar 425 alır. Başarısızlık
+makbuz yazmaz. Kasa verilmezse uç 404 ile kapalıdır. Hız sınırı ve `no-store`
+korunur; uzun kimlikli 16 paket için yalnız model ucunun gövde sınırı 16 KiB'dır.
+
+Paket 2b üretim CLI'si (`naso-model-pack`), yetkili üretim aktarımı ve paket 3–4
+hâlâ sonraki işlerdir. Bu bölüm sunucu kasasını ve dağıtım ucunu kapsar.
+
 ## Tembel yükleme, sağlayıcı önbelleği ve geri alma
 
 Bunlar **sonraki paketlerdir**: paket 3 bellekten ONNX yükleyicisini ve şifreli
@@ -106,7 +134,7 @@ yanıt bağlamını/tekrarı, süreleri, kayıt göçünü, ağ hatasında bıra
 yenilemenin süreyi uzatmamasını ve lease çözümünü kapsar. Test ve clippy'nin
 çalıştırılmış olması ayrıca doğrulanmalıdır; test kodunun varlığı tek başına kabul değildir.
 
-Sunucu kasası, KEK işletimi, yetkili anahtar aktarımı, gerçek TLS dağıtımı,
-yükleyici ve host entegrasyonu henüz tamamlanmamıştır. Paket 2–4 ve uçtan uca
+Yetkili üretim anahtar aktarımı, gerçek TLS dağıtımı, yükleyici ve host
+entegrasyonu henüz tamamlanmamıştır. Paket 2b–4 ve uçtan uca
 disk/önbellek kabulü bitmeden üretim koruması tamamlanmış sayılmaz. Verilmiş
 lease bellek kopyasıdır; sonraki host çağrıları güncel lisansı tekrar denetlemelidir.

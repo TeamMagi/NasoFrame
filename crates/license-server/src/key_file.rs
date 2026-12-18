@@ -1,4 +1,4 @@
-//! İmza anahtarını kısıtlı izinlerle dosyada tutan yardımcılar.
+//! İmza anahtarı ve KEK dosyaları için kısıtlı izinli okuma/yazma yardımcıları.
 
 use std::{
     fs::{File, OpenOptions},
@@ -10,8 +10,26 @@ use naso_license::{Error, SigningKey};
 use zeroize::Zeroizing;
 
 /// Yeni anahtarı kısıtlı izinlerle yazar ve yalnız açık anahtarı döndürür.
-pub(crate) fn generate(path: &Path) -> Result<String, Error> {
+pub fn generate(path: &Path) -> Result<String, Error> {
     let key = SigningKey::generate()?;
+    write_secret(path, key.to_hex().as_bytes())?;
+    Ok(key.public_key_hex())
+}
+
+/// Yeni KEK'i 64 hex karakterle, yalnız yeni ve kısıtlı izinli dosyaya yazar.
+pub fn generate_kek(path: &Path) -> Result<(), Error> {
+    let mut key = Zeroizing::new([0; 32]);
+    getrandom::fill(key.as_mut()).map_err(|_| Error::RandomUnavailable)?;
+    let mut text = Zeroizing::new(String::with_capacity(64));
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    for byte in key.iter() {
+        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        text.push(char::from(DIGITS[usize::from(byte & 15)]));
+    }
+    write_secret(path, text.as_bytes())
+}
+
+fn write_secret(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -26,14 +44,44 @@ pub(crate) fn generate(path: &Path) -> Result<String, Error> {
     restrict_windows(path)?;
     #[cfg(not(any(windows, unix)))]
     return Err(Error::FileOperation);
-    file.write_all(key.to_hex().as_bytes())
+    file.write_all(bytes)
         .and_then(|()| file.sync_all())
         .map_err(|_| Error::FileOperation)?;
-    Ok(key.public_key_hex())
+    Ok(())
+}
+
+/// KEK dosyasını imza anahtarıyla aynı izin ve boyut denetimleriyle okur.
+pub fn read_kek(path: &Path) -> Result<Zeroizing<[u8; 32]>, Error> {
+    let bytes = read_secret(path)?;
+    let value = bytes.strip_suffix(b"\n").unwrap_or(bytes.as_slice());
+    if value.len() != 64 {
+        return Err(Error::InvalidKey);
+    }
+    let mut key = Zeroizing::new([0; 32]);
+    for (pair, target) in value.as_chunks::<2>().0.iter().zip(key.iter_mut()) {
+        let digit = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        };
+        *target = digit(pair[0]).ok_or(Error::InvalidKey)? * 16
+            + digit(pair[1]).ok_or(Error::InvalidKey)?;
+    }
+    Ok(key)
 }
 
 /// Boyutu sınırlı dosyayı sıfırlanan bellekte okuyarak imza anahtarını açar.
-pub(crate) fn read(path: &Path) -> Result<SigningKey, Error> {
+pub fn read(path: &Path) -> Result<SigningKey, Error> {
+    let bytes = read_secret(path)?;
+    let value = match bytes.strip_suffix(b"\n") {
+        Some(value) => value,
+        None => bytes.as_slice(),
+    };
+    SigningKey::from_hex(std::str::from_utf8(value).map_err(|_| Error::InvalidKey)?)
+}
+
+fn read_secret(path: &Path) -> Result<Zeroizing<Vec<u8>>, Error> {
     let file = File::open(path).map_err(|_| Error::FileOperation)?;
     let metadata = file.metadata().map_err(|_| Error::FileOperation)?;
     if !metadata.is_file() {
@@ -50,11 +98,7 @@ pub(crate) fn read(path: &Path) -> Result<SigningKey, Error> {
     file.take(66)
         .read_to_end(&mut bytes)
         .map_err(|_| Error::FileOperation)?;
-    let value = match bytes.strip_suffix(b"\n") {
-        Some(value) => value,
-        None => bytes.as_slice(),
-    };
-    SigningKey::from_hex(std::str::from_utf8(value).map_err(|_| Error::InvalidKey)?)
+    Ok(bytes)
 }
 
 #[cfg(windows)]

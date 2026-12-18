@@ -223,7 +223,7 @@ fn message(payload: &[u8]) -> Vec<u8> {
     result
 }
 
-fn encode_base64url(bytes: &[u8], target: &mut String) {
+pub(crate) fn encode_base64url(bytes: &[u8], target: &mut String) {
     for chunk in bytes.chunks(3) {
         let a = chunk[0];
         target.push(char::from(BASE64URL[usize::from(a >> 2)]));

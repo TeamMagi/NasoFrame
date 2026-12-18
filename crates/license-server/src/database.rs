@@ -4,7 +4,12 @@ use naso_license::{LicenseClaims, LicenseKey, LicenseToken, SigningKey, sign_lic
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
-use crate::Error;
+use crate::{Error, ModelVault};
+use naso_contracts::{MODEL_KEYS_SCHEMA_VERSION, PackageIdentity};
+use naso_license::{
+    ModelKeyGrant, ModelKeysPayload, ModelKeysRequest, ModelKeysResponse, seal_model_keys_response,
+};
+use zeroize::Zeroizing;
 
 const SCHEMA: &str = "
 PRAGMA foreign_keys = ON;
@@ -27,6 +32,11 @@ CREATE TABLE IF NOT EXISTS activations (
 CREATE TABLE IF NOT EXISTS request_receipts (
     signature TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_keys (
+ name TEXT NOT NULL, version TEXT NOT NULL, key_id TEXT NOT NULL,
+ cipher_sha256 TEXT NOT NULL, wrapped BLOB NOT NULL CHECK(length(wrapped) = 72),
+ created_at INTEGER NOT NULL, PRIMARY KEY(name, version)
 );
 CREATE INDEX IF NOT EXISTS receipts_expiry ON request_receipts(expires_at);
 ";
@@ -214,6 +224,108 @@ impl Database {
             params![license_id, key],
         )?;
         Ok(count != 0)
+    }
+
+    /// Paket sürümünü değiştirilemez biçimde, yalnız sarılı CEK ile kaydeder.
+    pub fn register_model(
+        &self,
+        vault: &ModelVault,
+        id: &PackageIdentity,
+        cek: &Zeroizing<[u8; 32]>,
+        now: i64,
+    ) -> Result<(), Error> {
+        id.validate().map_err(|_| Error::InvalidInput)?;
+        let digest = id.cipher_sha256.as_deref().ok_or(Error::InvalidInput)?;
+        let wrapped = vault.wrap(id, cek)?;
+        let connection = self.connection.lock().map_err(|_| Error::Storage)?;
+        let count = connection.execute(
+            "INSERT INTO model_keys(name, version, key_id, cipher_sha256, wrapped, created_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(name, version) DO NOTHING",
+            params![id.name, id.version, id.key_id, digest, wrapped, now],
+        )?;
+        if count == 0 {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn issue_model_keys(
+        &self,
+        vault: &ModelVault,
+        request: &ModelKeysRequest,
+        signing_key: &SigningKey,
+        now: i64,
+    ) -> Result<ModelKeysResponse, Error> {
+        let mut connection = self.connection.lock().map_err(|_| Error::Storage)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        request.verify(now).map_err(|_| Error::Unauthorized)?;
+        let (expires_at, revoked): (i64, bool) = transaction
+            .query_row(
+                "SELECT expires_at, revoked FROM licenses WHERE id = ?1",
+                [&request.license_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        let active = transaction
+            .query_row(
+                "SELECT active FROM activations WHERE license_id = ?1 AND install_public_key = ?2",
+                params![request.license_id, request.install_public_key],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if !active {
+            return Err(Error::NotFound);
+        }
+        if revoked || expires_at <= now {
+            return Err(Error::Forbidden);
+        }
+        transaction.execute("DELETE FROM request_receipts WHERE expires_at < ?1", [now])?;
+        if transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM request_receipts WHERE signature = ?1)",
+            [&request.signature],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(Error::Replay);
+        }
+        let mut keys = Vec::with_capacity(request.packages.len());
+        for id in &request.packages {
+            let wrapped: Vec<u8> = transaction.query_row(
+                "SELECT wrapped FROM model_keys WHERE name = ?1 AND version = ?2 AND key_id = ?3 AND cipher_sha256 = ?4",
+                params![id.name, id.version, id.key_id, id.cipher_sha256], |row| row.get(0)
+            ).optional()?.ok_or(Error::NotFound)?;
+            let cek = vault.unwrap(id, &wrapped)?;
+            // Tek ayırma: geçici anahtar metinleri bellekte bırakılmaz.
+            const DIGITS: &[u8; 16] = b"0123456789abcdef";
+            let mut key = String::with_capacity(64);
+            for byte in cek.iter() {
+                key.push(char::from(DIGITS[usize::from(byte >> 4)]));
+                key.push(char::from(DIGITS[usize::from(byte & 15)]));
+            }
+            keys.push(ModelKeyGrant {
+                identity: id.clone(),
+                key,
+            });
+        }
+        let payload = ModelKeysPayload {
+            schema_version: MODEL_KEYS_SCHEMA_VERSION,
+            license_id: request.license_id.clone(),
+            install_public_key: request.install_public_key.clone(),
+            request_nonce: request.request_nonce.clone(),
+            token_sha256: request.token_sha256.clone(),
+            issued_at: now,
+            not_after: expires_at.min(now.saturating_add(30 * 86_400)),
+            keys,
+        };
+        let response =
+            seal_model_keys_response(&payload, signing_key).map_err(|_| Error::Crypto)?;
+        transaction.execute(
+            "INSERT INTO request_receipts(signature, expires_at) VALUES(?1, ?2)",
+            params![request.signature, request.timestamp.saturating_add(600)],
+        )?;
+        transaction.commit()?;
+        Ok(response)
     }
 
     pub(crate) fn apply(

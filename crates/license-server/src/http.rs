@@ -14,11 +14,13 @@ use axum::{
     routing::post,
 };
 use naso_contracts::{ErrorCode, ErrorInfo};
-use naso_license::{ActivateRequest, DeactivateRequest, RefreshRequest, SigningKey};
+use naso_license::{
+    ActivateRequest, DeactivateRequest, ModelKeysRequest, RefreshRequest, SigningKey,
+};
 use serde::Serialize;
 
 use crate::{
-    Database, Error,
+    Database, Error, ModelVault,
     database::{Operation, VerifiedRequest},
 };
 
@@ -37,6 +39,7 @@ struct Inner {
 pub struct AppState {
     inner: Arc<Inner>,
     clock: fn() -> i64,
+    vault: Option<Arc<ModelVault>>,
 }
 
 impl AppState {
@@ -49,7 +52,14 @@ impl AppState {
                 sources: Mutex::new(HashMap::new()),
             }),
             clock: system_clock,
+            vault: None,
         }
+    }
+
+    /// Model anahtarı ucunu bellek içi kasayla açar.
+    pub fn with_model_vault(mut self, vault: ModelVault) -> Self {
+        self.vault = Some(Arc::new(vault));
+        self
     }
 
     /// Sentetik süreç içi testler için UTC Unix saniyesi sağlayıcısını değiştirir.
@@ -64,7 +74,8 @@ fn system_clock() -> i64 {
     crate::now().unwrap_or(-1)
 }
 
-/// Üç imzalı POST yolunu, 8 KiB gövde ve IP başına 60/dakika sınırıyla kurar.
+/// İmzalı POST yollarını, 8 KiB (model anahtarında 16 KiB) gövde sınırıyla kurar.
+/// IP başına bütün uçlarda ortak 60/dakika sınırı uygulanır.
 ///
 /// Ağ sunucusu `into_make_service_with_connect_info::<SocketAddr>()` kullanmalıdır.
 /// Başlıklarla bildirilen IP'ler güvenilmez; ters vekil bağlantıları ortak kotayı paylaşır.
@@ -74,6 +85,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/activate", post(activate))
         .route("/v1/refresh", post(refresh))
         .route("/v1/deactivate", post(deactivate))
+        // 16 paketin uzun ad/sürüm alanları 8 KiB'ı aşabilir; yalnız bu uç 16 KiB alır.
+        .route(
+            "/v1/model-keys",
+            post(model_keys).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(from_fn_with_state(state.clone(), guard))
         .with_state(state)
@@ -230,6 +246,35 @@ async fn deactivate(
         )
     })
     .await
+}
+
+async fn model_keys(
+    State(state): State<AppState>,
+    request: Result<Json<ModelKeysRequest>, JsonRejection>,
+) -> Response {
+    let Some(vault) = state.vault.clone() else {
+        return Error::NotFound.into_response();
+    };
+    let request = match json(request) {
+        Ok(request) => request,
+        Err(status) => return failure(status, ErrorCode::InvalidInput),
+    };
+    let now = (state.clock)();
+    if now < 0 {
+        return Error::Storage.into_response();
+    }
+    match tokio::task::spawn_blocking(move || {
+        state
+            .inner
+            .database
+            .issue_model_keys(&vault, &request, &state.inner.signing_key, now)
+    })
+    .await
+    {
+        Ok(Ok(response)) => Json(response).into_response(),
+        Ok(Err(error)) => error.into_response(),
+        Err(_) => Error::Storage.into_response(),
+    }
 }
 
 async fn run<F>(state: AppState, operation: F) -> Response

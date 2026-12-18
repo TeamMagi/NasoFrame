@@ -8,7 +8,7 @@ mod model_keys;
 
 pub use model_keys::{
     ModelKeyError, ModelKeyGrant, ModelKeyLease, ModelKeysPayload, ModelKeysRequest,
-    sign_model_keys, token_sha256, verify_model_keys,
+    ModelKeysResponse, seal_model_keys_response, sign_model_keys, token_sha256, verify_model_keys,
 };
 
 pub use model_crypto::{

@@ -1,12 +1,10 @@
 //! Küçük lisans sunucusunun yönetim komut satırı.
 
-mod key_file;
-
 use std::{collections::BTreeMap, io, net::SocketAddr, path::Path, time::SystemTime};
 
-use naso_license_server::{AppState, Database, router};
+use naso_license_server::{AppState, Database, ModelVault, key_file, router};
 
-const USAGE: &str = "Kullanım:\n  naso-license-server keygen --signing-key DOSYA\n  naso-license-server create --db DOSYA --clinic AD --seats SAYI --days GÜN\n  naso-license-server revoke --db DOSYA --id KİMLİK\n  naso-license-server list --db DOSYA\n  naso-license-server installs --db DOSYA LİSANS_KİMLİĞİ\n  naso-license-server release --db DOSYA LİSANS_KİMLİĞİ KURULUM_KİMLİĞİ\n  naso-license-server serve --db DOSYA --signing-key DOSYA [--listen 127.0.0.1:48081]";
+const USAGE: &str = "Kullanım:\n  naso-license-server keygen-kek --kek-file DOSYA\n  naso-license-server keygen --signing-key DOSYA\n  naso-license-server create --db DOSYA --clinic AD --seats SAYI --days GÜN\n  naso-license-server revoke --db DOSYA --id KİMLİK\n  naso-license-server list --db DOSYA\n  naso-license-server installs --db DOSYA LİSANS_KİMLİĞİ\n  naso-license-server release --db DOSYA LİSANS_KİMLİĞİ KURULUM_KİMLİĞİ\n  naso-license-server serve --db DOSYA --signing-key DOSYA [--listen 127.0.0.1:48081] [--model-kek-file DOSYA]";
 
 type CliResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -25,13 +23,17 @@ impl Arguments {
         let command = values.next().ok_or_else(|| invalid(USAGE))?;
         // İkinci liste, sırayla beklenen konumsal argümanların adlarıdır.
         let (allowed, positional): (&[&str], &[&str]) = match command.as_str() {
+            "keygen-kek" => (&["--kek-file"], &[]),
             "keygen" => (&["--signing-key"], &[]),
             "create" => (&["--db", "--clinic", "--seats", "--days"], &[]),
             "revoke" => (&["--db", "--id"], &[]),
             "list" => (&["--db"], &[]),
             "installs" => (&["--db"], &["LİSANS_KİMLİĞİ"]),
             "release" => (&["--db"], &["LİSANS_KİMLİĞİ", "KURULUM_KİMLİĞİ"]),
-            "serve" => (&["--db", "--signing-key", "--listen"], &[]),
+            "serve" => (
+                &["--db", "--signing-key", "--listen", "--model-kek-file"],
+                &[],
+            ),
             "--help" | "-h" | "help" => (&[], &[]),
             _ => return Err(invalid(USAGE).into()),
         };
@@ -89,6 +91,10 @@ async fn run() -> CliResult<()> {
     let args = Arguments::parse()?;
     match args.command.as_str() {
         "--help" | "-h" | "help" => println!("{USAGE}"),
+        "keygen-kek" => {
+            key_file::generate_kek(Path::new(args.required("--kek-file")?))?;
+            println!("oluşturuldu");
+        }
         "keygen" => {
             let public = key_file::generate(Path::new(args.required("--signing-key")?))?;
             println!("{public}");
@@ -170,12 +176,17 @@ async fn run() -> CliResult<()> {
                 .map_err(|_| invalid("Dinleme adresi IP:port biçiminde olmalı."))?;
             let db = Database::open(args.required("--db")?)?;
             let key = key_file::read(Path::new(args.required("--signing-key")?))?;
+            let mut state = AppState::new(db, key);
+            if let Some(path) = args.options.get("--model-kek-file") {
+                state =
+                    state.with_model_vault(ModelVault::new(key_file::read_kek(Path::new(path))?));
+            }
             let listener = tokio::net::TcpListener::bind(addr).await?;
             // Port 0 verildiğinde gerçek port yalnız buradan öğrenilir.
             println!("Dinleniyor: {}", listener.local_addr()?);
             axum::serve(
                 listener,
-                router(AppState::new(db, key)).into_make_service_with_connect_info::<SocketAddr>(),
+                router(state).into_make_service_with_connect_info::<SocketAddr>(),
             )
             .with_graceful_shutdown(async {
                 let _ = tokio::signal::ctrl_c().await;

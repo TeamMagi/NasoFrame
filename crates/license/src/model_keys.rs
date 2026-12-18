@@ -149,6 +149,45 @@ impl ModelKeysRequest {
     }
 }
 
+/// Özgün payload baytları ve sunucu imzası; yük bırakılırken sıfırlanır.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelKeysResponse {
+    /// Dolgusuz base64url ile kodlanmış hassas yük.
+    pub payload: String,
+    /// Alan ayrımlı sunucu imzası.
+    pub signature: String,
+}
+
+impl Drop for ModelKeysResponse {
+    fn drop(&mut self) {
+        self.payload.zeroize();
+    }
+}
+
+impl fmt::Debug for ModelKeysResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ModelKeysResponse([gizli])")
+    }
+}
+
+/// Yetki yükünün özgün baytlarını kodlar ve imzalar.
+pub fn seal_model_keys_response(
+    payload: &ModelKeysPayload,
+    key: &SigningKey,
+) -> Result<ModelKeysResponse, ModelKeyError> {
+    let bytes = payload.encode();
+    if bytes.is_empty() {
+        return Err(ModelKeyError::Format);
+    }
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    crate::license_token::encode_base64url(&bytes, &mut encoded);
+    Ok(ModelKeysResponse {
+        payload: encoded,
+        signature: sign_model_keys(&bytes, key),
+    })
+}
+
 /// Tek paket için verilen içerik anahtarı; metin bırakılırken sıfırlanır.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

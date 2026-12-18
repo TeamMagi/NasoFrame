@@ -6,7 +6,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     ActivateRequest, DeactivateRequest, InstallKey, LicenseKey, LicenseState, ModelKeyLease,
-    ModelKeysRequest, RefreshRequest, TrustedKeys, evaluate, verify_license, verify_model_keys,
+    ModelKeysRequest, ModelKeysResponse, RefreshRequest, TrustedKeys, evaluate, verify_license,
+    verify_model_keys,
 };
 
 const MAX_RECORD_BYTES: usize = 128 * 1024;
@@ -154,19 +155,6 @@ struct TokenResponse {
 impl Drop for TokenResponse {
     fn drop(&mut self) {
         self.token.zeroize();
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModelKeysResponse {
-    payload: String,
-    signature: String,
-}
-
-impl Drop for ModelKeysResponse {
-    fn drop(&mut self) {
-        self.payload.zeroize();
     }
 }
 

@@ -2,6 +2,9 @@
 
 mod database;
 mod http;
+pub mod key_file;
+mod model_vault;
+pub use model_vault::ModelVault;
 
 pub use database::{Database, Installation, LicenseSummary};
 pub use http::{AppState, router};
