@@ -32,6 +32,7 @@ impl Clock for SystemClock {
 
 struct Session {
     user_id: String,
+    device: Option<String>,
     created_at: i64,
     last_seen: i64,
 }
@@ -45,6 +46,7 @@ struct PendingTotp {
 ///
 /// Mutasyonlar `&mut self` ile sıralanır. Paylaşılan kullanımda servisin tamamı
 /// tek kilit altında tutulmalıdır. Oturumlar yeniden başlatmada korunmaz.
+/// Belirteç alan yöntemlerde cihaz denetimi `session_matches_device` ile ayrıca yapılır.
 /// Parola isteyen işlemler Argon2 nedeniyle CPU yoğun ve bloklayıcıdır; async
 /// çağıran bunları `spawn_blocking` içinde çalıştırmalıdır.
 pub struct AuthService<C: Clock = SystemClock> {
@@ -152,11 +154,25 @@ impl<C: Clock> AuthService<C> {
     /// 2FA açık hesapta parola doğru ve kod verilmemişse (`None` ya da boş)
     /// [`AuthError::SecondFactorRequired`] döner; kod, parolayla birlikte
     /// yeniden gönderilir.
+    /// Oturum bağsız/loopback bağlamında açılır (`device = None`).
     pub fn login(
         &mut self,
         username: &str,
         value: &str,
         factor: Option<&str>,
+    ) -> Result<Secret, AuthError> {
+        self.login_for_device(username, value, factor, None)
+    }
+
+    /// Parola ve gerektiğinde ikinci etkenle giriş yapıp oturumu cihaza bağlar.
+    /// `None`, yalnız bağsız/loopback bağlamında kullanılabilen oturum açar.
+    /// Kimlik doğrulama ve ikinci etken davranışı [`Self::login`] ile aynıdır.
+    pub fn login_for_device(
+        &mut self,
+        username: &str,
+        value: &str,
+        factor: Option<&str>,
+        device: Option<&str>,
     ) -> Result<Secret, AuthError> {
         let now = self.now()?;
         self.prune(now);
@@ -183,6 +199,7 @@ impl<C: Clock> AuthService<C> {
             totp::digest(token.expose()),
             Session {
                 user_id,
+                device: device.map(str::to_owned),
                 created_at: now,
                 last_seen: now,
             },
@@ -195,7 +212,35 @@ impl<C: Clock> AuthService<C> {
         self.pending.retain(|_, p| now < p.expires_at);
     }
 
+    /// Süresi dolan oturumları ayıklayıp belirtecin cihaz bağlamını denetler.
+    /// Bağsız oturum yalnız `None` ile eşleşir; bilinmeyen veya farklı cihaza bağlı
+    /// belirteçte [`AuthError::Unauthorized`] döner. Boşta kalma süresini yenilemez
+    /// ve kullanıcının varlığını ya da etkinliğini denetlemez.
+    pub fn session_matches_device(
+        &mut self,
+        token: &str,
+        device: Option<&str>,
+    ) -> Result<(), AuthError> {
+        let now = self.now()?;
+        self.prune(now);
+        let session = self
+            .sessions
+            .get(&totp::digest(token))
+            .ok_or(AuthError::Unauthorized)?;
+        if session.device.as_deref() != device {
+            return Err(AuthError::Unauthorized);
+        }
+        Ok(())
+    }
+
+    /// Yalnız verilen cihaza bağlı oturumları sonlandırır; bağsız oturumlar kalır.
+    pub fn drop_device_sessions(&mut self, device: &str) {
+        self.sessions
+            .retain(|_, session| session.device.as_deref() != Some(device));
+    }
+
     /// Belirteci güncel kullanıcı ve role çözer; boşta kalma süresini yeniler.
+    /// Cihaz denetimi `session_matches_device` ile ayrıca yapılır.
     pub fn resolve(&mut self, token: &str) -> Result<User, AuthError> {
         let now = self.now()?;
         self.prune(now);
@@ -214,6 +259,7 @@ impl<C: Clock> AuthService<C> {
     }
 
     /// Güncel oturuma bir izin denetimi uygular.
+    /// Cihaz denetimi `session_matches_device` ile ayrıca yapılır.
     pub fn authorize(&mut self, token: &str, permission: Permission) -> Result<User, AuthError> {
         let user = self.resolve(token)?;
         if !user.role.allows(permission) {
@@ -223,6 +269,7 @@ impl<C: Clock> AuthService<C> {
     }
 
     /// Verilen oturumu sonlandırır; bilinmeyen belirteçte de başarılıdır.
+    /// Cihaz denetimi `session_matches_device` ile ayrıca yapılır.
     pub fn logout(&mut self, token: &str) {
         self.sessions.remove(&totp::digest(token));
     }
@@ -468,6 +515,11 @@ impl<C: Clock> AuthService<C> {
 
 #[cfg(test)]
 impl<C: Clock> AuthService<C> {
+    /// Testlerde başarısız girişin oturum açmadığını denetlemek için oturum sayısı.
+    pub(crate) fn session_count(&self) -> usize {
+        self.sessions.len()
+    }
+
     /// Testlerin kalıcı kaydı incelemesi için.
     pub(crate) fn record(&self, username: &str) -> UserRecord {
         self.store.find_by_username(username).unwrap().unwrap()

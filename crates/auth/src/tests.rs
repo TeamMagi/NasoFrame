@@ -213,6 +213,140 @@ fn login_resolves_identity_and_failures_look_alike() {
     assert!(f.service.resolve(second.expose()).is_ok());
 }
 
+#[test]
+fn device_session_matches_only_its_device() {
+    let (mut f, _) = fixture();
+    let token = f
+        .service
+        .login_for_device(ADMIN, PASSWORD, None, Some("D1"))
+        .unwrap();
+    assert!(
+        f.service
+            .session_matches_device(token.expose(), Some("D1"))
+            .is_ok()
+    );
+    assert_unauthorized(f.service.session_matches_device(token.expose(), Some("D2")));
+    assert_unauthorized(f.service.session_matches_device(token.expose(), None));
+    // Reddedilen bağlam oturumu düşürmez; çözümleme cihazı ayrıca denetlemez.
+    assert!(f.service.resolve(token.expose()).is_ok());
+    assert!(
+        f.service
+            .authorize(token.expose(), Permission::ManageUsers)
+            .is_ok()
+    );
+    f.service.logout(token.expose());
+    assert_unauthorized(f.service.session_matches_device(token.expose(), Some("D1")));
+}
+
+#[test]
+fn unbound_session_matches_only_loopback() {
+    let (mut f, token) = fixture();
+    assert!(
+        f.service
+            .session_matches_device(token.expose(), None)
+            .is_ok()
+    );
+    assert_unauthorized(f.service.session_matches_device(token.expose(), Some("D1")));
+    let explicit = f
+        .service
+        .login_for_device(ADMIN, PASSWORD, None, None)
+        .unwrap();
+    assert!(
+        f.service
+            .session_matches_device(explicit.expose(), None)
+            .is_ok()
+    );
+}
+
+#[test]
+fn dropping_device_sessions_preserves_other_contexts() {
+    let (mut f, unbound) = fixture();
+    let first = f
+        .service
+        .login_for_device(ADMIN, PASSWORD, None, Some("D1"))
+        .unwrap();
+    let second = f
+        .service
+        .login_for_device(ADMIN, PASSWORD, None, Some("D1"))
+        .unwrap();
+    let other = f
+        .service
+        .login_for_device(ADMIN, PASSWORD, None, Some("D2"))
+        .unwrap();
+
+    f.service.drop_device_sessions("bilinmeyen-cihaz");
+    assert_eq!(f.service.session_count(), 4);
+    f.service.drop_device_sessions("D1");
+    assert_eq!(f.service.session_count(), 2);
+    assert_unauthorized(f.service.resolve(first.expose()));
+    assert_unauthorized(f.service.resolve(second.expose()));
+    assert!(f.service.resolve(other.expose()).is_ok());
+    assert!(f.service.resolve(unbound.expose()).is_ok());
+    assert!(
+        f.service
+            .session_matches_device(other.expose(), Some("D2"))
+            .is_ok()
+    );
+    assert!(
+        f.service
+            .session_matches_device(unbound.expose(), None)
+            .is_ok()
+    );
+}
+
+#[test]
+fn device_check_prunes_expired_sessions_without_refreshing_idle_time() {
+    let (mut f, _) = fixture();
+    let token = f
+        .service
+        .login_for_device(ADMIN, PASSWORD, None, Some("D1"))
+        .unwrap();
+    f.clock.advance(899);
+    assert!(
+        f.service
+            .session_matches_device(token.expose(), Some("D1"))
+            .is_ok()
+    );
+    f.clock.advance(1);
+    assert_unauthorized(f.service.session_matches_device(token.expose(), Some("D1")));
+    assert_eq!(f.service.session_count(), 0);
+    assert_unauthorized(f.service.resolve(token.expose()));
+}
+
+#[test]
+fn device_login_requires_second_factor_before_creating_a_session() {
+    let (mut f, token) = fixture();
+    let (_, codes) = enable_totp(&mut f, &token);
+    assert_eq!(f.service.session_count(), 0);
+    for missing in [None, Some("")] {
+        assert_factor_required(
+            f.service
+                .login_for_device(ADMIN, PASSWORD, missing, Some("D1")),
+        );
+        assert_eq!(f.service.session_count(), 0);
+    }
+    let token = f
+        .service
+        .login_for_device(ADMIN, PASSWORD, Some(codes[0].expose()), Some("D1"))
+        .unwrap();
+    assert_eq!(f.service.session_count(), 1);
+    assert!(
+        f.service
+            .session_matches_device(token.expose(), Some("D1"))
+            .is_ok()
+    );
+}
+
+#[test]
+fn device_check_rejects_unknown_tokens() {
+    let (mut f, _) = fixture();
+    for token in ["", "bilinmeyen-belirtec"] {
+        for device in [None, Some("D1")] {
+            assert_unauthorized(f.service.session_matches_device(token, device));
+        }
+    }
+}
+
 fn fail_login(f: &mut Fixture) {
     assert_unauthorized(f.service.login(ADMIN, WRONG, None));
 }
