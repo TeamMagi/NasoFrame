@@ -314,7 +314,6 @@ fn key_response_binding_and_replay() {
             Reply::Missing,
             Reply::Duplicate,
             Reply::IdentityDigest,
-            Reply::TooLong,
             Reply::Stale,
             Reply::Expired,
             Reply::BadSignature,
@@ -327,6 +326,40 @@ fn key_response_binding_and_replay() {
             );
             assert_eq!(storage.0.borrow().bytes, original);
             assert!(client.model_key(&identity(), NOW).is_ok());
+        }
+    }
+}
+
+#[test]
+fn not_after_is_clamped_to_token_limits() {
+    for (expires, offline) in [(1_000, 800), (800, 1_000)] {
+        let (_, transport, mut client) = active();
+        transport.0.borrow_mut().expires_after = expires;
+        transport.0.borrow_mut().offline_after = offline;
+        client.refresh(NOW).unwrap();
+        transport.0.borrow_mut().reply = Reply::TooLong;
+        client.refresh_model_keys(&[identity()], NOW + 1).unwrap();
+        let limit = NOW + expires.min(offline);
+        assert_eq!(
+            client.model_key(&identity(), NOW + 1).unwrap().not_after(),
+            limit
+        );
+
+        // Yeni belirteç lisansı geçerli tutar; saklanan anahtarın süresini uzatmaz.
+        transport.0.borrow_mut().reply = Reply::Good;
+        client.refresh(limit - 1).unwrap();
+        assert_eq!(
+            client
+                .model_key(&identity(), limit - 1)
+                .unwrap()
+                .not_after(),
+            limit
+        );
+        for now in [limit, limit + 1] {
+            assert!(matches!(
+                client.model_key(&identity(), now),
+                Err(ManagerError::ModelKeyUnavailable)
+            ));
         }
     }
 }

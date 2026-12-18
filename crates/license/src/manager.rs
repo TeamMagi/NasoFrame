@@ -356,6 +356,7 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
 
     /// Model yetkisini yeni, kurulum imzalı istekle alır ve şifreli depoda saklar.
     /// Ağ veya doğrulama hatası mevcut model yetkisinin süresini uzatmaz.
+    /// Yetki süresi sunucunun verdiği süre ile belirteç sınırlarının en küçüğüdür.
     pub fn refresh_model_keys(
         &mut self,
         ids: &[PackageIdentity],
@@ -402,7 +403,6 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
             || payload.token_sha256 != request.token_sha256
             || payload.issued_at.abs_diff(request.timestamp) > FRESH_SECONDS
             || payload.not_after <= now
-            || payload.not_after > claims.expires_at.min(claims.offline_until)
             || payload.keys.len() != ids.len()
             || payload.keys.iter().enumerate().any(|(index, grant)| {
                 !ids.contains(&grant.identity)
@@ -429,7 +429,10 @@ impl<S: LicenseStorage, T: LicenseTransport> LicenseManager<S, T> {
             next.model_keys.push(StoredModelKey {
                 identity: grant.identity.clone(),
                 key: *decoded,
-                not_after: payload.not_after,
+                not_after: payload
+                    .not_after
+                    .min(claims.expires_at)
+                    .min(claims.offline_until),
             });
         }
         if next.model_keys.len() > 16 {

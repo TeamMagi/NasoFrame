@@ -59,8 +59,7 @@ Yanıtın dolgusuz base64url payload baytları yeniden JSON üretilmeden,
 `nasoframe/model-keys/v1\0` alan ayrımıyla Ed25519 doğrulanır. Bu alan ayrımı
 lisans belirtecinden farklıdır. İstek nonce'u, belirteç özeti, lisans ve kurulum
 kimliği ile tam paket kümesi eşleşmelidir. `issued_at` istek zamanına mevcut
-FRESH_SECONDS penceresi kadar yakın olmalıdır. `not_after` gelecekte olmalı ve
-`min(expires_at, offline_until)` sınırını aşmamalıdır.
+FRESH_SECONDS penceresi kadar yakın olmalıdır. `not_after` gelecekte olmalıdır; istemci saklanan süreyi `min(not_after, expires_at, offline_until)` ile sınırlar (sunucu belirteç sınırını bilmez).
 
 Anahtarlar mevcut atomik şifreli LicenseStorage kaydında tutulur. StoredState
 v2 en fazla 16 anahtar ve 128 KiB kayıt kabul eder; v1 anahtarsız açılır,
