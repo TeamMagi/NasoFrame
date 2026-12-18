@@ -33,6 +33,7 @@ tracing = "0.1"
 
 [dev-dependencies]
 naso-license-server = { path = "../license-server" }
+naso-seat = { path = "../seat" }
 axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }

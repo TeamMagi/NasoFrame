@@ -31,6 +31,7 @@ naso-contracts = { path = "../../crates/contracts" }
 naso-host = { path = "../../crates/host" }
 naso-license = { path = "../../crates/license" }
 naso-perceive = { path = "../../crates/perceive" }
+naso-seat = { path = "../../crates/seat" }
 
 [lints]
 workspace = true
