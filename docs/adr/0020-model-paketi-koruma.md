@@ -203,14 +203,28 @@ yükleyiciye uygulanır. Eski `load`/`load_version` API'leri P4'e kadar politika
 dışındadır; bu geçiş açığı P4'te çağıranların korumalı API'ye geçirilmesiyle
 kapatılacaktır. FLAME deposu kapsam dışıdır.
 
-## Tembel yükleme, sağlayıcı önbelleği ve geri alma
+## Korumalı oturum ve şifreli önbellek (paket 3b)
 
-Bunlar **sonraki paketlerdir**: paket 3b bellekten ORT oturumunu ve şifreli
-güncelleme önbelleğini, paket 4 host/masaüstü entegrasyonunu tamamlayacaktır.
-Diskte açık optimized model/CoreML/TensorRT önbelleği oluşturan sağlayıcı
-korumalı modda kullanılmamalıdır. Etkinleştirme ve geri alma güncel lisans ve
-anahtar gerektirir. Süre bitiminde oturum bırakma ve her aşama öncesi denetim
-host entegrasyonunda yapılacaktır; çalışan native çağrı zorla kesilmez.
+`ModelPackage.protected` yalnız şifreli zarftan bellekte çözülmüş paketlerde
+`true` olur. `PerceiveStage::load_protected` ve `ModelUpdateCache` korumalı
+kurulum, yükleme ve geri alma yöntemleri bu bilgiyi oturuma taşır.
+
+CoreML dönüştürülmüş modeli geçici dizine yazdığı için korumalı modda kapalıdır:
+`Auto` CoreML'i atlar, açık CoreML isteği `Gpu` hatası verir. CoreML'de korumalı
+modda GPU hızlandırması yoktur; bu bilinçli bir ödündür. CUDA/DirectML/CPU
+sırası korunur. ORT disk önbelleği, optimize model yolu ve TensorRT motor
+önbelleği açılmaz; `commit_from_memory` kullanılır.
+
+Şifreli paket önbelleğine yalnız indirilen ciphertext yazılır. Çift etkinleşmeden
+önce iki paket de bellekte çözülür, self-contained ONNX ve manifest sözleşmesi
+denetlenir. Anahtar/lisans/çözme/politika hatalarında etkin ve önceki çift korunur;
+geçici taslak dizini temizlenir. Geri alma da önceki çift için güncel anahtar ve
+lisans yetkisi gerektirir; doğrulama tamamlanmadan kalıcı durum yazılmaz.
+
+Eski API'ler P4'e kadar anahtarsız kalır ve şifreli paketi `Incompatible` ile
+reddeder. Sonraki paket 4'te host/masaüstü çağıranları korumalı API'lere geçecek
+ve eski yollar kapatılacaktır. Süre bitiminde oturum bırakma ve her aşama öncesi
+lisans denetimi de sonraki host entegrasyonundadır; çalışan native çağrı zorla kesilmez.
 
 ## FLAME istisnası, köken ve EULA
 
@@ -233,7 +247,7 @@ yanıt bağlamını/tekrarı, süreleri, kayıt göçünü, ağ hatasında bıra
 yenilemenin süreyi uzatmamasını ve lease çözümünü kapsar. Test ve clippy'nin
 çalıştırılmış olması ayrıca doğrulanmalıdır; test kodunun varlığı tek başına kabul değildir.
 
-Yetkili üretim anahtar aktarımı, gerçek TLS dağıtımı, korumalı ORT ve host
-entegrasyonu henüz tamamlanmamıştır. Paket 3b–4 ve uçtan uca
+Yetkili üretim anahtar aktarımı, gerçek TLS dağıtımı ve host
+entegrasyonu henüz tamamlanmamıştır. Paket 4 ve uçtan uca
 disk/önbellek kabulü bitmeden üretim koruması tamamlanmış sayılmaz. Verilmiş
 lease bellek kopyasıdır; sonraki host çağrıları güncel lisansı tekrar denetlemelidir.

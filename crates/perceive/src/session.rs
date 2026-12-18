@@ -37,10 +37,10 @@ pub struct ModelSession {
 impl ModelSession {
     /// Doğrulanmış paketin aynı model baytlarından oturum oluşturur.
     pub fn new(package: &ModelPackage, provider: Provider) -> Result<Self, Error> {
+        let candidates = candidates(provider, package.protected)?;
         let environment = runtime::environment()?;
         validate_specs(&package.manifest.inputs)?;
         validate_specs(&package.manifest.outputs)?;
-        let candidates = candidates(provider);
         for candidate in candidates {
             match build_session(&environment, &package.bytes, candidate) {
                 Ok(session) => {
@@ -200,11 +200,14 @@ fn extract(value: &DynValue, dtype: TensorType) -> Result<Tensor, Error> {
     Ok(Tensor { shape, data })
 }
 
-fn candidates(provider: Provider) -> Vec<Provider> {
-    if provider != Provider::Auto {
-        return vec![provider];
+pub(crate) fn candidates(provider: Provider, protected: bool) -> Result<Vec<Provider>, Error> {
+    if protected && provider == Provider::CoreMl {
+        return Err(Error::Gpu);
     }
-    vec![
+    if provider != Provider::Auto {
+        return Ok(vec![provider]);
+    }
+    let mut providers = vec![
         #[cfg(target_os = "macos")]
         Provider::CoreMl,
         #[cfg(all(not(target_os = "macos"), feature = "cuda"))]
@@ -212,7 +215,12 @@ fn candidates(provider: Provider) -> Vec<Provider> {
         #[cfg(all(not(target_os = "macos"), feature = "directml"))]
         Provider::DirectMl,
         Provider::Cpu,
-    ]
+    ];
+    // CoreML dönüştürülmüş modeli geçici dizine yazdığı için korumalı modda kapalıdır.
+    if protected {
+        providers.retain(|candidate| *candidate != Provider::CoreMl);
+    }
+    Ok(providers)
 }
 
 fn build_session(
@@ -249,6 +257,8 @@ fn build_session(
     builder = builder
         .with_execution_providers([ep.error_on_failure()])
         .map_err(|_| error)?;
+    // Korumalı baytlar diske çıkmamalı: optimize model yolu, ORT disk önbelleği
+    // ve TensorRT motor önbelleği açılmaz; oturum yalnız bellekten kurulur.
     builder.commit_from_memory(bytes).map_err(|_| error)
 }
 
@@ -300,4 +310,21 @@ fn compare_outlets(outlets: &[Outlet], specs: &[TensorSpec]) -> Result<(), Error
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_does_not_create_plaintext_cache() {
+        let protected = candidates(Provider::Auto, true).unwrap();
+        assert!(!protected.contains(&Provider::CoreMl));
+        assert_eq!(protected.last(), Some(&Provider::Cpu));
+        let mut expected = candidates(Provider::Auto, false).unwrap();
+        expected.retain(|provider| *provider != Provider::CoreMl);
+        assert_eq!(protected, expected);
+        assert_eq!(candidates(Provider::CoreMl, true), Err(Error::Gpu));
+        assert_eq!(candidates(Provider::Cpu, true), Ok(vec![Provider::Cpu]));
+    }
 }

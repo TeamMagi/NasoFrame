@@ -1,3 +1,5 @@
+//! Model çiftlerinin atomik kurulum, şifreli önbellek ve geri alma testleri.
+
 use naso_contracts::{MODEL_SCHEMA_VERSION, TensorSpec};
 use naso_license::{SigningKey, sign_manifest};
 use serde_json::json;
@@ -224,4 +226,282 @@ fn rollback_reverifies_the_previous_pair() {
 
     assert_eq!(cache.rollback(&keys), Err(Error::Signature));
     assert_eq!(cache.active_versions(), Ok(Some(versions("2.0.0"))));
+}
+
+use crate::protected_fixture;
+
+struct ProtectedPair {
+    models: Vec<protected_fixture::Fixture>,
+    timestamp: i64,
+}
+
+impl ModelKeyAccess for ProtectedPair {
+    fn acquire(
+        &self,
+        id: &naso_contracts::PackageIdentity,
+    ) -> Result<naso_license::ModelKeyLease, Error> {
+        let model = self
+            .models
+            .iter()
+            .find(|model| model.identity() == *id)
+            .ok_or(Error::KeyUnavailable)?;
+        model.access(self.timestamp).acquire(id)
+    }
+}
+
+fn protected_download(
+    detector: bool,
+    version: &str,
+) -> (DownloadedModel, protected_fixture::Fixture) {
+    let key = protected_fixture::signer();
+    let download = fixture(detector, version, &key);
+    let mut model = protected_fixture::Fixture::new(&protected_fixture::model(), true);
+    assert!(model.load(&model.access(protected_fixture::now())).is_ok());
+    let mut identity = model.identity();
+    identity.name = names(detector).0.into();
+    identity.version = version.into();
+    identity.cipher_sha256 = None;
+    let mut payload = Vec::new();
+    naso_license::seal_model(
+        download.payload.as_slice(),
+        download.payload.len() as u64,
+        &mut payload,
+        &identity,
+        &model.content_key,
+    )
+    .unwrap();
+    model.manifest = serde_json::from_slice(&download.manifest).unwrap();
+    model.manifest.encrypted = true;
+    model.manifest.file.size_bytes = payload.len() as u64;
+    model.manifest.file.sha256 = protected_fixture::checksum(&payload);
+    let manifest = serde_json::to_vec(&model.manifest).unwrap();
+    let signature = sign_manifest(&manifest, &key).into_bytes();
+    (
+        DownloadedModel {
+            manifest,
+            signature,
+            payload,
+        },
+        model,
+    )
+}
+
+fn protected_install(cache: &ModelUpdateCache, version: &str, timestamp: i64) -> ProtectedPair {
+    let (detector, detector_key) = protected_download(true, version);
+    let (landmarker, landmarker_key) = protected_download(false, version);
+    let access = ProtectedPair {
+        models: vec![detector_key, landmarker_key],
+        timestamp,
+    };
+    assert_eq!(
+        cache.install_protected(
+            versions(version),
+            detector,
+            landmarker,
+            &access.models[0].keys,
+            &access
+        ),
+        Ok(true)
+    );
+    access
+}
+
+fn protected_runtime() -> bool {
+    if std::env::var_os("ORT_DYLIB_PATH").is_none_or(|path| path.is_empty()) {
+        assert_ne!(
+            std::env::var("NASO_REQUIRE_ORT").as_deref(),
+            Ok("1"),
+            "ORT_DYLIB_PATH zorunlu fakat tanımlı değil"
+        );
+        eprintln!("ORT_DYLIB_PATH yok; ONNX Runtime testi atlandı");
+        return false;
+    }
+    crate::init_runtime_from_env().expect("Belirtilen ONNX Runtime yüklenemedi");
+    true
+}
+
+fn pair_count(root: &Path) -> usize {
+    fs::read_dir(root)
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(PAIR_PREFIX))
+        .count()
+}
+
+#[test]
+fn ciphertext_cache_and_rollback_roundtrip() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = ModelUpdateCache::new(root.path());
+    let first = protected_install(&cache, "1.0.0", protected_fixture::now());
+    let second = protected_install(&cache, "1.1.0", protected_fixture::now());
+    let keys = &first.models[0].keys;
+    for pair in fs::read_dir(root.path())
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(PAIR_PREFIX))
+    {
+        for detector in [true, false] {
+            let (name, file) = names(detector);
+            let ciphertext = fs::read(pair.path().join(name).join(file)).unwrap();
+            assert!(ciphertext.starts_with(b"NASOMPK1"));
+            assert!(
+                !ciphertext
+                    .windows(b"synthetic_model_update".len())
+                    .any(|window| window == b"synthetic_model_update")
+            );
+        }
+    }
+    let (detector, _) = protected_download(true, "1.2.0");
+    let (landmarker, _) = protected_download(false, "1.2.0");
+    assert_eq!(
+        cache.install(versions("1.2.0"), detector, landmarker, keys),
+        Err(Error::Incompatible)
+    );
+    assert_eq!(cache.rollback(keys), Err(Error::Incompatible));
+    assert!(matches!(
+        cache.load_active(keys, Provider::Cpu),
+        Err(Error::Incompatible)
+    ));
+    if protected_runtime() {
+        assert!(
+            cache
+                .load_active_protected(keys, Provider::Cpu, &second)
+                .unwrap()
+                .is_some()
+        );
+    }
+    assert_eq!(cache.rollback_protected(keys, &first), Ok(true));
+    assert_eq!(cache.active_versions(), Ok(Some(versions("1.0.0"))));
+    if protected_runtime() {
+        assert!(
+            cache
+                .load_active_protected(keys, Provider::Cpu, &first)
+                .unwrap()
+                .is_some()
+        );
+    }
+    assert_eq!(pair_count(root.path()), 1);
+}
+
+#[test]
+fn missing_key_does_not_activate_pair() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = ModelUpdateCache::new(root.path());
+    let first = protected_install(&cache, "1.0.0", protected_fixture::now());
+    let before = fs::read(root.path().join(STATE_FILE)).unwrap();
+    // İkinci paketteki hata da ilk paketin çözülmesinden sonra taslağı temizlemeli.
+    for first_key_available in [false, true] {
+        let (detector, detector_key) = protected_download(true, "1.1.0");
+        let (landmarker, _) = protected_download(false, "1.1.0");
+        let access = ProtectedPair {
+            models: if first_key_available {
+                vec![detector_key]
+            } else {
+                vec![]
+            },
+            timestamp: protected_fixture::now(),
+        };
+        assert_eq!(
+            cache.install_protected(
+                versions("1.1.0"),
+                detector,
+                landmarker,
+                &first.models[0].keys,
+                &access
+            ),
+            Err(Error::KeyUnavailable)
+        );
+        assert_eq!(cache.active_versions(), Ok(Some(versions("1.0.0"))));
+        assert_eq!(fs::read(root.path().join(STATE_FILE)).unwrap(), before);
+        assert_eq!(pair_count(root.path()), 1);
+    }
+}
+
+#[test]
+fn expired_license_blocks_load() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = ModelUpdateCache::new(root.path());
+    let mut first = protected_install(&cache, "1.0.0", protected_fixture::now());
+    let before = fs::read(root.path().join(STATE_FILE)).unwrap();
+    first.timestamp -= 7200;
+    let keys = &first.models[0].keys;
+    assert!(matches!(
+        cache.load_active_protected(keys, Provider::Cpu, &first),
+        Err(Error::LicenseDenied)
+    ));
+    let (detector, detector_key) = protected_download(true, "1.1.0");
+    let (landmarker, landmarker_key) = protected_download(false, "1.1.0");
+    let expired = ProtectedPair {
+        models: vec![detector_key, landmarker_key],
+        timestamp: protected_fixture::now() - 7200,
+    };
+    assert_eq!(
+        cache.install_protected(versions("1.1.0"), detector, landmarker, keys, &expired),
+        Err(Error::LicenseDenied)
+    );
+    assert_eq!(fs::read(root.path().join(STATE_FILE)).unwrap(), before);
+    assert_eq!(pair_count(root.path()), 1);
+}
+
+#[test]
+fn plaintext_pair_forbidden_when_policy_requires() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = ModelUpdateCache::new(root.path());
+    let (key, keys) = temporary_key();
+    let result = cache.install_protected(
+        versions("1.0.0"),
+        fixture(true, "1.0.0", &key),
+        fixture(false, "1.0.0", &key),
+        &keys,
+        &protected_fixture::Missing,
+    );
+    if crate::REQUIRE_ENCRYPTED_MODELS {
+        assert_eq!(result, Err(Error::PlaintextForbidden));
+        assert_eq!(cache.active_versions(), Ok(None));
+        assert_eq!(pair_count(root.path()), 0);
+    } else {
+        assert_eq!(result, Ok(true));
+    }
+}
+
+#[test]
+fn rollback_requires_current_key() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = ModelUpdateCache::new(root.path());
+    let first = protected_install(&cache, "1.0.0", protected_fixture::now());
+    let second = protected_install(&cache, "1.1.0", protected_fixture::now());
+    let keys = &first.models[0].keys;
+    let before = fs::read(root.path().join(STATE_FILE)).unwrap();
+    assert_eq!(
+        cache.rollback_protected(keys, &second),
+        Err(Error::KeyUnavailable)
+    );
+    assert_eq!(cache.active_versions(), Ok(Some(versions("1.1.0"))));
+    assert_eq!(fs::read(root.path().join(STATE_FILE)).unwrap(), before);
+    assert_eq!(pair_count(root.path()), 2);
+    assert_eq!(cache.rollback_protected(keys, &first), Ok(true));
+}
+
+#[test]
+fn decryption_failure_preserves_both_pairs() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = ModelUpdateCache::new(root.path());
+    let first = protected_install(&cache, "1.0.0", protected_fixture::now());
+    let _second = protected_install(&cache, "1.1.0", protected_fixture::now());
+    let before = fs::read(root.path().join(STATE_FILE)).unwrap();
+    let (detector, detector_key) = protected_download(true, "1.2.0");
+    let (landmarker, mut landmarker_key) = protected_download(false, "1.2.0");
+    landmarker_key.content_key = naso_license::generate_content_key().unwrap();
+    let access = ProtectedPair {
+        models: vec![detector_key, landmarker_key],
+        timestamp: protected_fixture::now(),
+    };
+    let keys = &first.models[0].keys;
+    assert_eq!(
+        cache.install_protected(versions("1.2.0"), detector, landmarker, keys, &access),
+        Err(Error::Decryption)
+    );
+    assert_eq!(fs::read(root.path().join(STATE_FILE)).unwrap(), before);
+    assert_eq!(pair_count(root.path()), 2);
+    assert_eq!(cache.rollback_protected(keys, &first), Ok(true));
 }

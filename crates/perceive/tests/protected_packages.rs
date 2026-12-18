@@ -1,4 +1,4 @@
-//! Korumalı paket yükleyicisinin yalnız sentetik, ORT gerektirmeyen kabul testleri.
+//! Korumalı paket ve bellekten ORT oturumlarının sentetik kabul testleri.
 
 use naso_license::generate_content_key;
 use naso_perceive::{
@@ -166,4 +166,109 @@ fn protected_version_checks_path_and_manifest_identity() {
         ),
         Err(Error::Incompatible)
     ));
+}
+
+fn runtime() -> bool {
+    if std::env::var_os("ORT_DYLIB_PATH").is_none_or(|path| path.is_empty()) {
+        assert_ne!(
+            std::env::var("NASO_REQUIRE_ORT").as_deref(),
+            Ok("1"),
+            "ORT_DYLIB_PATH zorunlu fakat tanımlı değil"
+        );
+        eprintln!("ORT_DYLIB_PATH yok; ONNX Runtime testi atlandı");
+        return false;
+    }
+    naso_perceive::init_runtime_from_env().expect("Belirtilen ONNX Runtime yüklenemedi");
+    true
+}
+
+fn run_model(package: &ModelPackage) -> std::collections::BTreeMap<String, naso_perceive::Tensor> {
+    use naso_perceive::{ModelSession, Provider, Tensor, TensorData};
+    let session = ModelSession::new(package, Provider::Cpu).unwrap();
+    session
+        .run(std::collections::BTreeMap::from([(
+            "x".into(),
+            Tensor {
+                shape: vec![1, 2],
+                data: TensorData::F32(vec![1.25, -2.0]),
+            },
+        )]))
+        .unwrap()
+}
+
+#[test]
+fn protected_package_memory_session() {
+    if !runtime() {
+        return;
+    }
+    let plain = model();
+    let encrypted = Fixture::new(&plain, true);
+    let baseline = Fixture::new(&plain, false);
+    let package = encrypted.load(&encrypted.access(now())).unwrap();
+    let baseline = ModelPackage::load(baseline.path(), &baseline.keys).unwrap();
+    let actual = run_model(&package);
+    assert_eq!(actual, run_model(&baseline));
+    assert_eq!(
+        actual["y"].data,
+        naso_perceive::TensorData::F32(vec![2.5, -4.0])
+    );
+}
+
+#[test]
+fn provider_does_not_create_plaintext_cache() {
+    use std::{collections::BTreeSet, io::Read};
+    if !runtime() {
+        return;
+    }
+    // Benzersiz belge alanı geçerli ONNX içindedir; başka testlerin dosyalarıyla çakışmaz.
+    let unique = tempfile::tempdir().unwrap();
+    let marker = format!(
+        "naso-korumali-{}",
+        unique.path().file_name().unwrap().to_string_lossy()
+    );
+    let mut plain = model();
+    plain.extend(message(6, marker.as_bytes()));
+    let fixture = Fixture::new(&plain, true);
+    let temp = std::env::temp_dir();
+    let before: BTreeSet<_> = fs::read_dir(&temp)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    let package = fixture.load(&fixture.access(now())).unwrap();
+    let session = naso_perceive::ModelSession::new(&package, naso_perceive::Provider::Cpu).unwrap();
+    let inputs = std::collections::BTreeMap::from([(
+        "x".into(),
+        naso_perceive::Tensor {
+            shape: vec![1, 2],
+            data: naso_perceive::TensorData::F32(vec![1.0, 2.0]),
+        },
+    )]);
+    assert!(session.run(inputs).is_ok());
+    fn scan(path: &std::path::Path, marker: &[u8], best_effort: bool) {
+        let bytes = match fs::File::open(path).and_then(|file| {
+            let mut bytes = Vec::new();
+            file.take(2 * 1024 * 1024)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes)
+        }) {
+            Ok(bytes) => bytes,
+            Err(_) if best_effort => return,
+            Err(error) => panic!("Paket dosyası okunamadı: {error}"),
+        };
+        assert!(
+            !bytes.windows(marker.len()).any(|window| window == marker),
+            "Düz model deseni diskte bulundu"
+        );
+    }
+    for entry in fs::read_dir(fixture.path()).unwrap().map(Result::unwrap) {
+        scan(&entry.path(), marker.as_bytes(), false);
+    }
+    // Genel temp ağacı taranmaz; yalnız oturum sırasında eklenen doğrudan dosyalar.
+    for entry in fs::read_dir(temp).unwrap().filter_map(Result::ok) {
+        if !before.contains(&entry.path()) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            scan(&entry.path(), marker.as_bytes(), true);
+        }
+    }
+    drop(session);
 }

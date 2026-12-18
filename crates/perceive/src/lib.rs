@@ -29,3 +29,8 @@ pub use validation::{ValidationConfig, validate_capture};
 
 #[cfg(test)]
 mod geometry_tests;
+
+// Birim ve entegrasyon testlerinin paylaştığı sentetik korumalı paket düzeneği; tek kez dahil edilir.
+#[cfg(test)]
+#[path = "../tests/common/protected.rs"]
+mod protected_fixture;

@@ -17,6 +17,7 @@ const MAX_ENVELOPE: u64 = 513 * 1024 * 1024;
 pub struct ModelPackage {
     pub(crate) manifest: ModelManifest,
     pub(crate) bytes: Zeroizing<Vec<u8>>,
+    pub(crate) protected: bool,
 }
 
 impl ModelPackage {
@@ -102,7 +103,11 @@ impl ModelPackage {
         if manifest.encrypted && bytes.is_empty() {
             return Err(Error::Incompatible);
         }
-        Ok(Self { manifest, bytes })
+        Ok(Self {
+            protected: manifest.encrypted,
+            manifest,
+            bytes,
+        })
     }
 
     /// Kök/ad/sürüm paketini açar ve imzalanmış kimliğin eşleşmesini denetler.
@@ -185,12 +190,8 @@ fn read_bounded(path: &Path, maximum: u64) -> Result<Vec<u8>, Error> {
 }
 
 #[cfg(test)]
-#[path = "../tests/common/protected.rs"]
-mod protected_fixture;
-
-#[cfg(test)]
 mod tests {
-    use super::protected_fixture::{Fixture, Missing, model, now};
+    use crate::protected_fixture::{Fixture, Missing, model, now};
 
     #[test]
     fn korumali_paket_baytlari_sentetik_modelle_eslesir() {
@@ -202,8 +203,12 @@ mod tests {
         ));
         let package = fixture.load(&fixture.access(now())).unwrap();
         assert!(package.manifest.encrypted);
+        assert!(package.protected);
         assert_eq!(package.bytes.len(), plain.len());
         // Başarısızlık çıktısına düz model baytları yazılmaz.
         assert!(package.bytes.as_slice() == plain.as_slice());
+        let fixture = Fixture::new(&plain, false);
+        let package = super::ModelPackage::load(fixture.path(), &fixture.keys).unwrap();
+        assert!(!package.protected);
     }
 }

@@ -9,7 +9,8 @@ use naso_imaging::MediaSource;
 use naso_license::TrustedKeys;
 
 use crate::{
-    Error, ModelPackage, ModelSession, Provider, Tensor, TensorData, ValidationConfig,
+    Error, ModelKeyAccess, ModelPackage, ModelSession, Provider, Tensor, TensorData,
+    ValidationConfig,
     detection::{decode, sigmoid, undo_letterbox, weighted_nms},
     geometry::{Roi, crop, project_landmarks},
     validation::validate_photos,
@@ -126,6 +127,30 @@ impl PerceiveStage {
             "face_landmarker",
             BUNDLED_MODEL_VERSION,
             keys,
+        )?;
+        Self::from_packages(&detector, &landmarker, provider)
+    }
+
+    /// Gömülü çifti güncel anahtar yetkisiyle bellekte çözer ve oturumlarını açar.
+    pub fn load_protected(
+        models_root: impl AsRef<Path>,
+        keys: &TrustedKeys,
+        provider: Provider,
+        access: &dyn ModelKeyAccess,
+    ) -> Result<Self, Error> {
+        let detector = ModelPackage::load_version_protected(
+            models_root.as_ref(),
+            "face_detector",
+            BUNDLED_MODEL_VERSION,
+            keys,
+            access,
+        )?;
+        let landmarker = ModelPackage::load_version_protected(
+            models_root.as_ref(),
+            "face_landmarker",
+            BUNDLED_MODEL_VERSION,
+            keys,
+            access,
         )?;
         Self::from_packages(&detector, &landmarker, provider)
     }

@@ -11,7 +11,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, ModelPackage, PerceiveStage, Provider,
+    Error, ModelKeyAccess, ModelPackage, PerceiveStage, Provider,
     stage::{BUNDLED_MODEL_VERSION, validate_manifest},
 };
 
@@ -75,6 +75,29 @@ impl ModelUpdateCache {
         landmarker: DownloadedModel,
         keys: &TrustedKeys,
     ) -> Result<bool, Error> {
+        self.install_inner(versions, detector, landmarker, keys, None)
+    }
+
+    /// Şifreli çifti bellekte çözerek doğrular ve yalnız indirilen baytları saklar.
+    pub fn install_protected(
+        &self,
+        versions: ModelVersions,
+        detector: DownloadedModel,
+        landmarker: DownloadedModel,
+        keys: &TrustedKeys,
+        access: &dyn ModelKeyAccess,
+    ) -> Result<bool, Error> {
+        self.install_inner(versions, detector, landmarker, keys, Some(access))
+    }
+
+    fn install_inner(
+        &self,
+        versions: ModelVersions,
+        detector: DownloadedModel,
+        landmarker: DownloadedModel,
+        keys: &TrustedKeys,
+        access: Option<&dyn ModelKeyAccess>,
+    ) -> Result<bool, Error> {
         let target = parse_versions(&versions)?;
         let _lock = self.lock()?;
         let mut state = self.state()?;
@@ -114,7 +137,7 @@ impl ModelUpdateCache {
         };
         write_model(directory.path(), true, detector, keys)?;
         write_model(directory.path(), false, landmarker, keys)?;
-        self.validate_pair(&pair, keys)?;
+        self.validate_pair(&pair, keys, access)?;
         let obsolete = state.previous.take();
         state.previous = state.active.replace(pair);
         state.rolled_back = None;
@@ -129,12 +152,30 @@ impl ModelUpdateCache {
     /// Önceki imzalı çifti yeniden doğrulayıp etkinleştirir. Önceki çift yoksa
     /// `false` döner. Açık oturumlar yeniden başlatılana kadar eski modeli kullanır.
     pub fn rollback(&self, keys: &TrustedKeys) -> Result<bool, Error> {
+        self.rollback_inner(keys, None)
+    }
+
+    /// Önceki çifti güncel anahtar yetkisiyle doğrulayıp geri alır.
+    pub fn rollback_protected(
+        &self,
+        keys: &TrustedKeys,
+        access: &dyn ModelKeyAccess,
+    ) -> Result<bool, Error> {
+        self.rollback_inner(keys, Some(access))
+    }
+
+    fn rollback_inner(
+        &self,
+        keys: &TrustedKeys,
+        access: Option<&dyn ModelKeyAccess>,
+    ) -> Result<bool, Error> {
         let _lock = self.lock()?;
         let mut state = self.state()?;
         let Some(previous) = state.previous.take() else {
             return Ok(false);
         };
-        self.validate_pair(&previous, keys)?;
+        // State yalnız yerel kopyadır; doğrulama hatası kalıcı durumu değiştirmez.
+        self.validate_pair(&previous, keys, access)?;
         let current = state.active.replace(previous).ok_or(Error::Package)?;
         state.rolled_back = Some(current.versions.clone());
         self.write_state(&state)?;
@@ -148,13 +189,32 @@ impl ModelUpdateCache {
         keys: &TrustedKeys,
         provider: Provider,
     ) -> Result<Option<PerceiveStage>, Error> {
+        self.load_active_inner(keys, provider, None)
+    }
+
+    /// Etkin çifti güncel anahtarla bellekte çözüp korumalı oturumları açar.
+    pub fn load_active_protected(
+        &self,
+        keys: &TrustedKeys,
+        provider: Provider,
+        access: &dyn ModelKeyAccess,
+    ) -> Result<Option<PerceiveStage>, Error> {
+        self.load_active_inner(keys, provider, Some(access))
+    }
+
+    fn load_active_inner(
+        &self,
+        keys: &TrustedKeys,
+        provider: Provider,
+        access: Option<&dyn ModelKeyAccess>,
+    ) -> Result<Option<PerceiveStage>, Error> {
         let _lock = self.lock()?;
         let Some(pair) = self.state()?.active else {
             return Ok(None);
         };
         let location = self.pair_path(&pair)?;
-        let detector = load_model(&location, true, &pair.versions.detector, keys)?;
-        let landmarker = load_model(&location, false, &pair.versions.landmarker, keys)?;
+        let detector = load_model(&location, true, &pair.versions.detector, keys, access)?;
+        let landmarker = load_model(&location, false, &pair.versions.landmarker, keys, access)?;
         PerceiveStage::from_packages(&detector, &landmarker, provider).map(Some)
     }
 
@@ -253,13 +313,18 @@ impl ModelUpdateCache {
         }
     }
 
-    fn validate_pair(&self, pair: &Pair, keys: &TrustedKeys) -> Result<(), Error> {
+    fn validate_pair(
+        &self,
+        pair: &Pair,
+        keys: &TrustedKeys,
+        access: Option<&dyn ModelKeyAccess>,
+    ) -> Result<(), Error> {
         let location = self.pair_path(pair)?;
         for (detector, version) in [
             (true, &pair.versions.detector),
             (false, &pair.versions.landmarker),
         ] {
-            let package = load_model(&location, detector, version, keys)?;
+            let package = load_model(&location, detector, version, keys, access)?;
             validate_manifest(package.manifest(), detector)?;
         }
         Ok(())
@@ -329,13 +394,17 @@ fn load_model(
     detector: bool,
     version: &str,
     keys: &TrustedKeys,
+    access: Option<&dyn ModelKeyAccess>,
 ) -> Result<ModelPackage, Error> {
     let (name, file_name) = names(detector);
     let directory = directory.join(name);
     if directory.canonicalize().map_err(|_| Error::Package)? != directory {
         return Err(Error::Package);
     }
-    let model = ModelPackage::load(directory, keys)?;
+    let model = match access {
+        Some(access) => ModelPackage::load_protected(directory, keys, access)?,
+        None => ModelPackage::load(directory, keys)?,
+    };
     let manifest = model.manifest();
     if manifest.name != name
         || manifest.version != version
