@@ -2,7 +2,7 @@ import type { ProgressEvent } from '../contracts';
 import { arrayOf, isCaptureValidation, isErrorInfo, isJobStatusResponse, isProgressEvent, isRecord, isUploadInfo } from '../contracts/examples';
 import type { Guard } from '../contracts/examples';
 import { createSseParser } from './sse';
-import { ApiError, isHealthResponse } from './types';
+import { ApiError, isHealthResponse, isPairingResponse, isDeviceInfo } from './types';
 import type { ApiClient, SubscribeOptions } from './types';
 
 const MAX_RETRY_MS = 60_000;
@@ -88,6 +88,12 @@ export function createHttpApi(options: {
     }
     if (!guard(value)) throw new ApiError('protocol', 'Yanıt API sözleşmesine uymuyor.', response.status);
     return { response, value };
+  }
+
+  async function emptyRequest(path: string, method: string, signal?: AbortSignal) {
+    const response = await request(path, { method, headers: headers('application/json'), signal });
+    if (!response.ok) throw await httpError(response, signal);
+    if (response.status !== 204) throw new ApiError('protocol', 'Beklenmeyen HTTP başarı kodu.', response.status);
   }
 
   async function subscribe(jobId: string, onEvent: (event: ProgressEvent) => void, subscription: SubscribeOptions = {}): Promise<void> {
@@ -200,6 +206,12 @@ export function createHttpApi(options: {
   }
 
   return {
+    async startPairing(kind, signal) {
+      return (await jsonRequest('/v1/link/pairings', isPairingResponse, 200, signal, kind ? JSON.stringify({ kind }) : undefined, 'POST')).value;
+    },
+    async listDevices(signal) { return (await jsonRequest('/v1/link/devices', arrayOf(isDeviceInfo), 200, signal)).value; },
+    async approveDevice(id, signal) { await emptyRequest(`/v1/link/devices/${encodeURIComponent(id)}/approve`, 'POST', signal); },
+    async revokeDevice(id, signal) { await emptyRequest(`/v1/link/devices/${encodeURIComponent(id)}`, 'DELETE', signal); },
     async health(signal) {
       return (await jsonRequest('/v1/health', isHealthResponse, 200, signal)).value;
     },

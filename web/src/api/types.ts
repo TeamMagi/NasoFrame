@@ -51,7 +51,27 @@ export interface CreatedJob {
   status: JobStatusResponse;
 }
 
+export interface PairingResponse { uri: string; svg: string; expires_at: number }
+export interface DeviceInfo {
+  id: string; name: string; platform: 'ios' | 'android' | 'windows' | 'macos';
+  kind: 'phone' | 'seat'; state: 'pending' | 'active'; created_at: number; last_seen_at: number; address: string | null;
+}
+const timestamp = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+export function isPairingResponse(value: unknown): value is PairingResponse {
+  return isRecord(value) && Object.keys(value).length === 3 && typeof value.uri === 'string' && value.uri.startsWith('nasoframe://pair?d=') && typeof value.svg === 'string' && timestamp(value.expires_at);
+}
+export function isDeviceInfo(value: unknown): value is DeviceInfo {
+  return isRecord(value) && Object.keys(value).length === 8 && typeof value.id === 'string'
+    && typeof value.name === 'string' && (value.platform === 'ios' || value.platform === 'android' || value.platform === 'windows' || value.platform === 'macos')
+    && (value.kind === 'phone' || value.kind === 'seat') && (value.state === 'pending' || value.state === 'active')
+    && timestamp(value.created_at) && timestamp(value.last_seen_at) && (value.address === null || typeof value.address === 'string');
+}
+
 export interface ApiClient {
+  startPairing(kind?: 'phone', signal?: AbortSignal): Promise<PairingResponse>;
+  listDevices(signal?: AbortSignal): Promise<DeviceInfo[]>;
+  approveDevice(id: string, signal?: AbortSignal): Promise<void>;
+  revokeDevice(id: string, signal?: AbortSignal): Promise<void>;
   health(signal?: AbortSignal): Promise<HealthResponse>;
   listUploads(signal?: AbortSignal): Promise<UploadInfo[]>;
   /** Raporu henüz olmayan queued/running işte null; bulunamayan raporda 404 hatası. */

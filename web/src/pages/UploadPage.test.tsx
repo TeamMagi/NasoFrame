@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ApiError, createMockApi } from '../api';
 import { ApiProvider } from '../api/ApiContext';
@@ -7,7 +7,29 @@ import { i18n, initI18n } from '../i18n';
 import { UploadPage } from './UploadPage';
 
 beforeEach(async () => { await initI18n(); await i18n.changeLanguage('tr'); });
-afterEach(() => { cleanup(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('çekimleri gruplar ve seçimleri koruyarak yalnız görünürken yeniler', async () => {
+  vi.useFakeTimers();
+  const client = createMockApi({ loadGlb: async () => new ArrayBuffer(0) });
+  const list = vi.spyOn(client, 'listUploads');
+  const page = render(<ApiProvider client={client}><MemoryRouter><UploadPage /></MemoryRouter></ApiProvider>);
+  await act(async () => {});
+  expect(screen.getAllByRole('heading', { name: /Çekim seti/ })).toHaveLength(1);
+  const checkbox = screen.getAllByRole('checkbox')[0];
+  if (!checkbox) throw new Error('Seçim eksik');
+  fireEvent.click(checkbox);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(checkbox).toBeChecked();
+  expect(list).toHaveBeenCalledTimes(2);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(list).toHaveBeenCalledTimes(2);
+  hidden.mockRestore(); page.unmount();
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(list).toHaveBeenCalledTimes(2);
+  client.reset();
+});
 
 it('telefon yolu bulunmadığında bilgi gösterir ve yenilemeyle tekrar yükler', async () => {
   const client = createMockApi({ loadGlb: async () => new ArrayBuffer(0) });

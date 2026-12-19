@@ -192,3 +192,19 @@ jobs:
       - run: npm test --if-present
         if: hashFiles('web/package.json') != ''
         working-directory: web
+
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+        working-directory: mobile
+      - run: npx tsc --noEmit
+        working-directory: mobile
+      - run: npx jest --ci
+        working-directory: mobile

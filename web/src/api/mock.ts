@@ -1,7 +1,7 @@
 import type { CaptureValidation, ErrorCode, ErrorInfo, GeometryResult, JobRequest, JobStatusResponse, ProgressEvent, StageKind, UploadInfo, ViewLabel } from '../contracts';
 import { arrayOf, isCaptureValidation, isJobRequest, isUploadInfo } from '../contracts/examples';
 import { ApiError } from './types';
-import type { ApiClient, SubscribeOptions } from './types';
+import type { ApiClient, DeviceInfo, SubscribeOptions } from './types';
 
 const stages: StageKind[] = ['ingest', 'perceive', 'fit', 'refine', 'texture', 'package'];
 const views: ViewLabel[] = ['front', 'left_oblique', 'right_oblique', 'left_profile', 'right_profile', 'basal'];
@@ -28,6 +28,8 @@ function resultFor(id: string, request: JobRequest): GeometryResult {
 export function createMockApi(options: { loadGlb: () => Promise<ArrayBuffer>; stepMs?: number; stageSteps?: number; randomId?: () => string; now?: () => number }): ApiClient & { reset(): void } {
   const jobs = new Map<string, Entry>();
   const finished: string[] = [];
+  const devices: DeviceInfo[] = [];
+  let pairingTimer: ReturnType<typeof setTimeout> | undefined;
   const now = options.now ?? Date.now;
   const uploads: UploadInfo[] = [...views.map((view): UploadInfo => ({
     id: `upload:${view}`, file_id: `fake:upload:${view}`, kind: 'photo', view,
@@ -112,6 +114,29 @@ export function createMockApi(options: { loadGlb: () => Promise<ArrayBuffer>; st
     if (signal?.aborted) throw new ApiError('aborted', 'İstek iptal edildi.');
   }
   return {
+    async startPairing(_kind, signal) {
+      checkSignal(signal);
+      if (pairingTimer !== undefined) clearTimeout(pairingTimer);
+      const expires_at = Math.floor(now() / 1000) + 120;
+      pairingTimer = setTimeout(() => {
+        const timestamp = Math.floor(now() / 1000);
+        devices.push({ id: crypto.randomUUID().replaceAll('-', ''), name: 'Klinik telefonu (örnek)', platform: 'android', kind: 'phone', state: 'pending', created_at: timestamp, last_seen_at: timestamp, address: null });
+        pairingTimer = undefined;
+      }, 3000);
+      const offer = { v: 1, id: '0'.repeat(32), port: 47821, addrs: ['127.0.0.1'], spki: `${'A'.repeat(43)}=`, code: crypto.randomUUID().replaceAll('-', ''), exp: expires_at };
+      return { uri: `nasoframe://pair?d=${btoa(JSON.stringify(offer)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')}`, svg: '', expires_at };
+    },
+    async listDevices(signal) { checkSignal(signal); return structuredClone(devices); },
+    async approveDevice(id, signal) {
+      checkSignal(signal); const device = devices.find((item) => item.id === id);
+      if (!device) throw failure(404, 'not_found', 'Cihaz bulunamadı.');
+      device.state = 'active';
+    },
+    async revokeDevice(id, signal) {
+      checkSignal(signal); const index = devices.findIndex((item) => item.id === id);
+      if (index < 0) throw failure(404, 'not_found', 'Cihaz bulunamadı.');
+      devices.splice(index, 1);
+    },
     async health(signal) { checkSignal(signal); return { status: 'ok', api_version: 1, seat_protocol: 1, schema_version: 1 }; },
     async listUploads(signal) {
       checkSignal(signal);
@@ -190,6 +215,8 @@ export function createMockApi(options: { loadGlb: () => Promise<ArrayBuffer>; st
       });
     },
     reset() {
+      if (pairingTimer !== undefined) clearTimeout(pairingTimer);
+      pairingTimer = undefined; devices.length = 0;
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined; active = undefined;
       for (const entry of jobs.values()) for (const listener of [...entry.listeners]) listener.close();

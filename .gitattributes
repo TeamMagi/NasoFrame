@@ -3,3 +3,5 @@
 *.glb binary
 *.png binary
 *.jpg binary
+*.bat text eol=crlf
+*.cmd text eol=crlf

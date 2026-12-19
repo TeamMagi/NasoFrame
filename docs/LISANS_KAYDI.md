@@ -106,10 +106,25 @@ Belirsiz durum = ret. Lisans metinlerinin indirme tarihli kopyaları `lisanslar/
 | hyper, hyper-util, http-body-util, mdns-sd, rustls, rustls-webpki, tokio-rustls, axum, sha2, data-encoding, getrandom, zeroize (Rust crate'ler, `seat`: koltuk istemcisi, sabitlenmiş TLS, yerel vekil, mDNS ile ana bilgisayar bulma; ADR 0022). Yeni bileşen değil: yukarıdaki satırlardaki sürümlerin yeni kullanımı | kayıtlı satırlardaki sürümler | yukarıdaki satırlara bakın | MIT / MIT OR Apache-2.0 / Apache-2.0 OR MIT / ISC (rustls-webpki) | — | — | Evet | Hayır (lisans metinleri dağıtımda) | Samet (Claude orkestratör) | 2026-12-18 |
 | actions/download-artifact (GitHub Actions, MSI kurulum sınaması) | v8 | https://github.com/actions/download-artifact/blob/v8/LICENSE | MIT | — | — | Evet | Hayır (yalnız CI) | Samet | 2026-12-13 |
 | libglvnd çalışma zamanı (`libegl1`, `libgles2`, `libgl1`, MediaPipe parite koşucusu) | Ubuntu sistem paketleri | https://gitlab.freedesktop.org/glvnd/libglvnd | MIT (çalışma zamanı) | — | — | Evet | Hayır (yalnız CI) | Samet | 2026-12-13 |
+| react-native (npm, mobile üretim) | 0.89.1 | https://www.npmjs.com/package/react-native | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| react (npm, mobile üretim) | 19.3.0 | https://www.npmjs.com/package/react | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| react-native-vision-camera (npm, mobile üretim) | 5.2.5 | https://www.npmjs.com/package/react-native-vision-camera | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| react-native-nitro-modules (npm, mobile üretim) | 0.37.2 | https://www.npmjs.com/package/react-native-nitro-modules | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| react-native-nitro-image (npm, mobile üretim) | 0.15.2 | https://www.npmjs.com/package/react-native-nitro-image | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| react-native-keychain (npm, mobile üretim) | 11.0.0 | https://www.npmjs.com/package/react-native-keychain | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| react-native-safe-area-context (npm, mobile üretim) | 5.x | https://www.npmjs.com/package/react-native-safe-area-context | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| React Native geliştirme araçları: @react-native-community/cli, @react-native/* ön ayarları, babel, jest, eslint, prettier, typescript (npm, yalnız geliştirme) | çeşitli | https://www.npmjs.com/package/@react-native-community/cli ; https://www.npmjs.com/package/typescript | MIT / Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| com.google.zxing:core (Gradle, `mobile` Android QR çözme) | 3.5.3 | https://central.sonatype.com/artifact/com.google.zxing/core/3.5.3 | Apache-2.0 | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| qrcode (npm, web) | 1.5.4 | https://www.npmjs.com/package/qrcode | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
+| @types/qrcode (npm, web; yalnız geliştirme) | — | https://www.npmjs.com/package/@types/qrcode | MIT | — | — | Evet | Hayır (lisans metni dağıtımda) | Sadık | 2026-12-19 |
 
 SAM-4'te eklenen Rust bağımlılıklarının MIT lisans metinleri kayda eklendi. [Lisans metinleri](lisanslar/sam4-2026-12-12.txt)
 
 ## Notlar
+
+### Çekim uygulaması (mobile) bağımlılıkları
+
+868 paketlik ağaçta izin listesinde olmayan lisanslar yalnız derleme/paketleme araçlarında (Metro, CLI) görülür ve uygulamayla dağıtılmaz: `0BSD` (`jsc-safe-url`), `Python-2.0` (`argparse`), `BlueOak-1.0.0` (`graceful-fs`, `minimatch`). Lisansı belirtilmemiş `exit` yalnız geliştirme bağımlılığıdır. Ekip kararı bekleniyor (web'deki MIT-0/BlueOak kararıyla birlikte).
 
 ### FLAME 2023 Open (site okuması 2026-12-10)
 

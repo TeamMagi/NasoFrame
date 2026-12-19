@@ -5,6 +5,7 @@ import styles from './AppLayout.module.css';
 
 const navigation = [
   { to: '/yukleme', key: 'upload' },
+  { to: '/cihazlar', key: 'devices' },
   { to: '/isler', key: 'jobs' },
   { to: '/goruntuleyici', key: 'viewer' },
   { to: '/hastalar', key: 'patients' },

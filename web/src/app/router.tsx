@@ -7,6 +7,7 @@ import { UploadPage } from '../pages/UploadPage';
 import { JobsPage } from '../pages/JobsPage';
 import { PatientsPage } from '../pages/PatientsPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { DevicesPage } from '../pages/DevicesPage';
 
 const ViewerPage = lazy(() => import('../pages/ViewerPage').then((module) => ({ default: module.ViewerPage })));
 
@@ -20,6 +21,7 @@ export const routes: RouteObject[] = [{
   children: [
     { path: '/', element: <Navigate to="/yukleme" replace /> },
     { path: '/yukleme', element: <UploadPage /> },
+    { path: '/cihazlar', element: <DevicesPage /> },
     { path: '/isler/:jobId?', element: <JobsPage /> },
     { path: '/goruntuleyici/:jobId?', element: <ViewerRoute /> },
     { path: '/hastalar', element: <PatientsPage /> },

@@ -2,13 +2,7 @@ import react from '@vitejs/plugin-react';
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-// Kurulu paketlerde @types/node yok; yalnızca kullanılan Node 20.19+ alanı tanımlanır.
-declare global {
-  interface ImportMeta {
-    readonly dirname: string;
-  }
-}
-
+// import.meta.dirname (Node 20.11+) tipi @types/node'dan gelir.
 const webRoot = import.meta.dirname.replaceAll('\\', '/');
 const repositoryRoot = webRoot.slice(0, webRoot.lastIndexOf('/'));
 
