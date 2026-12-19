@@ -30,3 +30,16 @@ export type { AuditAction } from '@contracts/AuditAction';
 export type { AuditObject } from '@contracts/AuditObject';
 export type { AuditOutcome } from '@contracts/AuditOutcome';
 export type { AuditEntry } from '@contracts/AuditEntry';
+
+// Bindings içinde bulunmayan OpenAPI UploadInfo şeması.
+export interface UploadInfo {
+  id: string;
+  file_id: string;
+  kind: import('@contracts/MediaKind').MediaKind;
+  view: import('@contracts/ViewLabel').ViewLabel | null;
+  size: number;
+  capture_id: string;
+  device_name: string | null;
+  completed_at: number;
+  bound: boolean;
+}

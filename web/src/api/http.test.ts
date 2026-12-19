@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import openapi from '../../../docs/api/openapi.json';
-import type { ErrorInfo, ProgressEvent } from '../contracts';
+import type { ErrorInfo, ProgressEvent, UploadInfo } from '../contracts';
 import { validateExamples } from '../contracts/examples';
 import { createHttpApi } from './http';
 import { ApiError, isHealthResponse } from './types';
@@ -11,6 +11,10 @@ const health = openapi.components.schemas.HealthResponse.example;
 const created = openapi.paths['/v1/jobs'].post.responses['202'].content['application/json'].example;
 const notFound = openapi.components.responses.NotFound.content['application/json'].example;
 const baseUrl = 'http://127.0.0.1:48080';
+const upload: UploadInfo = {
+  id: 'upload-1', file_id: 'synthetic-photo', kind: 'photo', view: 'front', size: 1024,
+  capture_id: 'capture-1', device_name: 'Klinik telefonu (örnek)', completed_at: 1700000000, bound: false,
+};
 
 function progress(state: ProgressEvent['state'], message: string | null = null): ProgressEvent {
   return { ...examples.progressEvent, state, message };
@@ -43,6 +47,79 @@ afterEach(() => {
 });
 
 describe('HTTP istemcisi', () => {
+  it('yükleme listesini ve boş listeyi doğrular, GET başlıklarını ve sinyali iletir', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json([upload]))
+      .mockResolvedValueOnce(Response.json([]));
+    const api = createHttpApi({ baseUrl, fetch: fetcher, getToken: () => 'sentetik-token' });
+    const { signal } = new AbortController();
+    await expect(api.listUploads(signal)).resolves.toEqual([upload]);
+    await expect(api.listUploads(signal)).resolves.toEqual([]);
+    for (const [url, init] of fetcher.mock.calls) {
+      expect(url).toBe(`${baseUrl}/v1/link/uploads`);
+      expect(init?.method).toBe('GET');
+      expect(init?.signal).toBe(signal);
+      expect(new Headers(init?.headers).get('Accept')).toBe('application/json');
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer sentetik-token');
+    }
+  });
+
+  it('doğrulama raporunu korumayla okur, iş kimliğini kodlar ve sinyali iletir', async () => {
+    const { api, fetcher } = setup(Response.json(examples.captureValidation));
+    const { signal } = new AbortController();
+    await expect(api.getValidation('iş/a ?#', signal)).resolves.toEqual(examples.captureValidation);
+    expect(fetcher.mock.calls[0]?.[0]).toBe(`${baseUrl}/v1/jobs/${encodeURIComponent('iş/a ?#')}/validation`);
+    const init = fetcher.mock.calls[0]?.[1];
+    expect(init?.method).toBe('GET');
+    expect(init?.signal).toBe(signal);
+    expect(new Headers(init?.headers).get('Accept')).toBe('application/json');
+  });
+
+  it('yalnız yeniden denenebilir 409 conflict doğrulama yanıtında null döndürür', async () => {
+    const pending: ErrorInfo = { ...notFound, code: 'conflict', retryable: true };
+    const { api } = setup(Response.json(pending, { status: 409 }),
+      Response.json({ ...pending, retryable: false }, { status: 409 }),
+      Response.json({ ...pending, code: 'internal' }, { status: 409 }),
+      Response.json({}, { status: 409 }));
+    await expect(api.getValidation('1')).resolves.toBeNull();
+    for (let i = 0; i < 3; i++) {
+      await expect(api.getValidation('1')).rejects.toMatchObject({ kind: 'http', status: 409 });
+    }
+  });
+
+  it.each([401, 403, 404])('yükleme ve doğrulama uçlarında %s durumunu ve ErrorInfo bilgisini korur', async (status) => {
+    const { api } = setup(Response.json(notFound, { status }), Response.json(notFound, { status }));
+    for (const action of [() => api.listUploads(), () => api.getValidation('1')]) {
+      await expect(action()).rejects.toMatchObject({ kind: 'http', status, info: notFound, retryable: false });
+    }
+  });
+
+  it.each([
+    null, {}, [upload, {}], [{ ...upload, kind: 'audio' }], [{ ...upload, view: 'back' }],
+    [{ ...upload, size: -1 }], [{ ...upload, completed_at: 0.5 }], [{ ...upload, extra: true }],
+  ].map((body) => ({ body })))('bozuk yükleme listesini protocol olarak reddeder: $body', async ({ body }) => {
+    const { api } = setup(Response.json(body));
+    await expect(api.listUploads()).rejects.toMatchObject({ kind: 'protocol', status: 200 });
+  });
+
+  it.each([
+    null, {}, { ...examples.captureValidation, schema_version: 2 },
+    { ...examples.captureValidation, issues: [{ code: 'hair_occlusion', severity: 'info' }] },
+    { ...examples.captureValidation, photos: [{ file_id: 'eksik' }] },
+  ])('bozuk doğrulama raporunu protocol olarak reddeder: %j', async (body) => {
+    const { api } = setup(Response.json(body));
+    await expect(api.getValidation('1')).rejects.toMatchObject({ kind: 'protocol', status: 200 });
+  });
+
+  it('yeni uçlarda bozuk JSON ve beklenmeyen başarı kodunu reddeder', async () => {
+    const { api } = setup(new Response('{'), new Response('{'),
+      Response.json([upload], { status: 201 }), new Response(null, { status: 204 }));
+    await expect(api.listUploads()).rejects.toMatchObject({ kind: 'protocol' });
+    await expect(api.getValidation('1')).rejects.toMatchObject({ kind: 'protocol' });
+    await expect(api.listUploads()).rejects.toMatchObject({ kind: 'protocol', status: 201 });
+    await expect(api.getValidation('1')).rejects.toMatchObject({ kind: 'protocol', status: 204 });
+  });
+
   it('health yanıtını ve isteğin başlıklarını doğrular', async () => {
     const { api, fetcher } = setup(Response.json(health));
     await expect(api.health()).resolves.toEqual(health);

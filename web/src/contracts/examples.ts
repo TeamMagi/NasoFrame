@@ -7,7 +7,7 @@ import captureValidation from '../../../docs/contracts/capture_validation/exampl
 import type {
   CaptureValidation, EditDocument, ErrorCode, ErrorInfo, GeometryResult, JobRequest,
   JobState, JobStatusResponse, MediaInput, NoseMeasurements, ProgressEvent,
-  QualityMode, StageKind, ToolEdit, ValidationIssue, ViewLabel,
+  QualityMode, StageKind, ToolEdit, UploadInfo, ValidationIssue, ViewLabel,
 } from './index';
 import type { FrameSource } from '@contracts/FrameSource';
 import type { Intrinsics } from '@contracts/Intrinsics';
@@ -67,6 +67,15 @@ const isSeverity = oneOf<Severity>()(['blocking', 'warning'] as const satisfies 
 const isIssueCode = oneOf<IssueCode>()(['blurry', 'too_dark', 'too_bright', 'face_too_small', 'no_face', 'multiple_faces', 'wrong_slot', 'missing_required_view', 'glasses', 'hair_occlusion'] as const satisfies readonly IssueCode[]);
 
 export const isMediaInput = objectOf<MediaInput>({ file_id: isString, kind: isMediaKind, view: nullable(isView) });
+const hasUploadFields = objectOf<UploadInfo>({
+  id: isString, file_id: isString, kind: isMediaKind, view: nullable(isView),
+  size: isIndex, capture_id: isString, device_name: nullable(isString),
+  completed_at: isIndex, bound: isBoolean,
+});
+export function isUploadInfo(value: unknown): value is UploadInfo {
+  // OpenAPI ek alanları yasaklar; bütün zorunlu alanlar yukarıda denetlenir.
+  return hasUploadFields(value) && Object.keys(value).length === 9;
+}
 export const isErrorInfo = objectOf<ErrorInfo>({
   code: isErrorCode, message: isString, stage: nullable(isStage),
   file_id: nullable(isString), view: nullable(isView), retryable: isBoolean,

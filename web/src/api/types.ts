@@ -1,4 +1,4 @@
-import type { ErrorInfo, JobRequest, JobStatusResponse, ProgressEvent } from '../contracts';
+import type { CaptureValidation, ErrorInfo, JobRequest, JobStatusResponse, ProgressEvent, UploadInfo } from '../contracts';
 import { isRecord, objectOf } from '../contracts/examples';
 
 export interface HealthResponse {
@@ -53,6 +53,9 @@ export interface CreatedJob {
 
 export interface ApiClient {
   health(signal?: AbortSignal): Promise<HealthResponse>;
+  listUploads(signal?: AbortSignal): Promise<UploadInfo[]>;
+  /** Raporu henüz olmayan queued/running işte null; bulunamayan raporda 404 hatası. */
+  getValidation(jobId: string, signal?: AbortSignal): Promise<CaptureValidation | null>;
   createJob(request: JobRequest, signal?: AbortSignal): Promise<CreatedJob>;
   getJob(jobId: string, signal?: AbortSignal): Promise<JobStatusResponse>;
   cancelJob(jobId: string, signal?: AbortSignal): Promise<JobStatusResponse>;

@@ -20,7 +20,7 @@ export const routes: RouteObject[] = [{
   children: [
     { path: '/', element: <Navigate to="/yukleme" replace /> },
     { path: '/yukleme', element: <UploadPage /> },
-    { path: '/isler', element: <JobsPage /> },
+    { path: '/isler/:jobId?', element: <JobsPage /> },
     { path: '/goruntuleyici/:jobId?', element: <ViewerRoute /> },
     { path: '/hastalar', element: <PatientsPage /> },
     { path: '*', element: <NotFoundPage /> },

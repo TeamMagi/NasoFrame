@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import openapi from '../../../docs/api/openapi.json';
+import type { UploadInfo } from './index';
 import {
   exampleJson, isCaptureValidation, isEditDocument, isGeometryResult,
-  isJobRequest, isJobStatusResponse, isProgressEvent, validateExamples,
+  isJobRequest, isJobStatusResponse, isProgressEvent, isUploadInfo, validateExamples,
 } from './examples';
 
 const cases = [
@@ -12,6 +14,41 @@ const cases = [
   ['progress_event', exampleJson.progressEvent, isProgressEvent],
   ['capture_validation', exampleJson.captureValidation, isCaptureValidation],
 ] as const;
+
+const upload: UploadInfo = {
+  id: 'upload-1', file_id: 'sentetik-fotoğraf', kind: 'photo', view: 'front', size: 1024,
+  capture_id: 'capture-1', device_name: 'Klinik telefonu (örnek)', completed_at: 1700000000, bound: false,
+};
+
+describe('UploadInfo koruması', () => {
+  it('OpenAPI alanlarıyla aynı zorunlu alanları taşır ve eksik alanları reddeder', () => {
+    expect(Object.keys(upload).sort()).toEqual([...openapi.components.schemas.UploadInfo.required].sort());
+    expect(isUploadInfo(upload)).toBe(true);
+    for (const key of Object.keys(upload)) {
+      const damaged: Record<string, unknown> = { ...upload };
+      delete damaged[key];
+      expect(isUploadInfo(damaged)).toBe(false);
+    }
+  });
+
+  it('null olabilen alanları, tüm görünümleri ve iki medya türünü kabul eder', () => {
+    expect(isUploadInfo({ ...upload, kind: 'video', view: null, device_name: null, size: 0, completed_at: 0, bound: true })).toBe(true);
+    for (const view of openapi.components.schemas.ViewLabel.enum) expect(isUploadInfo({ ...upload, view })).toBe(true);
+  });
+
+  it('nesne olmayan girdileri, ek alanları ve yanlış alan değerlerini reddeder', () => {
+    for (const value of [null, undefined, [], true, 'örnek', 1, { ...upload, extra: true }]) {
+      expect(isUploadInfo(value)).toBe(false);
+    }
+    for (const [key, values] of Object.entries({
+      id: [null, 1], file_id: [null, 1], kind: ['audio', null], view: ['back', 1],
+      size: [-1, 0.5, NaN, Infinity, '1024'], capture_id: [null, 1], device_name: [1, false],
+      completed_at: [-1, 0.5, NaN, Infinity, '1700000000'], bound: [null, 'false', 0],
+    })) {
+      for (const value of values) expect(isUploadInfo({ ...upload, [key]: value })).toBe(false);
+    }
+  });
+});
 
 describe('Sözleşme örnekleri', () => {
   it.each(cases)('%s geçerlidir; yanlış sürüm ve zorunlu alan kaybı reddedilir', (_name, example, guard) => {

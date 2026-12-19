@@ -1,9 +1,10 @@
-import type { ErrorCode, ErrorInfo, GeometryResult, JobRequest, JobStatusResponse, ProgressEvent, StageKind } from '../contracts';
-import { isJobRequest } from '../contracts/examples';
+import type { CaptureValidation, ErrorCode, ErrorInfo, GeometryResult, JobRequest, JobStatusResponse, ProgressEvent, StageKind, UploadInfo, ViewLabel } from '../contracts';
+import { arrayOf, isCaptureValidation, isJobRequest, isUploadInfo } from '../contracts/examples';
 import { ApiError } from './types';
 import type { ApiClient, SubscribeOptions } from './types';
 
 const stages: StageKind[] = ['ingest', 'perceive', 'fit', 'refine', 'texture', 'package'];
+const views: ViewLabel[] = ['front', 'left_oblique', 'right_oblique', 'left_profile', 'right_profile', 'basal'];
 type Listener = { send: (event: ProgressEvent) => void; close: () => void };
 type Entry = { request: JobRequest; status: JobStatusResponse; listeners: Set<Listener>; cancel: boolean };
 
@@ -28,6 +29,15 @@ export function createMockApi(options: { loadGlb: () => Promise<ArrayBuffer>; st
   const jobs = new Map<string, Entry>();
   const finished: string[] = [];
   const now = options.now ?? Date.now;
+  const uploads: UploadInfo[] = [...views.map((view): UploadInfo => ({
+    id: `upload:${view}`, file_id: `fake:upload:${view}`, kind: 'photo', view,
+    size: 1024, capture_id: 'fake:capture', device_name: 'Klinik telefonu (örnek)',
+    completed_at: Math.floor(now() / 1000), bound: false,
+  })), {
+    id: 'upload:video', file_id: 'fake:upload:video', kind: 'video', view: null,
+    size: 4096, capture_id: 'fake:capture', device_name: 'Klinik telefonu (örnek)',
+    completed_at: Math.floor(now() / 1000), bound: false,
+  }];
   const randomId = options.randomId ?? (() => crypto.randomUUID());
   const stepMs = options.stepMs ?? 400;
   const steps = typeof options.stageSteps === 'number' && Number.isFinite(options.stageSteps) ? Math.max(1, Math.floor(options.stageSteps)) : 4;
@@ -103,6 +113,31 @@ export function createMockApi(options: { loadGlb: () => Promise<ArrayBuffer>; st
   }
   return {
     async health(signal) { checkSignal(signal); return { status: 'ok', api_version: 1, seat_protocol: 1, schema_version: 1 }; },
+    async listUploads(signal) {
+      checkSignal(signal);
+      if (!arrayOf(isUploadInfo)(uploads)) throw new ApiError('protocol', 'Yükleme listesi API sözleşmesine uymuyor.');
+      return structuredClone(uploads);
+    },
+    async getValidation(id, signal) {
+      checkSignal(signal);
+      const entry = get(id);
+      if (!terminal(entry.status)) return null;
+      if (entry.status.state !== 'succeeded') throw failure(404, 'not_found', 'Doğrulama raporu bulunamadı.');
+      const first = entry.request.media[0];
+      const report: CaptureValidation = {
+        schema_version: 1,
+        photos: entry.request.media.map((media) => ({
+          file_id: media.file_id, source: media.kind === 'photo' ? 'photo' : 'video_frame',
+          width: 640, height: 480, exif_orientation: 1, intrinsics: null,
+          intrinsics_source: null, requested_view: media.view, detected_view: media.view,
+          yaw_deg: null, pitch_deg: null, roll_deg: null,
+        })),
+        issues: [{ code: 'hair_occlusion', severity: 'warning', message: 'Sentetik örnekte saç örtmesi uyarısı.',
+          view: first?.view ?? null, file_id: first?.file_id ?? null }],
+      };
+      if (!isCaptureValidation(report)) throw new ApiError('protocol', 'Doğrulama raporu API sözleşmesine uymuyor.');
+      return report;
+    },
     async createJob(request, signal) {
       checkSignal(signal);
       if (!isJobRequest(request)) throw failure(400, 'invalid_input', 'Geçersiz iş isteği.');

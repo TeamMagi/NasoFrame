@@ -1,0 +1,14 @@
+.page { display: grid; gap: var(--space-5); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.list { display: grid; gap: var(--space-3); padding: 0; list-style: none; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.details { flex: 1 1 240px; display: grid; gap: var(--space-1); }
+.muted { color: var(--color-text-muted); }
+.error { color: var(--color-error); }
+.warning { color: var(--color-warning); }
+.badge { display: inline-block; padding: var(--space-1) var(--space-3); border-radius: var(--radius-md); background: var(--color-accent-soft); }
+.stages { display: grid; gap: var(--space-2); padding-left: var(--space-6); }
+.active { color: var(--color-accent); font-weight: 700; }
+.progress { width: min(100%, 420px); height: 12px; border-radius: var(--radius-sm); background: var(--color-neutral-200); overflow: hidden; }
+.progressFill { height: 100%; background: var(--color-accent); }
+.field { display: grid; gap: var(--space-1); }

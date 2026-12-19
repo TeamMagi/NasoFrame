@@ -1,5 +1,5 @@
 import type { ProgressEvent } from '../contracts';
-import { isErrorInfo, isJobStatusResponse, isProgressEvent, isRecord } from '../contracts/examples';
+import { arrayOf, isCaptureValidation, isErrorInfo, isJobStatusResponse, isProgressEvent, isRecord, isUploadInfo } from '../contracts/examples';
 import type { Guard } from '../contracts/examples';
 import { createSseParser } from './sse';
 import { ApiError, isHealthResponse } from './types';
@@ -202,6 +202,19 @@ export function createHttpApi(options: {
   return {
     async health(signal) {
       return (await jsonRequest('/v1/health', isHealthResponse, 200, signal)).value;
+    },
+    async listUploads(signal) {
+      return (await jsonRequest('/v1/link/uploads', arrayOf(isUploadInfo), 200, signal)).value;
+    },
+    async getValidation(jobId, signal) {
+      try {
+        return (await jsonRequest(`${jobPath(jobId)}/validation`, isCaptureValidation, 200, signal)).value;
+      } catch (error) {
+        // Yalnız raporun henüz hazır olmadığını belirten sözleşmeli yanıt null olur.
+        if (error instanceof ApiError && error.kind === 'http' && error.status === 409
+          && error.info?.code === 'conflict' && error.retryable) return null;
+        throw error;
+      }
     },
     async createJob(requestBody, signal) {
       const { response, value } = await jsonRequest('/v1/jobs', isJobStatusResponse, 202, signal, JSON.stringify(requestBody));

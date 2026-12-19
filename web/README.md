@@ -70,3 +70,8 @@ Rust kodu değişince `npm run wasm` ile yeniden derleyin; `npm run build` de he
 - Burun WASM ile canlı değişir; normaller plan §5.5'teki delta normal yöntemiyle güncellenir. Bütün değerler 0'da konum ve normal dizileri orijinal baytlarına döner.
 - Geri al Ctrl+Z, yinele Ctrl+Shift+Z / Ctrl+Y (her bırakılan sürükleme bir adım; sürüklerken kilitli). Araç seçilince kamera ilgili görünüme döner (kapatılabilir).
 - Gerçek işlerde API rig dosyasını henüz vermediği için panel kapalıdır; sahte modda sentetik kafada çalışır. Düzenlemeler tarayıcıya kaydedilmez.
+
+## Yükleme ve iş ilerlemesi (SAD-6)
+
+- `#/yukleme`: telefondan gelen fotoğraflar listelenir; görünüm ve kalite seçilip iş başlatılır. Masaüstünden dosya içe aktarma ucu henüz yok. Geliştirme sunucusunda (`naso-api-dev`) telefon yolu olmadığından bu sayfa bilgi mesajı gösterir; liste masaüstü uygulamasında dolar.
+- `#/isler/:jobId?`: 6 aşamanın canlı ilerlemesi (SSE), iptal, doğrulama raporu ve hata mesajları; iş bitince model görüntüleyicide açılır. İş listesi yalnız bu oturumun belleğindedir.
