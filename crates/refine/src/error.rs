@@ -161,4 +161,8 @@ pub enum RefineError {
         /// Gereken en az sayı.
         needed: usize,
     },
+
+    /// İşlem dışarıdan durduruldu (iptal veya zaman aşımı).
+    #[error("işlem durduruldu")]
+    Cancelled,
 }

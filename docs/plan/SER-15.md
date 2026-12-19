@@ -30,6 +30,19 @@ CPU plane-sweep stereo (`refine::recon::stereo`), TSDF füzyonu, marching cubes,
 
 Sıra: 1 → 2 → (3, 4) → 5 → 6 → 7; 8 veriyi bekler.
 
+## Durum (2026-12-15)
+
+Paket 1–7 sentetikte tamam (commit'ler: `SER-15 paket N`). Ek paket 6b: fotometrik poz iyileştirme + görünürlük karışımı (poz gürültüsünde tüm yüz 10.3 → 0.49 mm).
+
+| Kol (release, 40 kare 160x120, mm rms) | Tüm yüz | Ön yüz | Burun |
+|---|---|---|---|
+| Yalnız öncül | 0.646 | 1.089 | 0.993 |
+| Video + öncül | 0.547 | 0.805 | 0.586 |
+| Video, öncülsüz | 0.486 | 0.754 | 0.500 |
+| Video + poz gürültüsü | 0.489 | 0.721 | 0.428 |
+
+Kalan: (1) host'a bağlama — Fit aşaması `VideoReconInputs` üretince `VideoReconStage` Fit ile Texture arasına eklenir; (2) paket 8 — gerçek video + referans tarama; (3) `fit` içinde sabit β seçeneği (poz kestirimindeki çapa görüntülerini kaldırır); (4) Mac/Metal'de GPU denemesi; (5) video+öncül kolunda burun 0.49 → 0.59 mm gerilemesi incelenecek.
+
 ## Riskler
 
 1. Gerçek video/referans tarama yok (GOR-2 ikinci tur).

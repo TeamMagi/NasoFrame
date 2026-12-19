@@ -23,7 +23,7 @@ Son güncelleme: 2026-12-10. Dal: `develop`. Kaynak görev listesi: [URUN_PLANI.
 | SER-12 | Saç hacmi | tamam | `refine::hair` | silüet rms −%64, yüz yer değiştirmesi 0 |
 | SER-13 | NICP tarama kaydı | çekirdek tamam | `mesh::registration` | farklı topoloji: 4.85 → 0.038 mm |
 | SER-14 | Bazal foto hizalama | tamam | `fit::baseline` | %25 aykırı: fx hatası %1.15; gerekçeli atlama |
-| SER-15 | Videodan rekonstrüksiyon | ADR + P1: CPU plane-sweep stereo + TSDF + MC + NICP tamam; wgpu hızlandırma, kare seçimi, gerçek video yapılacak | ADR 0004, `refine::recon` | stereo medyan 0.21 mm; görüntüden kayda 0.698 → 0.321 mm |
+| SER-15 | Videodan rekonstrüksiyon | Sentetikte tamam (paket 1–7, [plan](../plan/SER-15.md)): girdi sözleşmesi, sentetik video, kare seçimi, kare başı poz, wgpu plane-sweep (CPU paritesi), fotometrik poz iyileştirme + görünürlük karışımı, `VideoReconStage`. Kalan: host bağlantısı (Fit aşaması bekleniyor), gerçek video + referans tarama ile kabul | ADR 0004, `refine::recon` | sentetik ablasyon: burun 0.99 → 0.43–0.59 mm, ön yüz 1.09 → 0.72–0.81 mm; poz gürültüsünde tüm yüz 0.49 mm; GPU stereo 5–6× hızlı |
 | SER-16 | Burun yoğunlaştırma + rig | tamam | `mesh::subdivide`, `facemodel::densify` | landmark konumu korunur (1e-12) |
 | SER-17 | Derinlik tabanlı detay (ops.) | tamam (geometri kısmı) | `refine::depth` | derinlik rms −%93 |
 

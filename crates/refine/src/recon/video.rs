@@ -12,7 +12,7 @@ use crate::error::RefineError;
 use crate::recon::pipeline::{ReconConfig, ReconResult};
 use crate::recon::pose::{FrameFlag, FramePose};
 use crate::recon::pose_refine::{
-    PoseRefineConfig, VisibilityConfig, reconstruct_from_images_refined,
+    Hooks, PoseRefineConfig, PoseRefineMode, VisibilityConfig, reconstruct_refined_hooked,
 };
 use crate::recon::select::{FrameCandidate, SelectConfig, Selection, select_frames};
 use crate::recon::stereo::{DepthEstimator, StereoConfig, StereoFrame};
@@ -81,6 +81,34 @@ pub fn reconstruct_video(
     frames: &[VideoFrameInput],
     cfg: &VideoReconConfig,
 ) -> Result<VideoReconReport, RefineError> {
+    reconstruct_video_with_progress(
+        estimator,
+        template_fit,
+        landmarks,
+        frames,
+        cfg,
+        &|_| {},
+        &|| false,
+    )
+}
+
+/// [`reconstruct_video`] ile aynı; ilerleme ve iptal kancalarıyla.
+///
+/// `progress` `0..=1` aralığında monoton artan değerler alır (kare başı stereo ve
+/// füzyon/NICP adımlarında). `cancelled` her kare ve adım arasında sorulur; `true`
+/// dönerse [`RefineError::Cancelled`] ile çıkılır.
+pub fn reconstruct_video_with_progress(
+    estimator: &dyn DepthEstimator,
+    template_fit: &TriMesh,
+    landmarks: &[NicpLandmark],
+    frames: &[VideoFrameInput],
+    cfg: &VideoReconConfig,
+    progress: &dyn Fn(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<VideoReconReport, RefineError> {
+    if cancelled() {
+        return Err(RefineError::Cancelled);
+    }
     let mut kept: Vec<usize> = Vec::new();
     let mut excluded: Vec<(usize, FrameFlag)> = Vec::new();
     for (i, f) in frames.iter().enumerate() {
@@ -122,7 +150,18 @@ pub fn reconstruct_video(
             image: frames[i].image,
         })
         .collect();
-    let r = reconstruct_from_images_refined(
+    let fusion_rounds =
+        if cfg.pose_refine.enabled && cfg.pose_refine.mode == PoseRefineMode::FusionIcp {
+            cfg.pose_refine.rounds
+        } else {
+            0
+        };
+    let hooks = Hooks::new(
+        progress,
+        cancelled,
+        stereo_frames.len() * (1 + fusion_rounds) + 2,
+    );
+    let r = reconstruct_refined_hooked(
         estimator,
         template_fit,
         template_fit,
@@ -132,6 +171,7 @@ pub fn reconstruct_video(
         &cfg.recon,
         &cfg.pose_refine,
         &cfg.visibility,
+        &hooks,
     )?;
     Ok(VideoReconReport {
         used_frames: used,

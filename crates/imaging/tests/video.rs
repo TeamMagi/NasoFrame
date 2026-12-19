@@ -33,7 +33,7 @@ fn native_decoder_applies_track_orientation_and_preserves_time_order() {
     let mut times = Vec::new();
     sample_video(fixture.to_vec(), 4, &CancelToken::new(), |frame| {
         assert_eq!((frame.width, frame.height), (40, 64));
-        let channel = |x, y| &frame.rgb[(y * 40 + x) * 3..(y * 40 + x) * 3 + 3];
+        let channel = |x: usize, y: usize| &frame.rgb[(y * 40 + x) * 3..(y * 40 + x) * 3 + 3];
         let blue = channel(10, 16);
         assert!(blue[2] > 170 && blue[0] < 70 && blue[1] < 70);
         let red = channel(30, 16);
