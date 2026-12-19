@@ -7,10 +7,11 @@ afterEach(cleanup);
 describe('Kaydırıcı', () => {
   it.each(['mm', 'deg', '%'] as const)('değeri ve %s birimini erişilebilir gösterir', (unit) => {
     render(<Slider label="Burun ucu" unit={unit} min={-5} max={5} step={0.5} value={1.5} onChange={vi.fn()} />);
-    expect(screen.getByText(`1.5 ${unit}`)).toBeInTheDocument();
+    const displayedUnit = unit === 'deg' ? '°' : unit;
+    expect(screen.getByText(`1.5 ${displayedUnit}`)).toBeInTheDocument();
     const slider = screen.getByRole('slider', { name: 'Burun ucu' });
     expect(slider).toHaveValue('1.5');
-    expect(slider).toHaveAttribute('aria-valuetext', `1.5 ${unit}`);
+    expect(slider).toHaveAttribute('aria-valuetext', `1.5 ${displayedUnit}`);
     expect(slider).toHaveAttribute('min', '-5');
     expect(slider).toHaveAttribute('max', '5');
     expect(slider).toHaveAttribute('step', '0.5');

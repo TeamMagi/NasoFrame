@@ -6,6 +6,7 @@ import { ApiProvider } from '../api/ApiContext';
 import type { JobStatusResponse } from '../contracts';
 import { loadModel, type LoadedModel } from './loadModel';
 import { useViewerModel, type ViewerSource } from './useViewerModel';
+import fixtureRig from '../../fixtures/synthetic-head/head.rig.json';
 
 vi.mock('./loadModel', async (original) => ({ ...await original<typeof import('./loadModel')>(), loadModel: vi.fn() }));
 
@@ -16,20 +17,22 @@ const result: NonNullable<JobStatusResponse['result']> = {
 };
 const job: JobStatusResponse = { schema_version: 1, job_id: '1', state: 'succeeded', stage: null, stage_progress: null, error: null, result };
 function model(): LoadedModel { return { root: new Object3D(), meshes: [], vertexCount: 1, bounds: { center: [0, 0, 0], radius: 1 }, dispose: vi.fn() }; }
-function setup(source: ViewerSource) {
+function setup(source: ViewerSource, jobValue = job) {
   const api = createMockApi({ loadGlb: async () => new ArrayBuffer(0) });
-  vi.spyOn(api, 'getJob').mockResolvedValue(job);
+  vi.spyOn(api, 'getJob').mockResolvedValue(jobValue);
   vi.spyOn(api, 'getGlb').mockResolvedValue(new ArrayBuffer(0));
   const hook = renderHook(({ value }: { value: ViewerSource }) => useViewerModel(value), { initialProps: { value: source }, wrapper: ({ children }) => <ApiProvider client={api}>{children}</ApiProvider> });
   return { api, ...hook };
 }
-afterEach(() => { vi.clearAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
+
+const ready = (loaded: LoadedModel) => ({ status: 'ready', model: loaded, rig: null, glbToRig: new Uint32Array([0]), rigVertexCount: 1 });
 
 describe('model kaynağı', () => {
   it('başarılı işi ve eşlemesini yükler', async () => {
     const loaded = model(); vi.mocked(loadModel).mockResolvedValue(loaded);
     const { result: state } = setup({ kind: 'job', jobId: '1' });
-    await waitFor(() => expect(state.current).toEqual({ status: 'ready', model: loaded }));
+    await waitFor(() => expect(state.current).toEqual(ready(loaded)));
   });
   it('hazır olmayan işi bildirir', async () => {
     const api = createMockApi({ loadGlb: async () => new ArrayBuffer(0) });
@@ -56,10 +59,10 @@ describe('model kaynağı', () => {
     const hook = setup({ kind: 'job', jobId: '1' });
     await waitFor(() => expect(loadModel).toHaveBeenCalledTimes(1));
     hook.rerender({ value: { kind: 'job', jobId: '2' } });
-    await waitFor(() => expect(hook.result.current).toEqual({ status: 'ready', model: current }));
+    await waitFor(() => expect(hook.result.current).toEqual(ready(current)));
     await act(async () => { finish(old); });
     expect(old.dispose).toHaveBeenCalledOnce();
-    expect(hook.result.current).toEqual({ status: 'ready', model: current });
+    expect(hook.result.current).toEqual(ready(current));
   });
   it('kaldırılırken isteği iptal eder', async () => {
     const api = createMockApi({ loadGlb: async () => new ArrayBuffer(0) });
@@ -67,5 +70,46 @@ describe('model kaynağı', () => {
     vi.spyOn(api, 'getJob').mockImplementation((_id, value) => { signal = value; return new Promise(() => {}); });
     const hook = renderHook(() => useViewerModel({ kind: 'job', jobId: '1' }), { wrapper: ({ children }) => <ApiProvider client={api}>{children}</ApiProvider> });
     hook.unmount(); expect(signal?.aborted).toBe(true);
+  });
+
+  it('örnekte rig dosyasını fetch ile ve kimlik eşlemesiyle yükler', async () => {
+    const loaded = model(); loaded.vertexCount = 3; vi.mocked(loadModel).mockResolvedValue(loaded);
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) })
+      .mockResolvedValueOnce({ ok: true, json: async () => fixtureRig });
+    vi.stubGlobal('fetch', fetchMock);
+    const hook = setup({ kind: 'sample' });
+    await waitFor(() => expect(hook.result.current).toEqual({ status: 'ready', model: loaded, rig: fixtureRig,
+      glbToRig: new Uint32Array([0, 1, 2]), rigVertexCount: 3 }));
+    expect(fetchMock.mock.calls[1]?.[0]).toContain('head.rig.json');
+  });
+
+  it('yalnız fikstür hash eşleşmesinde işe sentetik rig bağlar ve sonuç eşlemesini korur', async () => {
+    const loaded = model(); loaded.vertexCount = 2; vi.mocked(loadModel).mockResolvedValue(loaded);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => fixtureRig });
+    vi.stubGlobal('fetch', fetchMock);
+    const matching = { ...result, template_hash: fixtureRig.template_hash, glb_to_rig_vertex: [4, 2], rig_vertex_count: 5 };
+    const hook = setup({ kind: 'job', jobId: '1' }, { ...job, result: matching });
+    await waitFor(() => expect(hook.result.current).toEqual({ status: 'ready', model: loaded, rig: fixtureRig,
+      glbToRig: new Uint32Array([4, 2]), rigVertexCount: 5 }));
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('yerel dosyada rig bağlamaz ve kimlik eşlemesi üretir', async () => {
+    const loaded = model(); vi.mocked(loadModel).mockResolvedValue(loaded);
+    const file = new File([], 'local.glb');
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => new ArrayBuffer(0) });
+    const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock);
+    const hook = setup({ kind: 'file', file });
+    await waitFor(() => expect(hook.result.current).toEqual(ready(loaded)));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rig yüklemesi başarısızsa modeli bırakır', async () => {
+    const loaded = model(); vi.mocked(loadModel).mockResolvedValue(loaded);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) })
+      .mockResolvedValueOnce({ ok: false }));
+    const hook = setup({ kind: 'sample' });
+    await waitFor(() => expect(hook.result.current).toEqual({ status: 'error', reason: 'network' }));
+    expect(loaded.dispose).toHaveBeenCalledOnce();
   });
 });

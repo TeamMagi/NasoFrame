@@ -4,10 +4,17 @@ import type { JobRequest, ProgressEvent } from '../contracts';
 import { isProgressEvent } from '../contracts/examples';
 import { createHttpApi } from './http';
 import { createMockApi } from './mock';
-import type { ApiClient } from './types';
+import { isHealthResponse, type ApiClient } from './types';
 
 const input: JobRequest = { schema_version: 1, quality: 'high', media: [{ file_id: 'synthetic-photo', kind: 'photo', view: 'front' }] };
 function scenarios(make: () => ApiClient) {
+  it('güncel sağlık yanıtını döndürür', async () => {
+    const api = make();
+    const health = await api.health();
+    expect(isHealthResponse(health)).toBe(true);
+    expect(health.seat_protocol).toBe(1);
+  });
+
   it('başarılı iş ve terminal iptali', async () => {
     const api = make(); const job = await api.createJob(input); const events: ProgressEvent[] = [];
     await api.subscribe(job.jobId, (event) => events.push(event));

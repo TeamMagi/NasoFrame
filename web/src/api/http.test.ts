@@ -65,7 +65,9 @@ describe('HTTP istemcisi', () => {
   it('HealthResponse sabitlerini, zorunlu alanları ve ek alan yasağını uygular', () => {
     expect(isHealthResponse(health)).toBe(true);
     for (const value of [null, [], {}, { ...health, status: 'hazır' }, { ...health, api_version: 2 },
-      { ...health, schema_version: 2 }, { status: 'ok', api_version: 1 }, { ...health, extra: true }]) {
+      { ...health, schema_version: 2 }, { status: 'ok', api_version: 1 },
+      { status: 'ok', api_version: 1, schema_version: 1 }, { ...health, seat_protocol: 0 },
+      { ...health, seat_protocol: 1.5 }, { ...health, extra: true }]) {
       expect(isHealthResponse(value)).toBe(false);
     }
   });

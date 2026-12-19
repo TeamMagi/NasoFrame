@@ -1,0 +1,7 @@
+.panel { min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.follow { display: flex; align-items: center; gap: .5rem; margin: 1rem 0; }
+.tools { display: grid; gap: 1rem; }
+.row { border-top: 1px solid var(--color-border); padding-top: .75rem; }
+.rowControls { display: flex; align-items: center; gap: .5rem; margin-top: .5rem; }
+.rowControls input { width: 5.5rem; max-width: 100%; }

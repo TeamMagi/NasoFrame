@@ -1,5 +1,6 @@
 {
   "app": { "name": "NasoFrame", "subtitle": "Klinik çalışma alanı", "navigation": "Ana gezinme", "language": "Dil", "turkish": "Türkçe", "english": "İngilizce", "skipToContent": "İçeriğe geç", "loading": "Yükleniyor…" },
+  "nose": { "title": "Burun araçları", "undo": "Geri al", "redo": "Yinele", "resetAll": "Tümünü sıfırla", "reset": "Sıfırla", "resetTool": "{{name}} sıfırla", "valueLabel": "{{name}} değeri", "cameraFollow": "Araç seçince kamerayı çevir", "tools": { "dorsal_hump": "Sırt kemeri", "tip_projection": "Uç çıkıntısı", "tip_rotation": "Uç rotasyonu", "alar_width": "Kanat genişliği", "bridge_width": "Sırt genişliği", "nose_length": "Burun uzunluğu" }, "unavailable": { "no_model": "Burun araçları için bir model seçin.", "no_rig": "Bu model için rig dosyası henüz alınamıyor; burun araçları kapalı.", "loading": "Burun araçları yükleniyor…", "unsupported_model": "Bu model burun araçlarını desteklemiyor.", "error": "Burun araçları başlatılamadı." } },
   "pages": {
     "upload": { "title": "Yükleme", "description": "Fotoğraf ve video yükleme alanı burada yer alacak.", "task": "SAD-6 ile gelecek" },
     "jobs": { "title": "İşler / İlerleme", "description": "İşleme aşamaları ve iş durumları burada izlenecek.", "task": "SAD-6 ile gelecek" },

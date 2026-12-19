@@ -8,6 +8,7 @@ import type { LoadedModel } from './loadModel';
 import styles from './ViewerCanvas.module.css';
 
 export interface ViewerHandle {
+  invalidate(): void;
   setView(view: ViewLabel): void;
   resetView(): void;
 }
@@ -28,6 +29,7 @@ export function ViewerCanvas({ model, onViewChange, ref }: {
   }, [onViewChange]);
 
   useImperativeHandle(ref, () => ({
+    invalidate: () => engineRef.current?.invalidate(),
     setView: (view) => engineRef.current?.setView(view),
     resetView: () => engineRef.current?.resetView(),
   }), []);

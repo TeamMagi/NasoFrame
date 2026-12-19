@@ -63,3 +63,10 @@ Rust toolchain ve `rustup target add wasm32-unknown-unknown` gerekir.
 Üretilen `src/nose/pkg/` Git'e eklenmez; WASM dosyası uygulamayla birlikte sunulur.
 Rust kodu değişince `npm run wasm` ile yeniden derleyin; `npm run build` de her seferinde derler.
 `typecheck` ve `test`, yalnız paket eksikse WASM derlemesini başlatır.
+
+## Burun araç paneli (SAD-5)
+
+- Görüntüleyicinin yanında 6 kaydırıcı ve sayı kutusu var; sınırlar ve birimler rig dosyasından gelir (adım 0,1 mm / 0,5°).
+- Burun WASM ile canlı değişir; normaller plan §5.5'teki delta normal yöntemiyle güncellenir. Bütün değerler 0'da konum ve normal dizileri orijinal baytlarına döner.
+- Geri al Ctrl+Z, yinele Ctrl+Shift+Z / Ctrl+Y (her bırakılan sürükleme bir adım; sürüklerken kilitli). Araç seçilince kamera ilgili görünüme döner (kapatılabilir).
+- Gerçek işlerde API rig dosyasını henüz vermediği için panel kapalıdır; sahte modda sentetik kafada çalışır. Düzenlemeler tarayıcıya kaydedilmez.

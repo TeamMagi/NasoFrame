@@ -4,18 +4,20 @@ import { isRecord, objectOf } from '../contracts/examples';
 export interface HealthResponse {
   status: 'ok';
   api_version: 1;
+  seat_protocol: number;
   schema_version: 1;
 }
 
 const hasHealthFields = objectOf<HealthResponse>({
   status: (value): value is 'ok' => value === 'ok',
   api_version: (value): value is 1 => value === 1,
+  seat_protocol: (value): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1,
   schema_version: (value): value is 1 => value === 1,
 });
 
 export function isHealthResponse(value: unknown): value is HealthResponse {
   // OpenAPI HealthResponse şeması additionalProperties: false ile ek alanları yasaklar.
-  return hasHealthFields(value) && isRecord(value) && Object.keys(value).length === 3;
+  return hasHealthFields(value) && isRecord(value) && Object.keys(value).length === 4;
 }
 
 export type ApiErrorKind = 'http' | 'network' | 'protocol' | 'aborted';

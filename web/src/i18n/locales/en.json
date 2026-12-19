@@ -1,5 +1,6 @@
 {
   "app": { "name": "NasoFrame", "subtitle": "Clinical workspace", "navigation": "Main navigation", "language": "Language", "turkish": "Turkish", "english": "English", "skipToContent": "Skip to content", "loading": "Loading…" },
+  "nose": { "title": "Nose tools", "undo": "Undo", "redo": "Redo", "resetAll": "Reset all", "reset": "Reset", "resetTool": "Reset {{name}}", "valueLabel": "{{name}} value", "cameraFollow": "Turn camera when selecting a tool", "tools": { "dorsal_hump": "Dorsal hump", "tip_projection": "Tip projection", "tip_rotation": "Tip rotation", "alar_width": "Alar width", "bridge_width": "Bridge width", "nose_length": "Nose length" }, "unavailable": { "no_model": "Select a model to use nose tools.", "no_rig": "The rig file is not yet available for this model; nose tools are disabled.", "loading": "Loading nose tools…", "unsupported_model": "This model does not support nose tools.", "error": "Nose tools could not be started." } },
   "pages": {
     "upload": { "title": "Upload", "description": "Photo and video uploads will be available here.", "task": "Coming with SAD-6" },
     "jobs": { "title": "Jobs / Progress", "description": "Processing stages and job status will be displayed here.", "task": "Coming with SAD-6" },

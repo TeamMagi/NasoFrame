@@ -17,7 +17,7 @@ integration('Yerel API entegrasyonu (NASO_API_URL)', () => {
   const request = validateExamples().jobRequest;
 
   it('health sürümlerini getirir', async () => {
-    await expect(api.health()).resolves.toEqual({ status: 'ok', api_version: 1, schema_version: 1 });
+    await expect(api.health()).resolves.toMatchObject({ status: 'ok', api_version: 1, schema_version: 1, seat_protocol: expect.any(Number) });
   });
 
   it('işi succeeded durumuna kadar izler ve dolu GLB getirir', async () => {

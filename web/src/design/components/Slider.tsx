@@ -15,7 +15,7 @@ export type SliderProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | '
 export function Slider({ label, unit, value, onChange, min, max, step, id, className = '', ...props }: SliderProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
-  const valueText = `${value} ${unit}`;
+  const valueText = `${value} ${unit === 'deg' ? '°' : unit}`;
   return <div className={`${styles.slider} ${className}`}>
     <div className={styles.heading}><label htmlFor={inputId}>{label}</label><output htmlFor={inputId}>{valueText}</output></div>
     <input {...props} id={inputId} type="range" min={min} max={max} step={step} value={value} aria-valuetext={valueText} onChange={(event) => onChange(event.currentTarget.valueAsNumber)} />

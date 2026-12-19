@@ -4,7 +4,7 @@ import type { JobRequest, ProgressEvent } from '../contracts';
 import { isGeometryResult, isProgressEvent } from '../contracts/examples';
 import { buildSyntheticFixture } from '../fixtures/synthetic';
 import { createMockApi } from './mock';
-import { ApiError } from './types';
+import { ApiError, isHealthResponse } from './types';
 
 const input: JobRequest = { schema_version: 1, quality: 'high', media: [{ file_id: 'photo', kind: 'photo', view: 'front' }] };
 let sequence = 0;
@@ -13,6 +13,15 @@ beforeEach(() => { vi.useFakeTimers(); sequence = 0; });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
 describe('sahte API', () => {
+  it('güncel sağlık yanıtını döndürür', async () => {
+    const api = setup();
+    await expect(api.health()).resolves.toMatchObject({
+      status: 'ok', api_version: 1, seat_protocol: 1, schema_version: 1,
+    });
+    expect(isHealthResponse(await api.health())).toBe(true);
+    api.reset();
+  });
+
   it('sonucun şablon özeti ve köşe sayıları üretilen sentetik fikstürle aynıdır', async () => {
     const fixture = buildSyntheticFixture();
     const api = setup();

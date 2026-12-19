@@ -13,6 +13,7 @@ import { cameraPose } from './views';
 import type { CameraPose, ModelBounds } from './views';
 
 export interface ViewerEngine {
+  invalidate(): void;
   setModel(model: LoadedModel | null): void;
   setView(view: ViewLabel, options?: { animate?: boolean }): void;
   resetView(): void;
@@ -345,5 +346,5 @@ export function createViewerEngine(container: HTMLElement, options: ViewerEngine
     throw error;
   }
 
-  return { setModel, setView, resetView: () => setView('front'), dispose };
+  return { invalidate, setModel, setView, resetView: () => setView('front'), dispose };
 }

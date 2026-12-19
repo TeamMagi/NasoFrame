@@ -102,7 +102,7 @@ export function createMockApi(options: { loadGlb: () => Promise<ArrayBuffer>; st
     if (signal?.aborted) throw new ApiError('aborted', 'İstek iptal edildi.');
   }
   return {
-    async health(signal) { checkSignal(signal); return { status: 'ok', api_version: 1, schema_version: 1 }; },
+    async health(signal) { checkSignal(signal); return { status: 'ok', api_version: 1, seat_protocol: 1, schema_version: 1 }; },
     async createJob(request, signal) {
       checkSignal(signal);
       if (!isJobRequest(request)) throw failure(400, 'invalid_input', 'Geçersiz iş isteği.');

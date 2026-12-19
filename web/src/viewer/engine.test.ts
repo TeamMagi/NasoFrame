@@ -234,6 +234,10 @@ describe('React görüntüleyici bağlantısı', () => {
     act(() => ref.current?.setView('basal'));
     expect(nextCallback).toHaveBeenLastCalledWith('basal');
     expect(firstCallback).not.toHaveBeenCalled();
+    act(() => { ref.current?.setView('front'); step(400); });
+    expect(frames.size).toBe(0);
+    act(() => { ref.current?.invalidate(); ref.current?.invalidate(); });
+    expect(frames.size).toBe(1);
     act(() => ref.current?.resetView());
     expect(nextCallback).toHaveBeenLastCalledWith('front');
     rerender(createElement(ViewerCanvas, { model: null, ref, onViewChange: nextCallback }));
@@ -262,6 +266,20 @@ describe('React görüntüleyici bağlantısı', () => {
 });
 
 describe('Gerektiğinde çizim yapan motor', () => {
+  it('invalidate tek kare ister; bağlam kaybında ve dispose sonrasında durur', () => {
+    const { engine, renderer } = setup();
+    step(0);
+    engine.invalidate(); engine.invalidate();
+    expect(frames.size).toBe(1);
+    step(16);
+    expect(renderer.render).toHaveBeenCalledTimes(2);
+    expect(frames.size).toBe(0);
+    renderer.domElement.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    engine.invalidate();
+    expect(frames.size).toBe(0);
+    engine.dispose(); engine.invalidate();
+    expect(frames.size).toBe(0);
+  });
   it('ilk kareden sonra boşta durur ve aynı anda yalnız bir kare ister', () => {
     const { engine, renderer } = setup();
     expect(frames.size).toBe(1);
